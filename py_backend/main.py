@@ -4,6 +4,7 @@ import zmq
 import os
 import time
 from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc
+from modules.osc_server import start_osc_meter_server, stop_osc_meter_server
 from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset
 from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem
 
@@ -77,9 +78,14 @@ while True:
             print(f"🏛️  Connecting to church: {church_name}")
             
             # Initialize OSC connection
+            mixer_type = data.get('mixer_type', 'behringer')
             osc_success = False
             if mixer_ip:
                 osc_success = initialize_osc_connection(mixer_ip, mixer_port)
+                # Start OSC meter server to receive meter data
+                # Note: Mixer needs to be configured to send meter data to this port
+                meter_port = data.get('meter_port', 10000)
+                start_osc_meter_server(port=meter_port, mixer_type=mixer_type, zmq_pub_port=5556)
             else:
                 print("  ⚠️  No mixer IP provided")
             
@@ -117,6 +123,7 @@ while True:
         elif cmd_type == 'DISCONNECT_CHURCH':
             print("🔌 Disconnecting from church...")
             disconnect_osc()
+            stop_osc_meter_server()
             disconnect_visca()
             disconnect_atem()
             response["message"] = "Disconnected"

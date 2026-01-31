@@ -7,6 +7,7 @@ const zmq = require('zeromq');
 let pythonProcess = null;
 let mainWindow = null;
 let zmqSocket = null;
+let zmqMeterSubSocket = null;
 let requestQueue = [];
 let isProcessing = false;
 
@@ -46,6 +47,7 @@ function startPythonBackend() {
     // Give Python a moment to start up before connecting ZMQ
     setTimeout(() => {
         setupZMQConnection();
+        setupMeterSubscription();
     }, 2000);
 }
 
@@ -54,6 +56,30 @@ function setupZMQConnection() {
     zmqSocket = new zmq.Request();
     zmqSocket.connect("tcp://127.0.0.1:5555");
     console.log('🔌 ZMQ socket connected to Python backend');
+}
+
+// 2b. Setup ZMQ Subscriber Socket (To receive meter updates)
+function setupMeterSubscription() {
+    zmqMeterSubSocket = new zmq.Subscriber();
+    zmqMeterSubSocket.connect("tcp://127.0.0.1:5556");
+    zmqMeterSubSocket.subscribe(''); // Subscribe to all messages
+    
+    // Listen for meter updates
+    zmqMeterSubSocket.on('message', (message) => {
+        try {
+            // ZMQ PUB/SUB sends messages as buffers, topic is prepended if subscribed
+            const messageStr = message.toString();
+            const data = JSON.parse(messageStr);
+            if (data.type === 'AUDIO_METER' && mainWindow && !mainWindow.isDestroyed()) {
+                // Forward meter update to renderer process
+                mainWindow.webContents.send('audio-meter-update', data.data);
+            }
+        } catch (error) {
+            console.error('Error parsing meter update:', error);
+        }
+    });
+    
+    console.log('📊 ZMQ meter subscriber connected');
 }
 
 async function sendToPython(type, data) {
@@ -202,6 +228,9 @@ app.on('will-quit', () => {
     console.log('🛑 Shutting down...');
     if (zmqSocket) {
         zmqSocket.close();
+    }
+    if (zmqMeterSubSocket) {
+        zmqMeterSubSocket.close();
     }
     if (pythonProcess) {
         pythonProcess.kill();

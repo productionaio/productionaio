@@ -1,0 +1,180 @@
+# OSC Server to receive meter data from audio mixers
+from pythonosc import dispatcher
+from pythonosc import osc_server
+import threading
+import zmq
+import json
+
+# Global variables
+_osc_server = None
+_osc_server_thread = None
+_meter_pub_socket = None
+_mixer_type = 'behringer'
+_listening_port = 10000  # Port to receive OSC meter data
+
+def start_osc_meter_server(port=10000, mixer_type='behringer', zmq_pub_port=5556):
+    """
+    Start OSC server to receive meter data from audio mixer.
+    
+    Args:
+        port (int): UDP port to listen for OSC messages (default 10000)
+        mixer_type (str): Type of mixer ('behringer', 'yamaha', 'allenheath')
+        zmq_pub_port (int): ZMQ PUB socket port to send meter data to Electron
+    """
+    global _osc_server, _osc_server_thread, _meter_pub_socket, _mixer_type, _listening_port
+    
+    _mixer_type = mixer_type
+    _listening_port = port
+    
+    # Setup ZMQ PUB socket to send meter data to Electron
+    context = zmq.Context()
+    _meter_pub_socket = context.socket(zmq.PUB)
+    _meter_pub_socket.bind(f"tcp://127.0.0.1:{zmq_pub_port}")
+    print(f"  📊 Meter PUB socket bound to tcp://127.0.0.1:{zmq_pub_port}")
+    
+    # Create dispatcher
+    disp = dispatcher.Dispatcher()
+    
+    # Register meter handlers based on mixer type
+    if mixer_type.lower() == 'behringer':
+        # Behringer X32/M32 meter paths: /ch/01/meter, /ch/02/meter, etc.
+        for ch in range(1, 33):  # Support up to 32 channels
+            osc_path = f"/ch/{ch:02d}/meter"
+            disp.map(osc_path, handle_behringer_meter)
+        
+        # Also handle bus meters
+        for bus in range(1, 9):
+            osc_path = f"/bus/{bus:02d}/meter"
+            disp.map(osc_path, handle_behringer_meter)
+    
+    elif mixer_type.lower() == 'yamaha':
+        # Yamaha QL/CL/TF meter paths: /ch/01/level/meter, etc.
+        for ch in range(1, 33):
+            osc_path = f"/ch/{ch:02d}/level/meter"
+            disp.map(osc_path, handle_yamaha_meter)
+    
+    elif mixer_type.lower() in ['allenheath', 'allen_heath', 'sq']:
+        # Allen & Heath SQ meter paths: /ch/{channel}/meter
+        for ch in range(1, 33):
+            osc_path = f"/ch/{ch}/meter"
+            disp.map(osc_path, handle_allenheath_meter)
+    
+    # Create and start OSC server
+    try:
+        _osc_server = osc_server.ThreadingOSCUDPServer(("0.0.0.0", port), disp)
+        _osc_server_thread = threading.Thread(target=_osc_server.serve_forever, daemon=True)
+        _osc_server_thread.start()
+        print(f"  ✅ OSC Meter Server listening on port {port}")
+        return True
+    except Exception as e:
+        print(f"  ❌ OSC Meter Server failed to start: {e}")
+        return False
+
+def handle_behringer_meter(osc_path, *args):
+    """Handle Behringer X32/M32 meter data."""
+    global _meter_pub_socket
+    
+    if not _meter_pub_socket:
+        return
+    
+    # Extract channel number from OSC path: /ch/01/meter -> channel 1
+    try:
+        channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
+    except:
+        channel = None
+    
+    # Behringer sends meter data as a float (0.0 to 1.0)
+    # The dispatcher passes: (address, *args) where args are the OSC message arguments
+    if args:
+        meter_data = args[0] if len(args) > 0 else 0.0
+        level = float(meter_data) if isinstance(meter_data, (int, float)) else 0.0
+        
+        # Send to Electron via ZMQ
+        if channel:
+            send_meter_update(channel, level)
+
+def handle_yamaha_meter(osc_path, *args):
+    """Handle Yamaha QL/CL/TF meter data."""
+    global _meter_pub_socket
+    
+    if not _meter_pub_socket:
+        return
+    
+    # Extract channel number from OSC path: /ch/01/level/meter -> channel 1
+    try:
+        channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
+    except:
+        channel = None
+    
+    # Yamaha meter format varies, typically sends dB values
+    if args:
+        db_value = args[0] if len(args) > 0 and isinstance(args[0], (int, float)) else -60.0
+        
+        # Convert dB to linear (0-1 range)
+        # Assuming -60dB to 0dB range
+        level = max(0.0, min(1.0, (db_value + 60) / 60.0))
+        
+        if channel:
+            send_meter_update(channel, level)
+
+def handle_allenheath_meter(osc_path, *args):
+    """Handle Allen & Heath SQ meter data."""
+    global _meter_pub_socket
+    
+    if not _meter_pub_socket:
+        return
+    
+    # Extract channel number from OSC path: /ch/1/meter -> channel 1
+    try:
+        channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
+    except:
+        channel = None
+    
+    # Allen & Heath SQ meter format - typically sends 0.0-1.0 range
+    if args:
+        meter_data = args[0] if len(args) > 0 and isinstance(args[0], (int, float)) else 0.0
+        level = float(meter_data) if isinstance(meter_data, (int, float)) else 0.0
+        
+        if channel:
+            send_meter_update(channel, level)
+
+def send_meter_update(channel, level):
+    """Send meter update to Electron via ZMQ PUB socket."""
+    global _meter_pub_socket
+    
+    if not _meter_pub_socket:
+        return
+    
+    try:
+        # Normalize level to 0-1 range
+        level = max(0.0, min(1.0, float(level)))
+        
+        # Create message
+        message = {
+            "type": "AUDIO_METER",
+            "data": {
+                "channel": channel,
+                "level": level,
+                "peak": level  # For now, use same as level. Could implement peak hold later
+            }
+        }
+        
+        # Send via ZMQ PUB
+        _meter_pub_socket.send_string(json.dumps(message))
+        
+    except Exception as e:
+        print(f"  ⚠️  Error sending meter update: {e}")
+
+def stop_osc_meter_server():
+    """Stop the OSC meter server."""
+    global _osc_server, _osc_server_thread, _meter_pub_socket
+    
+    if _osc_server:
+        _osc_server.shutdown()
+        _osc_server = None
+    
+    if _meter_pub_socket:
+        _meter_pub_socket.close()
+        _meter_pub_socket = None
+    
+    print("  🔌 OSC Meter Server stopped")

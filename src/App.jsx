@@ -1,7 +1,7 @@
 const { ipcRenderer } = require('electron');
 
-// AudioFader Component
-function AudioFader({ channelID, label, onSlide }) {
+// AudioFader Component (inline version - will use separate component if available)
+function AudioFader({ channelID, label, onSlide, meterLevel, meterPeak }) {
     const [value, setValue] = React.useState(0.75); // Default to 75%
 
     const handleChange = (e) => {
@@ -14,23 +14,42 @@ function AudioFader({ channelID, label, onSlide }) {
 
     // Convert linear value (0-1) to dB for display
     const dbValue = value > 0 ? (20 * Math.log10(value)).toFixed(1) : '-∞';
+    
+    // Convert meter level (0-1 linear) to dB for AudioMeter
+    // AudioMeter expects -60 to 0 dB range
+    const meterLevelDb = meterLevel !== undefined 
+        ? (meterLevel > 0 ? 20 * Math.log10(meterLevel) : -60)
+        : (value > 0 ? 20 * Math.log10(value) : -60);
+    const meterPeakDb = meterPeak !== undefined
+        ? (meterPeak > 0 ? 20 * Math.log10(meterPeak) : -60)
+        : meterLevelDb + 3;
 
     return (
         <div className="audio-fader">
             <div className="fader-label">{label}</div>
             <div className="fader-container">
-                                <input
-                                    type="range"
-                                    min="0"
-                                    max="1"
-                                    step="0.01"
-                                    value={value}
-                                    onChange={handleChange}
-                                    className="fader-slider"
-                                    orient="vertical"
-                                    data-channel={channelID}
-                                    tabIndex={0}
-                                />
+                <div className="fader-with-meter">
+                    {typeof AudioMeter !== 'undefined' ? (
+                        <AudioMeter
+                            channelID={channelID}
+                            label=""
+                            level={meterLevelDb}
+                            peak={meterPeakDb}
+                        />
+                    ) : null}
+                    <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.01"
+                        value={value}
+                        onChange={handleChange}
+                        className="fader-slider"
+                        orient="vertical"
+                        data-channel={channelID}
+                        tabIndex={0}
+                    />
+                </div>
                 <div className="fader-value">
                     <div className="db-value">{dbValue} dB</div>
                     <div className="percent-value">{(value * 100).toFixed(0)}%</div>
@@ -47,6 +66,7 @@ function App() {
     const [connectedChurch, setConnectedChurch] = React.useState(null);
     const [cameras, setCameras] = React.useState([]);
     const [selectedCamera, setSelectedCamera] = React.useState(null);
+    const [meterLevels, setMeterLevels] = React.useState({}); // { channel: level (0-1) }
 
     const handleCommand = async (type, data) => {
         try {
@@ -140,6 +160,33 @@ function App() {
             scene_id: sceneId
         });
     };
+
+    // Listen for real-time audio meter updates
+    React.useEffect(() => {
+        const handleMeterUpdate = (event, meterData) => {
+            // meterData: { channel, level (0-1), peak }
+            if (meterData && meterData.channel !== undefined) {
+                setMeterLevels(prev => ({
+                    ...prev,
+                    [meterData.channel]: {
+                        level: meterData.level,
+                        peak: meterData.peak || meterData.level
+                    }
+                }));
+            }
+        };
+
+        // Listen for meter updates from main process
+        if (ipcRenderer) {
+            ipcRenderer.on('audio-meter-update', handleMeterUpdate);
+        }
+
+        return () => {
+            if (ipcRenderer) {
+                ipcRenderer.removeListener('audio-meter-update', handleMeterUpdate);
+            }
+        };
+    }, []);
 
     // Keyboard Shortcuts
     React.useEffect(() => {
@@ -293,18 +340,23 @@ function App() {
                             <section className="audio-section">
                                 <h2>Audio Mixer</h2>
                                 <div className="fader-bank-compact">
-                                    {[1, 2, 3, 4, 5, 6, 7, 8].map((ch) => (
-                                        <AudioFader
-                                            key={ch}
-                                            channelID={ch}
-                                            label={`Ch ${ch}`}
-                                            onSlide={(value) => handleCommand('AUDIO_FADER', {
-                                                ch: ch,
-                                                val: value,
-                                                mixer_type: connectedChurch.mixer_type || 'behringer'
-                                            })}
-                                        />
-                                    ))}
+                                    {[1, 2, 3, 4, 5, 6, 7, 8].map((ch) => {
+                                        const meterData = meterLevels[ch];
+                                        return (
+                                            <AudioFader
+                                                key={ch}
+                                                channelID={ch}
+                                                label={`Ch ${ch}`}
+                                                meterLevel={meterData?.level}
+                                                meterPeak={meterData?.peak}
+                                                onSlide={(value) => handleCommand('AUDIO_FADER', {
+                                                    ch: ch,
+                                                    val: value,
+                                                    mixer_type: connectedChurch.mixer_type || 'behringer'
+                                                })}
+                                            />
+                                        );
+                                    })}
                                 </div>
                             </section>
 
