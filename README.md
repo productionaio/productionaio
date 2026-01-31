@@ -126,6 +126,15 @@ Commands sent from UI to Python backend:
 }
 ```
 
+**Real-Time Audio Meters:**
+The application receives real-time audio meter data from mixers via OSC. To enable meter feedback:
+
+- **Behringer X32/M32:** Configure the mixer to send meter data to your computer's IP on port 10000 (default). In X32-Edit, go to Setup > Remote and enable OSC meter output.
+- **Yamaha QL/CL/TF:** Enable OSC meter transmission in the mixer's network settings.
+- **Allen & Heath SQ:** Configure OSC meter output in the SQ's network settings.
+
+Meter data is automatically received and displayed on the audio faders in real-time.
+
 **PTZ Camera:**
 ```json
 {
