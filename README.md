@@ -1,4 +1,4 @@
-# The Hub - Universal Remote Console
+# Production AIO - Universal Remote Console
 
 A desktop application for remote church production control, combining Electron (UI) and Python (hardware control) in a hybrid architecture.
 
@@ -93,7 +93,7 @@ See `TESTING_GUIDE.md` for detailed testing instructions.
 ## 📁 Project Structure
 
 ```
-church-remote-console/
+productionaio/
 ├── main.js                 # Electron main process
 ├── src/
 │   ├── index.html          # React entry point

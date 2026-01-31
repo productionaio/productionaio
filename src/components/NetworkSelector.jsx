@@ -45,7 +45,7 @@ function NetworkSelector({ selectedInterface, onSelect, isOpen, onClose }) {
 
                 <div className="modal-body">
                     <p className="network-selector-description">
-                        Select the network interface that The Hub will use to communicate with church equipment.
+                        Select the network interface that Production AIO will use to communicate with church equipment.
                         This is important when you're connected to multiple networks.
                     </p>
 

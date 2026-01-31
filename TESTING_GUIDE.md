@@ -8,7 +8,7 @@ This guide will help you test the application without physical hardware.
 
 ```bash
 # Make sure you're in the project root
-cd /Users/jordanbethel/Documents/church-remote-console
+cd /Users/jordanbethel/Documents/productionaio
 
 # Start the app
 npm start

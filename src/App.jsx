@@ -208,7 +208,7 @@ function App() {
     return (
         <div className="app">
             <header className="app-header">
-                <h1>🎛️ The Hub - Universal Remote Console</h1>
+                <h1>🎛️ Production AIO</h1>
                 <div className="header-controls">
                     {connectedChurch ? (
                         <>
@@ -234,7 +234,7 @@ function App() {
                 {!connectedChurch ? (
                     <div className="welcome-screen">
                         <div className="welcome-content">
-                            <h2>Welcome to The Hub</h2>
+                            <h2>Welcome to Production AIO</h2>
                             <p>Connect to a church to start controlling production equipment</p>
                             <button className="btn-primary btn-large" onClick={() => setIsModalOpen(true)}>
                                 🔌 Connect to Church

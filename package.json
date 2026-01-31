@@ -1,7 +1,7 @@
 {
-  "name": "church-remote-console",
+  "name": "productionaio",
   "version": "1.0.0",
-  "description": "Universal Remote Console for Church Production",
+  "description": "Production AIO - Universal Remote Console for Church Production",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
