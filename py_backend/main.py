@@ -2,6 +2,7 @@ import sys
 import json
 import zmq
 import os
+import time
 from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc
 from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset
 from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem
@@ -169,6 +170,106 @@ while True:
                 response["message"] = f"Loaded {len(response['profiles'])} profiles"
             except Exception as e:
                 response = {"status": "error", "message": f"Failed to load profiles: {str(e)}"}
+                
+        elif cmd_type == 'STORE_SCENE':
+            # Store current state as a scene
+            scene_id = data.get('scene_id', 1)
+            scene_data = data.get('scene_data', {})  # Contains fader levels, ATEM state, etc.
+            
+            # Save scene to config.json
+            config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+            try:
+                if os.path.exists(config_path):
+                    with open(config_path, 'r') as f:
+                        config = json.load(f)
+                else:
+                    config = {"churches": [], "scenes": []}
+                
+                scenes = config.get('scenes', [])
+                existing_idx = next((i for i, s in enumerate(scenes) if s.get('id') == scene_id), None)
+                
+                scene = {
+                    'id': scene_id,
+                    'name': data.get('name', f'Scene {scene_id}'),
+                    'data': scene_data,
+                    'timestamp': time.time()
+                }
+                
+                if existing_idx is not None:
+                    scenes[existing_idx] = scene
+                else:
+                    scenes.append(scene)
+                
+                config['scenes'] = scenes
+                
+                with open(config_path, 'w') as f:
+                    json.dump(config, f, indent=2)
+                
+                response["message"] = f"Scene {scene_id} stored"
+                print(f"💾 Stored scene: {scene_id}")
+            except Exception as e:
+                response = {"status": "error", "message": f"Failed to store scene: {str(e)}"}
+                
+        elif cmd_type == 'RECALL_SCENE':
+            # Recall a stored scene
+            scene_id = data.get('scene_id', 1)
+            config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+            
+            try:
+                if os.path.exists(config_path):
+                    with open(config_path, 'r') as f:
+                        config = json.load(f)
+                    
+                    scenes = config.get('scenes', [])
+                    scene = next((s for s in scenes if s.get('id') == scene_id), None)
+                    
+                    if scene:
+                        scene_data = scene.get('data', {})
+                        
+                        # Restore fader levels
+                        faders = scene_data.get('faders', {})
+                        for ch, val in faders.items():
+                            mixer_type = scene_data.get('mixer_type', 'behringer')
+                            send_osc_message(int(ch), val, mixer_type)
+                        
+                        # Restore ATEM state
+                        atem_state = scene_data.get('atem', {})
+                        if atem_state:
+                            atem_id = atem_state.get('atem_id', 'atem1')
+                            if 'program' in atem_state:
+                                send_atem_command(atem_id, 'program', {
+                                    'input': atem_state['program'],
+                                    'me': atem_state.get('me', 0)
+                                })
+                            if 'preview' in atem_state:
+                                send_atem_command(atem_id, 'preview', {
+                                    'input': atem_state['preview'],
+                                    'me': atem_state.get('me', 0)
+                                })
+                        
+                        response["message"] = f"Scene {scene_id} recalled"
+                        print(f"📍 Recalled scene: {scene_id}")
+                    else:
+                        response = {"status": "error", "message": f"Scene {scene_id} not found"}
+                else:
+                    response = {"status": "error", "message": "No scenes stored"}
+            except Exception as e:
+                response = {"status": "error", "message": f"Failed to recall scene: {str(e)}"}
+                
+        elif cmd_type == 'LOAD_SCENES':
+            # Load all stored scenes
+            config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+            try:
+                if os.path.exists(config_path):
+                    with open(config_path, 'r') as f:
+                        config = json.load(f)
+                    response["scenes"] = config.get('scenes', [])
+                    response["message"] = f"Loaded {len(response['scenes'])} scenes"
+                else:
+                    response["scenes"] = []
+                    response["message"] = "No scenes stored"
+            except Exception as e:
+                response = {"status": "error", "message": f"Failed to load scenes: {str(e)}"}
             
         else:
             response = {"status": "error", "message": f"Unknown command type: {cmd_type}"}

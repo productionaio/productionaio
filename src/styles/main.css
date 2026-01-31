@@ -1316,3 +1316,94 @@ body {
     min-height: 20px;
     text-align: center;
 }
+
+/* Scene Recall Section */
+.scene-section {
+    margin-top: 1rem;
+    flex: 0 0 auto;
+}
+
+.scene-recall {
+    background: #252525;
+    border-radius: 6px;
+    border: 1px solid #333;
+    padding: 1rem;
+}
+
+.scene-recall-header h3 {
+    color: #fff;
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin: 0 0 1rem 0;
+}
+
+.scene-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.75rem;
+}
+
+.scene-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.scene-recall-btn {
+    width: 100%;
+    padding: 0.75rem;
+    background: #1a1a1a;
+    border: 1px solid #333;
+    border-radius: 4px;
+    color: #ccc;
+    cursor: pointer;
+    font-size: 1rem;
+    font-weight: 600;
+    transition: all 0.2s;
+}
+
+.scene-recall-btn.stored {
+    background: #1a3a2a;
+    border-color: #4ade80;
+    color: #4ade80;
+}
+
+.scene-recall-btn.stored:hover:not(:disabled) {
+    background: #2a5a3a;
+    border-color: #22c55e;
+}
+
+.scene-recall-btn.empty {
+    background: #1a1a1a;
+    border-color: #333;
+    color: #666;
+    cursor: not-allowed;
+}
+
+.scene-recall-btn:disabled {
+    opacity: 0.5;
+}
+
+.scene-name {
+    font-size: 0.7rem;
+    color: #888;
+    text-align: center;
+}
+
+.scene-store-btn {
+    width: 100%;
+    padding: 0.5rem;
+    background: #333;
+    border: 1px solid #444;
+    border-radius: 4px;
+    color: #fff;
+    cursor: pointer;
+    font-size: 0.75rem;
+    transition: all 0.2s;
+}
+
+.scene-store-btn:hover {
+    background: #444;
+    border-color: #555;
+}

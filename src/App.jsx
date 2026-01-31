@@ -117,6 +117,30 @@ function App() {
         });
     };
 
+    const handleStoreScene = async (sceneId) => {
+        // Capture current state
+        const sceneData = {
+            faders: {}, // Would capture from fader components
+            mixer_type: connectedChurch?.mixer_type || 'behringer',
+            atem: connectedChurch?.atem_ip ? {
+                atem_id: connectedChurch.atem_id || 'atem1',
+                // Would capture current ATEM state
+            } : null
+        };
+        
+        await handleCommand('STORE_SCENE', {
+            scene_id: sceneId,
+            name: `Scene ${sceneId}`,
+            scene_data: sceneData
+        });
+    };
+
+    const handleRecallScene = (sceneId) => {
+        handleCommand('RECALL_SCENE', {
+            scene_id: sceneId
+        });
+    };
+
     // Keyboard Shortcuts
     React.useEffect(() => {
         const handleKeyDown = (e) => {
@@ -282,6 +306,13 @@ function App() {
                                         />
                                     ))}
                                 </div>
+                            </section>
+
+                            <section className="scene-section">
+                                <SceneRecall
+                                    onRecall={handleRecallScene}
+                                    onStore={handleStoreScene}
+                                />
                             </section>
                         </div>
                     </div>
