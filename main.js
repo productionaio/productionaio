@@ -115,7 +115,7 @@ function setupZMQConnection() {
         }
         zmqSocket = new zmq.Request();
         zmqSocket.connect("tcp://127.0.0.1:5555");
-        zmqSocket.socket.setsockopt(zmq.ZMQ_RCVTIMEO, 5000); // 5 second timeout
+        // Note: zeromq doesn't expose setsockopt directly, timeout handled in receive
         console.log('🔌 ZMQ socket connected to Python backend');
         
         // Reset restart counter on successful connection
@@ -128,7 +128,7 @@ function setupZMQConnection() {
 }
 
 // 2b. Setup ZMQ Subscriber Socket (To receive meter updates)
-function setupMeterSubscription() {
+async function setupMeterSubscription() {
     try {
         if (zmqMeterSubSocket) {
             zmqMeterSubSocket.close();
@@ -137,20 +137,28 @@ function setupMeterSubscription() {
         zmqMeterSubSocket.connect("tcp://127.0.0.1:5556");
         zmqMeterSubSocket.subscribe(''); // Subscribe to all messages
         
-        // Listen for meter updates
-        zmqMeterSubSocket.on('message', (message) => {
+        // Listen for meter updates using async iterator
+        (async () => {
             try {
-                // ZMQ PUB/SUB sends messages as buffers, topic is prepended if subscribed
-                const messageStr = message.toString();
-                const data = JSON.parse(messageStr);
-                if (data.type === 'AUDIO_METER' && mainWindow && !mainWindow.isDestroyed()) {
-                    // Forward meter update to renderer process
-                    mainWindow.webContents.send('audio-meter-update', data.data);
+                for await (const [message] of zmqMeterSubSocket) {
+                    try {
+                        // ZMQ PUB/SUB sends messages as buffers
+                        const messageStr = message.toString();
+                        const data = JSON.parse(messageStr);
+                        if (data.type === 'AUDIO_METER' && mainWindow && !mainWindow.isDestroyed()) {
+                            // Forward meter update to renderer process
+                            mainWindow.webContents.send('audio-meter-update', data.data);
+                        }
+                    } catch (error) {
+                        console.error('Error parsing meter update:', error);
+                    }
                 }
             } catch (error) {
-                console.error('Error parsing meter update:', error);
+                console.error('Meter subscription error:', error);
+                // Retry connection
+                setTimeout(() => setupMeterSubscription(), 2000);
             }
-        });
+        })();
         
         console.log('📊 ZMQ meter subscriber connected');
     } catch (error) {
@@ -238,7 +246,14 @@ function startConnectionHealthCheck() {
             // Send a ping to check if backend is alive
             const testRequest = { type: 'PING', data: {} };
             await zmqSocket.send(JSON.stringify(testRequest));
-            const [result] = await zmqSocket.receive({ timeout: 2000 });
+            
+            // Use Promise.race for timeout
+            const receivePromise = zmqSocket.receive();
+            const timeoutPromise = new Promise((_, reject) => 
+                setTimeout(() => reject(new Error('Health check timeout')), 2000)
+            );
+            
+            const [result] = await Promise.race([receivePromise, timeoutPromise]);
             const response = JSON.parse(result.toString());
             
             if (mainWindow && !mainWindow.isDestroyed()) {

@@ -31,5 +31,19 @@
       "atem_id": "atem1"
     }
   ],
-  "default_profile": null
+  "default_profile": null,
+  "scenes": [
+    {
+      "id": 1,
+      "name": "Scene 1",
+      "data": {
+        "faders": {},
+        "mixer_type": "behringer",
+        "atem": {
+          "atem_id": "atem1"
+        }
+      },
+      "timestamp": 1769872354.5974479
+    }
+  ]
 }
