@@ -155,6 +155,13 @@ body {
     height: 200px;
 }
 
+.fader-with-meter {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: 100%;
+}
+
 .fader-slider {
     width: 50px;
     height: 180px;
@@ -1237,4 +1244,75 @@ body {
     font-weight: 600;
     min-width: 40px;
     text-align: right;
+}
+
+/* Audio Meter */
+.audio-meter {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+    height: 100%;
+}
+
+.meter-label {
+    font-size: 0.7rem;
+    color: #888;
+}
+
+.meter-container {
+    position: relative;
+    width: 20px;
+    height: 180px;
+    background: #0d0d0d;
+    border: 1px solid #333;
+    border-radius: 2px;
+    display: flex;
+    align-items: flex-end;
+}
+
+.meter-bar-container {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: flex-end;
+}
+
+.meter-bar {
+    width: 100%;
+    transition: height 0.1s, background-color 0.1s;
+    border-radius: 0 0 2px 2px;
+    min-height: 2px;
+}
+
+.meter-peak {
+    position: absolute;
+    width: 100%;
+    height: 2px;
+    transition: bottom 0.1s;
+}
+
+.meter-scale {
+    position: absolute;
+    left: -25px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    font-size: 0.6rem;
+    color: #666;
+    pointer-events: none;
+}
+
+.scale-mark {
+    line-height: 1;
+}
+
+.meter-value {
+    font-size: 0.7rem;
+    color: #4ade80;
+    font-weight: 600;
+    min-height: 20px;
+    text-align: center;
 }
