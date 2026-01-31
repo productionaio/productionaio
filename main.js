@@ -38,18 +38,39 @@ function startPythonBackend() {
         stdio: ['ignore', 'pipe', 'pipe']
     });
 
+    // Safe logging function that handles EPIPE errors
+    const safeLog = (message, isError = false) => {
+        try {
+            if (isError) {
+                process.stderr.write(message + '\n');
+            } else {
+                process.stdout.write(message + '\n');
+            }
+        } catch (error) {
+            // Ignore EPIPE errors - process streams may be closed
+            if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_DESTROYED') {
+                // Only log non-EPIPE errors
+                try {
+                    process.stderr.write(`Logging error: ${error.message}\n`);
+                } catch (e) {
+                    // Even error logging failed, ignore
+                }
+            }
+        }
+    };
+
     pythonProcess.stdout.on('data', (data) => {
-        console.log(`Python Output: ${data.toString()}`);
+        safeLog(`Python Output: ${data.toString()}`);
     });
 
     pythonProcess.stderr.on('data', (data) => {
-        console.error(`Python Error: ${data.toString()}`);
+        safeLog(`Python Error: ${data.toString()}`, true);
     });
 
     pythonProcess.on('close', (code) => {
-        console.log(`Python process exited with code ${code}`);
+        safeLog(`Python process exited with code ${code}`);
         if (code !== 0 && code !== null) {
-            console.error('Python backend crashed. Attempting to restart...');
+            safeLog('Python backend crashed. Attempting to restart...', true);
             restartPythonBackend();
         } else {
             // Normal exit, reset restart counter
@@ -68,7 +89,7 @@ function startPythonBackend() {
 // Restart Python backend with exponential backoff
 function restartPythonBackend() {
     if (pythonRestartAttempts >= maxRestartAttempts) {
-        console.error(`❌ Python backend failed to start after ${maxRestartAttempts} attempts. Please check the logs.`);
+        safeLog(`❌ Python backend failed to start after ${maxRestartAttempts} attempts. Please check the logs.`, true);
         if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('backend-error', {
                 message: 'Python backend failed to start. Please check the logs.',
@@ -81,7 +102,7 @@ function restartPythonBackend() {
     pythonRestartAttempts++;
     const delay = restartDelay * Math.pow(2, pythonRestartAttempts - 1); // Exponential backoff
     
-    console.log(`🔄 Restarting Python backend (attempt ${pythonRestartAttempts}/${maxRestartAttempts}) in ${delay}ms...`);
+    safeLog(`🔄 Restarting Python backend (attempt ${pythonRestartAttempts}/${maxRestartAttempts}) in ${delay}ms...`);
     
     setTimeout(() => {
         // Close existing sockets
@@ -111,17 +132,22 @@ function restartPythonBackend() {
 function setupZMQConnection() {
     try {
         if (zmqSocket) {
-            zmqSocket.close();
+            try {
+                zmqSocket.close();
+            } catch (e) {
+                // Ignore errors when closing
+            }
         }
         zmqSocket = new zmq.Request();
         zmqSocket.connect("tcp://127.0.0.1:5555");
         // Note: zeromq doesn't expose setsockopt directly, timeout handled in receive
-        console.log('🔌 ZMQ socket connected to Python backend');
+        
+        safeLog('🔌 ZMQ socket connected to Python backend');
         
         // Reset restart counter on successful connection
         pythonRestartAttempts = 0;
     } catch (error) {
-        console.error('❌ Failed to setup ZMQ connection:', error);
+        safeLog(`❌ Failed to setup ZMQ connection: ${error.message}`, true);
         // Retry connection
         setTimeout(() => setupZMQConnection(), 2000);
     }
@@ -160,9 +186,9 @@ async function setupMeterSubscription() {
             }
         })();
         
-        console.log('📊 ZMQ meter subscriber connected');
+        safeLog('📊 ZMQ meter subscriber connected');
     } catch (error) {
-        console.error('❌ Failed to setup meter subscription:', error);
+        safeLog(`❌ Failed to setup meter subscription: ${error.message}`, true);
         // Retry connection
         setTimeout(() => setupMeterSubscription(), 2000);
     }
