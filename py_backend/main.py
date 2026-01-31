@@ -3,7 +3,7 @@ import json
 import zmq
 import os
 from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc
-from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca
+from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset
 from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem
 
 # Setup ZeroMQ Context (Listening for Electron)
@@ -46,6 +46,24 @@ while True:
             print(f"📹 PTZ Move: Camera {camera_id} -> {direction} at speed {speed}")
             success = send_visca_command(camera_id, direction, speed, pan_speed, tilt_speed)
             response["message"] = f"PTZ moved {direction}"
+            response["success"] = success
+            
+        elif cmd_type == 'PTZ_STORE_PRESET':
+            # msg example: {"type": "PTZ_STORE_PRESET", "data": {"camera_id": "cam1", "preset_id": 1}}
+            camera_id = data.get('camera_id', 'default')
+            preset_id = data.get('preset_id', 1)
+            print(f"💾 PTZ Store Preset: Camera {camera_id} -> Preset {preset_id}")
+            success = store_preset(camera_id, preset_id)
+            response["message"] = f"Preset {preset_id} stored"
+            response["success"] = success
+            
+        elif cmd_type == 'PTZ_RECALL_PRESET':
+            # msg example: {"type": "PTZ_RECALL_PRESET", "data": {"camera_id": "cam1", "preset_id": 1}}
+            camera_id = data.get('camera_id', 'default')
+            preset_id = data.get('preset_id', 1)
+            print(f"📍 PTZ Recall Preset: Camera {camera_id} -> Preset {preset_id}")
+            success = recall_preset(camera_id, preset_id)
+            response["message"] = f"Preset {preset_id} recalled"
             response["success"] = success
             
         elif cmd_type == 'CONNECT_CHURCH':

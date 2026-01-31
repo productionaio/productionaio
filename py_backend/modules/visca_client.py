@@ -114,6 +114,52 @@ def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed
         print(f"  ❌ VISCA Error for {camera_id}: {e}")
         return False
 
+def store_preset(camera_id, preset_id):
+    """
+    Store current PTZ position as a preset.
+    
+    Args:
+        camera_id (str): Camera identifier
+        preset_id (int): Preset number (typically 0-127)
+    """
+    global _visca_clients
+    
+    if camera_id not in _visca_clients:
+        print(f"  ⚠️  VISCA: Camera {camera_id} not connected. Store preset {preset_id} (simulated)")
+        return False
+    
+    try:
+        client = _visca_clients[camera_id]
+        client.save_preset(preset_id)
+        print(f"  💾 VISCA: Camera {camera_id} stored preset {preset_id}")
+        return True
+    except Exception as e:
+        print(f"  ❌ VISCA Error storing preset for {camera_id}: {e}")
+        return False
+
+def recall_preset(camera_id, preset_id):
+    """
+    Recall a stored PTZ preset.
+    
+    Args:
+        camera_id (str): Camera identifier
+        preset_id (int): Preset number (typically 0-127)
+    """
+    global _visca_clients
+    
+    if camera_id not in _visca_clients:
+        print(f"  ⚠️  VISCA: Camera {camera_id} not connected. Recall preset {preset_id} (simulated)")
+        return False
+    
+    try:
+        client = _visca_clients[camera_id]
+        client.recall_preset(preset_id)
+        print(f"  📍 VISCA: Camera {camera_id} recalled preset {preset_id}")
+        return True
+    except Exception as e:
+        print(f"  ❌ VISCA Error recalling preset for {camera_id}: {e}")
+        return False
+
 def disconnect_visca(camera_id=None):
     """
     Disconnect VISCA camera(s).

@@ -103,6 +103,20 @@ function App() {
         });
     };
 
+    const handlePTZStorePreset = (cameraId, presetId) => {
+        handleCommand('PTZ_STORE_PRESET', {
+            camera_id: cameraId,
+            preset_id: presetId
+        });
+    };
+
+    const handlePTZRecallPreset = (cameraId, presetId) => {
+        handleCommand('PTZ_RECALL_PRESET', {
+            camera_id: cameraId,
+            preset_id: presetId
+        });
+    };
+
     // Keyboard Shortcuts
     React.useEffect(() => {
         const handleKeyDown = (e) => {
@@ -224,12 +238,18 @@ function App() {
                                 <h2>PTZ Control</h2>
                                 <div className="ptz-controls-compact">
                                     {cameras.map((camera, idx) => (
-                                        <PTZJoystick
-                                            key={idx}
-                                            cameraId={camera.id}
-                                            onMove={(moveData) => handlePTZMove(camera.id, moveData)}
-                                            onStop={() => handlePTZStop(camera.id)}
-                                        />
+                                        <div key={idx} className="ptz-control-group">
+                                            <PTZJoystick
+                                                cameraId={camera.id}
+                                                onMove={(moveData) => handlePTZMove(camera.id, moveData)}
+                                                onStop={() => handlePTZStop(camera.id)}
+                                            />
+                                            <PTZPresets
+                                                cameraId={camera.id}
+                                                onRecall={handlePTZRecallPreset}
+                                                onStore={handlePTZStorePreset}
+                                            />
+                                        </div>
                                     ))}
                                 </div>
                             </section>

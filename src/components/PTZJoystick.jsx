@@ -180,3 +180,58 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
         </div>
     );
 }
+
+// PTZ Presets Component
+function PTZPresets({ cameraId, onRecall, onStore }) {
+    const [presets, setPresets] = React.useState([
+        { id: 1, name: 'Preset 1', stored: false },
+        { id: 2, name: 'Preset 2', stored: false },
+        { id: 3, name: 'Preset 3', stored: false },
+        { id: 4, name: 'Preset 4', stored: false },
+        { id: 5, name: 'Preset 5', stored: false },
+        { id: 6, name: 'Preset 6', stored: false }
+    ]);
+
+    const handleRecall = (presetId) => {
+        if (onRecall) {
+            onRecall(cameraId, presetId);
+        }
+    };
+
+    const handleStore = (presetId) => {
+        if (onStore) {
+            onStore(cameraId, presetId);
+            // Update local state
+            setPresets(prev => prev.map(p => 
+                p.id === presetId ? { ...p, stored: true } : p
+            ));
+        }
+    };
+
+    return (
+        <div className="ptz-presets">
+            <div className="presets-label">Presets</div>
+            <div className="presets-grid">
+                {presets.map((preset) => (
+                    <div key={preset.id} className="preset-item">
+                        <button
+                            className={`preset-recall-btn ${preset.stored ? 'stored' : 'empty'}`}
+                            onClick={() => handleRecall(preset.id)}
+                            disabled={!preset.stored}
+                            title={preset.stored ? `Recall ${preset.name}` : 'No preset stored'}
+                        >
+                            {preset.id}
+                        </button>
+                        <button
+                            className="preset-store-btn"
+                            onClick={() => handleStore(preset.id)}
+                            title={`Store current position as ${preset.name}`}
+                        >
+                            ⚡
+                        </button>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+}

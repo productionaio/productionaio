@@ -442,6 +442,89 @@ body {
     gap: 0.75rem;
 }
 
+.ptz-control-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.ptz-presets {
+    background: #1a1a1a;
+    border-radius: 6px;
+    border: 1px solid #333;
+    padding: 0.5rem;
+}
+
+.presets-label {
+    font-size: 0.7rem;
+    color: #888;
+    margin-bottom: 0.5rem;
+    text-align: center;
+}
+
+.presets-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.5rem;
+}
+
+.preset-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.preset-recall-btn {
+    padding: 0.5rem;
+    background: #1a1a1a;
+    border: 1px solid #333;
+    border-radius: 4px;
+    color: #ccc;
+    cursor: pointer;
+    font-size: 0.85rem;
+    font-weight: 600;
+    transition: all 0.2s;
+}
+
+.preset-recall-btn.stored {
+    background: #1a3a2a;
+    border-color: #4ade80;
+    color: #4ade80;
+}
+
+.preset-recall-btn.stored:hover:not(:disabled) {
+    background: #2a5a3a;
+    border-color: #22c55e;
+}
+
+.preset-recall-btn.empty {
+    background: #1a1a1a;
+    border-color: #333;
+    color: #666;
+    cursor: not-allowed;
+}
+
+.preset-recall-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.preset-store-btn {
+    padding: 0.25rem;
+    background: #333;
+    border: 1px solid #444;
+    border-radius: 4px;
+    color: #fff;
+    cursor: pointer;
+    font-size: 0.9rem;
+    transition: all 0.2s;
+}
+
+.preset-store-btn:hover {
+    background: #444;
+    border-color: #555;
+}
+
 .ptz-joystick-container {
     background: #252525;
     border-radius: 6px;
