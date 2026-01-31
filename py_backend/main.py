@@ -277,6 +277,11 @@ while True:
                     response["message"] = "No scenes stored"
             except Exception as e:
                 response = {"status": "error", "message": f"Failed to load scenes: {str(e)}"}
+        
+        elif cmd_type == 'PING':
+            # Health check ping
+            response["message"] = "pong"
+            response["timestamp"] = time.time()
             
         else:
             response = {"status": "error", "message": f"Unknown command type: {cmd_type}"}

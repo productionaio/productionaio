@@ -10,6 +10,10 @@ let zmqSocket = null;
 let zmqMeterSubSocket = null;
 let requestQueue = [];
 let isProcessing = false;
+let pythonRestartAttempts = 0;
+let maxRestartAttempts = 5;
+let restartDelay = 3000; // 3 seconds
+let connectionHealthCheckInterval = null;
 
 // 1. Spawn Python Backend
 function startPythonBackend() {
@@ -46,7 +50,10 @@ function startPythonBackend() {
         console.log(`Python process exited with code ${code}`);
         if (code !== 0 && code !== null) {
             console.error('Python backend crashed. Attempting to restart...');
-            // Could implement auto-restart logic here
+            restartPythonBackend();
+        } else {
+            // Normal exit, reset restart counter
+            pythonRestartAttempts = 0;
         }
     });
 
@@ -54,38 +61,103 @@ function startPythonBackend() {
     setTimeout(() => {
         setupZMQConnection();
         setupMeterSubscription();
+        startConnectionHealthCheck();
     }, 2000);
+}
+
+// Restart Python backend with exponential backoff
+function restartPythonBackend() {
+    if (pythonRestartAttempts >= maxRestartAttempts) {
+        console.error(`❌ Python backend failed to start after ${maxRestartAttempts} attempts. Please check the logs.`);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('backend-error', {
+                message: 'Python backend failed to start. Please check the logs.',
+                fatal: true
+            });
+        }
+        return;
+    }
+
+    pythonRestartAttempts++;
+    const delay = restartDelay * Math.pow(2, pythonRestartAttempts - 1); // Exponential backoff
+    
+    console.log(`🔄 Restarting Python backend (attempt ${pythonRestartAttempts}/${maxRestartAttempts}) in ${delay}ms...`);
+    
+    setTimeout(() => {
+        // Close existing sockets
+        if (zmqSocket) {
+            try {
+                zmqSocket.close();
+            } catch (e) {
+                console.error('Error closing ZMQ socket:', e);
+            }
+            zmqSocket = null;
+        }
+        if (zmqMeterSubSocket) {
+            try {
+                zmqMeterSubSocket.close();
+            } catch (e) {
+                console.error('Error closing meter socket:', e);
+            }
+            zmqMeterSubSocket = null;
+        }
+        
+        // Restart Python backend
+        startPythonBackend();
+    }, delay);
 }
 
 // 2. Setup ZMQ Request Socket (To talk to Python)
 function setupZMQConnection() {
-    zmqSocket = new zmq.Request();
-    zmqSocket.connect("tcp://127.0.0.1:5555");
-    console.log('🔌 ZMQ socket connected to Python backend');
+    try {
+        if (zmqSocket) {
+            zmqSocket.close();
+        }
+        zmqSocket = new zmq.Request();
+        zmqSocket.connect("tcp://127.0.0.1:5555");
+        zmqSocket.socket.setsockopt(zmq.ZMQ_RCVTIMEO, 5000); // 5 second timeout
+        console.log('🔌 ZMQ socket connected to Python backend');
+        
+        // Reset restart counter on successful connection
+        pythonRestartAttempts = 0;
+    } catch (error) {
+        console.error('❌ Failed to setup ZMQ connection:', error);
+        // Retry connection
+        setTimeout(() => setupZMQConnection(), 2000);
+    }
 }
 
 // 2b. Setup ZMQ Subscriber Socket (To receive meter updates)
 function setupMeterSubscription() {
-    zmqMeterSubSocket = new zmq.Subscriber();
-    zmqMeterSubSocket.connect("tcp://127.0.0.1:5556");
-    zmqMeterSubSocket.subscribe(''); // Subscribe to all messages
-    
-    // Listen for meter updates
-    zmqMeterSubSocket.on('message', (message) => {
-        try {
-            // ZMQ PUB/SUB sends messages as buffers, topic is prepended if subscribed
-            const messageStr = message.toString();
-            const data = JSON.parse(messageStr);
-            if (data.type === 'AUDIO_METER' && mainWindow && !mainWindow.isDestroyed()) {
-                // Forward meter update to renderer process
-                mainWindow.webContents.send('audio-meter-update', data.data);
-            }
-        } catch (error) {
-            console.error('Error parsing meter update:', error);
+    try {
+        if (zmqMeterSubSocket) {
+            zmqMeterSubSocket.close();
         }
-    });
-    
-    console.log('📊 ZMQ meter subscriber connected');
+        zmqMeterSubSocket = new zmq.Subscriber();
+        zmqMeterSubSocket.connect("tcp://127.0.0.1:5556");
+        zmqMeterSubSocket.subscribe(''); // Subscribe to all messages
+        
+        // Listen for meter updates
+        zmqMeterSubSocket.on('message', (message) => {
+            try {
+                // ZMQ PUB/SUB sends messages as buffers, topic is prepended if subscribed
+                const messageStr = message.toString();
+                const data = JSON.parse(messageStr);
+                if (data.type === 'AUDIO_METER' && mainWindow && !mainWindow.isDestroyed()) {
+                    // Forward meter update to renderer process
+                    mainWindow.webContents.send('audio-meter-update', data.data);
+                }
+            } catch (error) {
+                console.error('Error parsing meter update:', error);
+            }
+        });
+        
+        console.log('📊 ZMQ meter subscriber connected');
+    } catch (error) {
+        console.error('❌ Failed to setup meter subscription:', error);
+        // Retry connection
+        setTimeout(() => setupMeterSubscription(), 2000);
+    }
 }
 
 async function sendToPython(type, data) {
@@ -108,22 +180,80 @@ async function processQueue() {
 
     isProcessing = true;
     const request = requestQueue.shift();
+    const maxRetries = 3;
+    let retries = 0;
 
-    try {
-        await zmqSocket.send(JSON.stringify({ type: request.type, data: request.data }));
-        const [result] = await zmqSocket.receive();
-        const response = JSON.parse(result.toString());
-        request.resolve(response);
-    } catch (error) {
-        console.error('Error communicating with Python backend:', error);
-        request.reject({ status: 'error', message: error.message });
-    } finally {
-        isProcessing = false;
-        // Process next item in queue
-        if (requestQueue.length > 0) {
-            processQueue();
+    while (retries < maxRetries) {
+        try {
+            if (!zmqSocket) {
+                throw new Error('ZMQ socket not initialized');
+            }
+
+            await zmqSocket.send(JSON.stringify({ type: request.type, data: request.data }));
+            const [result] = await zmqSocket.receive();
+            const response = JSON.parse(result.toString());
+            request.resolve(response);
+            break; // Success, exit retry loop
+        } catch (error) {
+            retries++;
+            console.error(`Error communicating with Python backend (attempt ${retries}/${maxRetries}):`, error);
+            
+            if (retries >= maxRetries) {
+                // All retries failed
+                request.reject({ status: 'error', message: error.message || 'Backend communication failed' });
+                
+                // Try to reconnect
+                if (error.code === 'ECONNREFUSED' || error.message.includes('socket')) {
+                    console.log('🔄 Attempting to reconnect ZMQ socket...');
+                    setTimeout(() => {
+                        setupZMQConnection();
+                    }, 1000);
+                }
+            } else {
+                // Wait before retry (exponential backoff)
+                await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, retries - 1)));
+            }
         }
     }
+
+    isProcessing = false;
+    // Process next item in queue
+    if (requestQueue.length > 0) {
+        processQueue();
+    }
+}
+
+// Connection health check
+function startConnectionHealthCheck() {
+    if (connectionHealthCheckInterval) {
+        clearInterval(connectionHealthCheckInterval);
+    }
+    
+    connectionHealthCheckInterval = setInterval(async () => {
+        if (!zmqSocket) {
+            return;
+        }
+        
+        try {
+            // Send a ping to check if backend is alive
+            const testRequest = { type: 'PING', data: {} };
+            await zmqSocket.send(JSON.stringify(testRequest));
+            const [result] = await zmqSocket.receive({ timeout: 2000 });
+            const response = JSON.parse(result.toString());
+            
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('backend-status', { status: 'connected' });
+            }
+        } catch (error) {
+            console.warn('⚠️  Backend health check failed:', error.message);
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('backend-status', { status: 'disconnected', error: error.message });
+            }
+            
+            // Try to reconnect
+            setupZMQConnection();
+        }
+    }, 10000); // Check every 10 seconds
 }
 
 // 3. Create Window
@@ -232,6 +362,12 @@ app.on('window-all-closed', () => {
 
 app.on('will-quit', () => {
     console.log('🛑 Shutting down...');
+    
+    // Stop health check
+    if (connectionHealthCheckInterval) {
+        clearInterval(connectionHealthCheckInterval);
+    }
+    
     if (zmqSocket) {
         zmqSocket.close();
     }
