@@ -191,19 +191,27 @@ Commands sent from UI to Python backend:
 - [x] OSC client for audio mixers (Behringer, Yamaha, Allen & Heath)
 - [x] VISCA client for PTZ cameras
 - [x] Connection modal for church profiles
-- [x] PTZ joystick component
-- [x] ATEM video switcher control
-- [x] Keyboard shortcuts
+- [x] PTZ joystick component with throttling and centering fixes
+- [x] ATEM video switcher control (backend + UI)
+- [x] ATEM UI controls (program/preview/cut/auto/fade buttons)
+- [x] Keyboard shortcuts (Cmd+K/N, Cmd+D, Arrow keys, 1-8)
 - [x] Multi-camera support
 - [x] Profile save/load functionality
+- [x] Network interface selector (similar to Dante configurer)
+- [x] WebRTC video streaming structure (HTTP/HLS support)
+- [x] PTZ preset store and recall (6 presets per camera)
+- [x] Audio meter visualization (VU meters on faders)
+- [x] Scene store/recall functionality (8 scenes)
+- [x] Compact single-screen layout (no scrolling)
+- [x] Test environment with simulators
 
-### 🔄 In Progress / Planned
-- [ ] WebRTC video streaming (structure ready)
-- [ ] ATEM UI controls (program/preview/cut/auto)
-- [ ] Advanced PTZ presets and recall
-- [ ] Audio meter visualization
-- [ ] Scene/recall functionality
+### 🔄 Future Enhancements
+- [ ] Full WebRTC signaling server integration
+- [ ] Real-time audio meter feedback from mixers
 - [ ] Multi-ME (Mix Effect) support for ATEM
+- [ ] Advanced PTZ features (focus, iris control)
+- [ ] MIDI device support
+- [ ] Customizable layouts and themes
 
 ## 🐛 Troubleshooting
 
