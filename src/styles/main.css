@@ -1407,3 +1407,126 @@ body {
     background: #444;
     border-color: #555;
 }
+
+/* Mixer Configurer Styles */
+.mixer-config-modal {
+    max-width: 900px;
+    max-height: 85vh;
+}
+
+.mixer-config-content {
+    padding: 1.5rem;
+    overflow-y: auto;
+    flex: 1;
+}
+
+.mixer-config-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1.5rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid #333;
+}
+
+.mixer-config-info {
+    font-size: 0.9rem;
+    color: #aaa;
+}
+
+.mixer-config-info p {
+    margin: 0.25rem 0;
+}
+
+.channels-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 1rem;
+    max-height: 50vh;
+    overflow-y: auto;
+}
+
+.channel-item {
+    background: #1a1a1a;
+    border: 2px solid #333;
+    border-radius: 6px;
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    transition: all 0.2s;
+}
+
+.channel-item.selected {
+    border-color: #4ade80;
+    background: #1a2a1f;
+}
+
+.channel-item.disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.channel-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.channel-checkbox {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+}
+
+.channel-number {
+    font-weight: 600;
+    color: #4ade80;
+    font-size: 0.9rem;
+}
+
+.channel-name-input {
+    background: #0d0d0d;
+    border: 1px solid #333;
+    border-radius: 4px;
+    padding: 0.5rem;
+    color: #fff;
+    font-size: 0.9rem;
+    width: 100%;
+}
+
+.channel-name-input:focus {
+    outline: none;
+    border-color: #4ade80;
+}
+
+.channel-fader-display {
+    font-size: 0.8rem;
+    color: #888;
+    text-align: center;
+    padding: 0.25rem;
+    background: #0d0d0d;
+    border-radius: 3px;
+}
+
+.audio-section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+}
+
+.audio-section-header h2 {
+    margin: 0;
+}
+
+.btn-small {
+    padding: 0.4rem 0.8rem;
+    font-size: 0.85rem;
+}
+
+.loading {
+    text-align: center;
+    padding: 2rem;
+    color: #888;
+}

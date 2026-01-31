@@ -82,6 +82,71 @@ def send_osc_message(channel, value, mixer_type='behringer'):
         print(f"  ❌ OSC Error: {e}")
         return False
 
+def get_channel_name(channel, mixer_type='behringer'):
+    """
+    Query channel name from mixer via OSC.
+    
+    Args:
+        channel (int): The channel number (1-based)
+        mixer_type (str): Type of mixer ('behringer', 'yamaha', or 'allenheath')
+    
+    Returns:
+        str: Channel name or None if not available
+    """
+    global _osc_client, _mixer_ip
+    
+    if _osc_client is None:
+        return None
+    
+    # Note: This requires the mixer to support OSC queries
+    # For now, we'll return a placeholder. Real implementation would need
+    # to set up an OSC server to receive the response
+    return None  # TODO: Implement OSC query for channel names
+
+def get_channel_fader(channel, mixer_type='behringer'):
+    """
+    Query current fader position from mixer via OSC.
+    
+    Args:
+        channel (int): The channel number (1-based)
+        mixer_type (str): Type of mixer ('behringer', 'yamaha', or 'allenheath')
+    
+    Returns:
+        float: Fader position (0.0 to 1.0) or None if not available
+    """
+    global _osc_client, _mixer_ip
+    
+    if _osc_client is None:
+        return None
+    
+    # Note: This requires the mixer to support OSC queries
+    # For now, we'll return None. Real implementation would need
+    # to set up an OSC server to receive the response
+    return None  # TODO: Implement OSC query for fader positions
+
+def query_all_channels(mixer_type='behringer', max_channels=32):
+    """
+    Query all channel names and fader positions from mixer.
+    This is a placeholder - real implementation would query via OSC.
+    
+    Args:
+        mixer_type (str): Type of mixer
+        max_channels (int): Maximum number of channels to query
+    
+    Returns:
+        list: List of dicts with channel info {channel: int, name: str, fader: float}
+    """
+    # For now, return placeholder data
+    # In production, this would query the mixer via OSC
+    channels = []
+    for ch in range(1, max_channels + 1):
+        channels.append({
+            'channel': ch,
+            'name': f'Ch {ch:02d}',  # Placeholder name
+            'fader': None  # Would be queried from mixer
+        })
+    return channels
+
 def disconnect_osc():
     """Disconnect from OSC mixer."""
     global _osc_client, _mixer_ip

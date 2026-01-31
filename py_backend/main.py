@@ -3,7 +3,7 @@ import json
 import zmq
 import os
 import time
-from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc
+from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc, query_all_channels
 from modules.osc_server import start_osc_meter_server, stop_osc_meter_server
 from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset
 from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem
@@ -282,6 +282,14 @@ while True:
             # Health check ping
             response["message"] = "pong"
             response["timestamp"] = time.time()
+        
+        elif cmd_type == 'QUERY_MIXER_CHANNELS':
+            # Query all channels from mixer
+            mixer_type = data.get('mixer_type', 'behringer')
+            max_channels = data.get('max_channels', 32)
+            channels = query_all_channels(mixer_type, max_channels)
+            response["channels"] = channels
+            response["message"] = f"Queried {len(channels)} channels"
             
         else:
             response = {"status": "error", "message": f"Unknown command type: {cmd_type}"}

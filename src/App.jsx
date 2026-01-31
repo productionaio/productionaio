@@ -63,10 +63,15 @@ function AudioFader({ channelID, label, onSlide, meterLevel, meterPeak }) {
 function App() {
     const [status, setStatus] = React.useState('Ready');
     const [isModalOpen, setIsModalOpen] = React.useState(false);
+    const [isMixerConfigOpen, setIsMixerConfigOpen] = React.useState(false);
     const [connectedChurch, setConnectedChurch] = React.useState(null);
     const [cameras, setCameras] = React.useState([]);
     const [selectedCamera, setSelectedCamera] = React.useState(null);
     const [meterLevels, setMeterLevels] = React.useState({}); // { channel: level (0-1) }
+    const [configuredChannels, setConfiguredChannels] = React.useState({
+        selectedChannels: [1, 2, 3, 4, 5, 6, 7, 8],
+        channelNames: {} // { channel: name }
+    });
 
     const handleCommand = async (type, data) => {
         try {
@@ -91,7 +96,29 @@ function App() {
         if (churchData.cameras && churchData.cameras.length > 0) {
             setSelectedCamera(churchData.cameras[0].id);
         }
+        // Load channel configuration from profile if available
+        if (churchData.channel_config) {
+            setConfiguredChannels(churchData.channel_config);
+        } else {
+            // Default to first 8 channels
+            setConfiguredChannels({
+                selectedChannels: [1, 2, 3, 4, 5, 6, 7, 8],
+                channelNames: {}
+            });
+        }
         setStatus(`✓ Connected to ${churchData.name}`);
+    };
+
+    const handleChannelsConfigured = (config) => {
+        setConfiguredChannels(config);
+        // Save to profile
+        if (connectedChurch) {
+            const updatedChurch = {
+                ...connectedChurch,
+                channel_config: config
+            };
+            handleCommand('SAVE_PROFILE', { profile: updatedChurch });
+        }
     };
 
     const handleDisconnect = async () => {
@@ -338,15 +365,25 @@ function App() {
                             )}
                             
                             <section className="audio-section">
-                                <h2>Audio Mixer</h2>
+                                <div className="audio-section-header">
+                                    <h2>Audio Mixer</h2>
+                                    <button 
+                                        className="btn btn-small btn-secondary"
+                                        onClick={() => setIsMixerConfigOpen(true)}
+                                        title="Configure mixer channels"
+                                    >
+                                        ⚙️ Configure
+                                    </button>
+                                </div>
                                 <div className="fader-bank-compact">
-                                    {[1, 2, 3, 4, 5, 6, 7, 8].map((ch) => {
+                                    {configuredChannels.selectedChannels.map((ch) => {
                                         const meterData = meterLevels[ch];
+                                        const channelName = configuredChannels.channelNames[ch] || `Ch ${ch}`;
                                         return (
                                             <AudioFader
                                                 key={ch}
                                                 channelID={ch}
-                                                label={`Ch ${ch}`}
+                                                label={channelName}
                                                 meterLevel={meterData?.level}
                                                 meterPeak={meterData?.peak}
                                                 onSlide={(value) => handleCommand('AUDIO_FADER', {
@@ -376,6 +413,14 @@ function App() {
                 onClose={() => setIsModalOpen(false)}
                 onConnect={handleConnect}
             />
+            {connectedChurch && (
+                <MixerConfigurer 
+                    isOpen={isMixerConfigOpen} 
+                    onClose={() => setIsMixerConfigOpen(false)}
+                    mixerType={connectedChurch.mixer_type || 'behringer'}
+                    onChannelsConfigured={handleChannelsConfigured}
+                />
+            )}
         </div>
     );
 }
