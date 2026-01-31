@@ -341,11 +341,8 @@ function App() {
                                                 cameraId={camera.id}
                                                 onMove={(moveData) => handlePTZMove(camera.id, moveData)}
                                                 onStop={() => handlePTZStop(camera.id)}
-                                            />
-                                            <PTZPresets
-                                                cameraId={camera.id}
-                                                onRecall={handlePTZRecallPreset}
-                                                onStore={handlePTZStorePreset}
+                                                onSavePreset={handlePTZStorePreset}
+                                                onRecallPreset={handlePTZRecallPreset}
                                             />
                                         </div>
                                     ))}
