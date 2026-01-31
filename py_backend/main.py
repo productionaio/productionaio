@@ -16,17 +16,21 @@ socket = context.socket(zmq.REP)
 try:
     socket.bind("tcp://127.0.0.1:5555")
 except zmq.error.ZMQError as e:
-    if "Address already in use" in str(e) or "Address already in use" in str(e):
+    if "Address already in use" in str(e):
         print("⚠️  Port 5555 already in use.")
-        print("   This usually means another instance is running.")
-        print("   Please close the other instance or restart the app.")
-        print("   Attempting to continue anyway...")
-        # Try to use a different port as fallback
+        print("   This usually means another instance of the Python backend is running.")
+        print("   Please close any other instances or restart the app.")
+        print("   Attempting to use fallback port 5557...")
+        # Try to use a different port as fallback (5557, since 5556 is for meters)
         try:
-            socket.bind("tcp://127.0.0.1:5556")
-            print("   Using fallback port 5556 instead")
-        except:
-            print("   ❌ Could not bind to any port. Exiting.")
+            socket.close()
+            socket = context.socket(zmq.REP)
+            socket.bind("tcp://127.0.0.1:5557")
+            print("   ✅ Using fallback port 5557 for ZMQ communication")
+            print("   ⚠️  Note: Electron will need to connect to port 5557")
+        except Exception as e2:
+            print(f"   ❌ Could not bind to fallback port either: {e2}")
+            print("   Please close any other instances and try again.")
             import sys
             sys.exit(1)
     else:

@@ -140,19 +140,19 @@ function setupZMQConnection() {
         }
         zmqSocket = new zmq.Request();
         
-        // Try primary port first, then fallback
+        // Try primary port first, then fallback (5557, since 5556 is for meters)
         let connected = false;
         try {
             zmqSocket.connect("tcp://127.0.0.1:5555");
             connected = true;
         } catch (error) {
-            safeLog('⚠️  Port 5555 unavailable, trying fallback port 5556...', true);
+            safeLog('⚠️  Port 5555 unavailable, trying fallback port 5557...', true);
             try {
                 if (zmqSocket) {
                     zmqSocket.close();
                 }
                 zmqSocket = new zmq.Request();
-                zmqSocket.connect("tcp://127.0.0.1:5556");
+                zmqSocket.connect("tcp://127.0.0.1:5557");
                 connected = true;
             } catch (e) {
                 safeLog(`❌ Failed to connect to Python backend on both ports: ${e.message}`, true);
