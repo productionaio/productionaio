@@ -1,0 +1,209 @@
+const { app, BrowserWindow, ipcMain } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { spawn } = require('child_process');
+const zmq = require('zeromq');
+
+let pythonProcess = null;
+let mainWindow = null;
+let zmqSocket = null;
+let requestQueue = [];
+let isProcessing = false;
+
+// 1. Spawn Python Backend
+function startPythonBackend() {
+    // Use virtual environment Python if it exists, otherwise fall back to system Python
+    const venvPython = process.platform === 'win32' 
+        ? path.join(__dirname, 'py_backend', 'venv', 'Scripts', 'python.exe')
+        : path.join(__dirname, 'py_backend', 'venv', 'bin', 'python3');
+    
+    const systemPython = process.platform === 'win32' ? 'python' : 'python3';
+    const pythonPath = fs.existsSync(venvPython) ? venvPython : systemPython;
+    
+    const scriptPath = path.join(__dirname, 'py_backend', 'main.py');
+    
+    pythonProcess = spawn(pythonPath, [scriptPath], {
+        cwd: path.join(__dirname, 'py_backend'),
+        stdio: ['ignore', 'pipe', 'pipe']
+    });
+
+    pythonProcess.stdout.on('data', (data) => {
+        console.log(`Python Output: ${data.toString()}`);
+    });
+
+    pythonProcess.stderr.on('data', (data) => {
+        console.error(`Python Error: ${data.toString()}`);
+    });
+
+    pythonProcess.on('close', (code) => {
+        console.log(`Python process exited with code ${code}`);
+        if (code !== 0 && code !== null) {
+            console.error('Python backend crashed. Attempting to restart...');
+            // Could implement auto-restart logic here
+        }
+    });
+
+    // Give Python a moment to start up before connecting ZMQ
+    setTimeout(() => {
+        setupZMQConnection();
+    }, 2000);
+}
+
+// 2. Setup ZMQ Request Socket (To talk to Python)
+function setupZMQConnection() {
+    zmqSocket = new zmq.Request();
+    zmqSocket.connect("tcp://127.0.0.1:5555");
+    console.log('🔌 ZMQ socket connected to Python backend');
+}
+
+async function sendToPython(type, data) {
+    if (!zmqSocket) {
+        console.error('ZMQ socket not initialized');
+        return { status: 'error', message: 'Backend not ready' };
+    }
+
+    return new Promise((resolve, reject) => {
+        // Add to queue
+        requestQueue.push({ type, data, resolve, reject });
+        processQueue();
+    });
+}
+
+async function processQueue() {
+    if (isProcessing || requestQueue.length === 0) {
+        return;
+    }
+
+    isProcessing = true;
+    const request = requestQueue.shift();
+
+    try {
+        await zmqSocket.send(JSON.stringify({ type: request.type, data: request.data }));
+        const [result] = await zmqSocket.receive();
+        const response = JSON.parse(result.toString());
+        request.resolve(response);
+    } catch (error) {
+        console.error('Error communicating with Python backend:', error);
+        request.reject({ status: 'error', message: error.message });
+    } finally {
+        isProcessing = false;
+        // Process next item in queue
+        if (requestQueue.length > 0) {
+            processQueue();
+        }
+    }
+}
+
+// 3. Create Window
+function createWindow() {
+    mainWindow = new BrowserWindow({
+        width: 1200,
+        height: 800,
+        webPreferences: {
+            nodeIntegration: true,
+            contextIsolation: false // Simplifies IPC for MVP
+        }
+    });
+    
+    // Load the React app (will be served by react-scripts in dev mode)
+    if (process.env.NODE_ENV === 'development') {
+        mainWindow.loadURL('http://localhost:3000');
+        mainWindow.webContents.openDevTools();
+    } else {
+        mainWindow.loadFile(path.join(__dirname, 'src', 'index.html'));
+    }
+}
+
+// 4. Handle UI Events via IPC
+ipcMain.handle('send-command', async (event, args) => {
+    // args example: { type: 'AUDIO_FADER', data: {...} }
+    console.log('📨 Received command from UI:', args);
+    const response = await sendToPython(args.type, args.data);
+    return response;
+});
+
+// Get network interfaces
+ipcMain.handle('get-network-interfaces', async () => {
+    const os = require('os');
+    const networkInterfaces = os.networkInterfaces();
+    const interfaces = [];
+
+    for (const [name, addresses] of Object.entries(networkInterfaces)) {
+        if (!addresses) continue;
+        
+        // Filter out internal/loopback interfaces unless they have external addresses
+        const externalAddresses = addresses.filter(addr => 
+            addr.family === 'IPv4' && !addr.internal
+        );
+        const internalAddresses = addresses.filter(addr => 
+            addr.family === 'IPv4' && addr.internal
+        );
+        
+        // Get MAC address (usually from first address)
+        const mac = addresses.find(addr => addr.mac && addr.mac !== '00:00:00:00:00:00')?.mac;
+        
+        // Use external addresses if available, otherwise internal
+        const allAddresses = externalAddresses.length > 0 ? externalAddresses : internalAddresses;
+        
+        if (allAddresses.length > 0) {
+            interfaces.push({
+                name: name,
+                internal: addresses[0]?.internal || false,
+                addresses: allAddresses.map(addr => ({
+                    address: addr.address,
+                    netmask: addr.netmask,
+                    family: addr.family
+                })),
+                mac: mac || '00:00:00:00:00:00'
+            });
+        }
+    }
+
+    // Sort: external interfaces first, then by name
+    interfaces.sort((a, b) => {
+        if (a.internal !== b.internal) {
+            return a.internal ? 1 : -1;
+        }
+        return a.name.localeCompare(b.name);
+    });
+
+    return interfaces;
+});
+
+// 5. Keyboard Shortcuts
+app.on('ready', () => {
+    // Register global shortcuts
+    const { globalShortcut } = require('electron');
+    
+    // Register shortcuts (will be handled by renderer process)
+    // Global shortcuts can be registered here if needed
+});
+
+// App lifecycle
+app.whenReady().then(() => {
+    console.log('🚀 Electron app starting...');
+    startPythonBackend();
+    createWindow();
+
+    app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0) {
+            createWindow();
+        }
+    });
+});
+
+app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+        app.quit();
+    }
+});
+
+app.on('will-quit', () => {
+    console.log('🛑 Shutting down...');
+    if (zmqSocket) {
+        zmqSocket.close();
+    }
+    if (pythonProcess) {
+        pythonProcess.kill();
+    }
+});

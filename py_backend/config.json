@@ -1,0 +1,35 @@
+{
+  "churches": [
+    {
+      "name": "",
+      "mixer_ip": "127.0.0.1",
+      "mixer_port": 9000,
+      "mixer_type": "behringer",
+      "cameras": [
+        {
+          "id": "cam1",
+          "ip": "127.0.0.1",
+          "port": 52381
+        }
+      ],
+      "atem_ip": "127.0.0.1",
+      "atem_id": "atem1"
+    },
+    {
+      "name": "test",
+      "mixer_ip": "127.0.0.1",
+      "mixer_port": 9000,
+      "mixer_type": "behringer",
+      "cameras": [
+        {
+          "id": "cam1",
+          "ip": "127.0.0.1",
+          "port": 52381
+        }
+      ],
+      "atem_ip": "127.0.0.1",
+      "atem_id": "atem1"
+    }
+  ],
+  "default_profile": null
+}

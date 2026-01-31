@@ -1,0 +1,240 @@
+# The Hub - Universal Remote Console
+
+A desktop application for remote church production control, combining Electron (UI) and Python (hardware control) in a hybrid architecture.
+
+## 🏗️ Architecture
+
+- **Frontend:** Electron + React (UI layer)
+- **Backend:** Python 3 (hardware protocol handlers)
+- **Communication:** ZeroMQ (inter-process communication)
+
+## 📋 Prerequisites
+
+- Node.js (v16 or higher)
+- Python 3.8 or higher
+- npm or yarn
+
+## 🚀 Setup Instructions
+
+### 1. Install Node.js Dependencies
+
+```bash
+npm install
+```
+
+### 2. Set Up Python Environment
+
+```bash
+cd py_backend
+python3 -m venv venv
+source venv/bin/activate  # On Windows: venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+### 3. Run the Application
+
+```bash
+npm start
+```
+
+This will:
+- Start the Python backend service
+- Launch the Electron window
+- Connect the UI to the backend via ZeroMQ
+
+## 🧪 Testing the Application
+
+### Quick Visual Test (No Hardware Needed)
+
+1. Start the app: `npm start`
+2. Click "🔌 Connect to Church"
+3. Fill in test data (use `127.0.0.1` for IPs)
+4. Save profile and connect
+5. Move faders and joystick - check terminal for command output
+
+### Test with Simulators
+
+**Test OSC (Audio Mixer):**
+```bash
+# Terminal 1: Start OSC monitor
+cd py_backend
+source venv/bin/activate
+python test_osc_monitor.py 9000
+
+# Terminal 2: Start the app
+npm start
+# Then connect with mixer IP: 127.0.0.1:9000
+```
+
+**Test VISCA (PTZ Camera):**
+```bash
+# Terminal 1: Start VISCA listener
+cd py_backend
+source venv/bin/activate
+python test_visca_listener.py 52381
+
+# Terminal 2: Start the app
+npm start
+# Then connect with camera IP: 127.0.0.1:52381
+```
+
+### Automated Backend Test
+
+Test the Python backend directly:
+```bash
+# Make sure the app is running first (npm start)
+cd py_backend
+source venv/bin/activate
+python ../test_connection.py
+```
+
+See `TESTING_GUIDE.md` for detailed testing instructions.
+
+## 📁 Project Structure
+
+```
+church-remote-console/
+├── main.js                 # Electron main process
+├── src/
+│   ├── index.html          # React entry point
+│   ├── App.jsx             # Main dashboard
+│   ├── components/         # React components
+│   └── styles/             # CSS styling
+└── py_backend/
+    ├── main.py             # Python ZMQ listener
+    ├── modules/            # Protocol handlers (OSC, VISCA, ATEM)
+    └── config.json         # Church profiles
+```
+
+## 🔧 Development
+
+The Python backend runs as a child process spawned by Electron. Communication happens via ZeroMQ on `tcp://127.0.0.1:5555`.
+
+### Command Format
+
+Commands sent from UI to Python backend:
+
+**Audio Fader:**
+```json
+{
+  "type": "AUDIO_FADER",
+  "data": {
+    "ch": 1,
+    "val": 0.75,
+    "mixer_type": "behringer"
+  }
+}
+```
+
+**PTZ Camera:**
+```json
+{
+  "type": "PTZ_MOVE",
+  "data": {
+    "camera_id": "cam1",
+    "direction": "left",
+    "speed": 5
+  }
+}
+```
+
+**ATEM Switcher:**
+```json
+{
+  "type": "ATEM_COMMAND",
+  "data": {
+    "atem_id": "atem1",
+    "command": "program",
+    "input": 1,
+    "me": 0
+  }
+}
+```
+
+### Supported ATEM Commands
+- `program` - Set program input
+- `preview` - Set preview input
+- `cut` - Perform cut transition
+- `auto` - Perform auto transition
+- `fade` - Perform fade transition (with rate)
+
+## ⌨️ Keyboard Shortcuts
+
+| Shortcut | Action |
+|----------|--------|
+| `Cmd/Ctrl + K` or `Cmd/Ctrl + N` | Open connection modal |
+| `Cmd/Ctrl + D` | Disconnect from current church |
+| `Escape` | Close modal/dialog |
+| `1-8` | Focus audio fader (when connected) |
+| `Arrow Keys` | Control PTZ camera (when connected) |
+
+**Note:** On macOS, use `Cmd`; on Windows/Linux, use `Ctrl`.
+
+## 🎛️ Supported Hardware
+
+### Audio Mixers (via OSC)
+- ✅ **Behringer X32/M32** - Port 9000
+- ✅ **Yamaha QL/CL/TF Series** - Port 10023
+- ✅ **Allen & Heath SQ Series** - Port 9000
+
+### PTZ Cameras (via VISCA-over-IP)
+- ✅ **Sony PTZ Cameras** - Port 52381 (default)
+- ✅ **Panasonic PTZ Cameras** - Port 52381 (default)
+- ✅ **Most VISCA-compatible cameras**
+
+### Video Switchers
+- ✅ **Blackmagic Design ATEM** - Via PyATEMMax library
+
+## 🚀 Phase 2 Features
+
+### ✅ Completed
+- [x] OSC client for audio mixers (Behringer, Yamaha, Allen & Heath)
+- [x] VISCA client for PTZ cameras
+- [x] Connection modal for church profiles
+- [x] PTZ joystick component
+- [x] ATEM video switcher control
+- [x] Keyboard shortcuts
+- [x] Multi-camera support
+- [x] Profile save/load functionality
+
+### 🔄 In Progress / Planned
+- [ ] WebRTC video streaming (structure ready)
+- [ ] ATEM UI controls (program/preview/cut/auto)
+- [ ] Advanced PTZ presets and recall
+- [ ] Audio meter visualization
+- [ ] Scene/recall functionality
+- [ ] Multi-ME (Mix Effect) support for ATEM
+
+## 🐛 Troubleshooting
+
+**Python backend not starting:**
+- Ensure Python 3 is installed and in PATH
+- Check that all Python dependencies are installed: `pip install -r py_backend/requirements.txt`
+- Verify the `py_backend/main.py` file exists
+- Check terminal for Python import errors
+
+**ZMQ connection errors:**
+- Wait 2-3 seconds after app launch for Python to initialize
+- Check that port 5555 is not in use by another application
+- Verify virtual environment is activated
+
+**OSC/VISCA not connecting:**
+- Verify IP addresses are correct
+- Check network connectivity (ping the device)
+- Ensure ports are not blocked by firewall
+- For testing, use `127.0.0.1` with test listeners
+
+**ATEM not connecting:**
+- Ensure ATEM is on the same network
+- Default ATEM IP is usually `192.168.10.240` (check ATEM settings)
+- Verify PyATEMMax library is installed: `pip install PyATEMMax`
+
+**UI not responding:**
+- Open DevTools (Cmd+Option+I on macOS, Ctrl+Shift+I on Windows/Linux)
+- Check console for JavaScript errors
+- Verify Electron IPC is working
+- Try restarting the application
+
+## 📄 License
+
+MIT
