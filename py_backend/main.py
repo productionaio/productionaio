@@ -12,17 +12,23 @@ from modules.atem_client import send_atem_command, initialize_atem_connection, d
 context = zmq.Context()
 socket = context.socket(zmq.REP)
 
-# Handle port already in use - try to unbind first
+# Handle port already in use
 try:
     socket.bind("tcp://127.0.0.1:5555")
 except zmq.error.ZMQError as e:
-    if "Address already in use" in str(e):
-        print("⚠️  Port 5555 already in use. Trying to reuse...")
-        # Close and recreate socket
-        socket.close()
-        socket = context.socket(zmq.REP)
-        socket.setsockopt(zmq.ZMQ_REUSEADDR, 1)
-        socket.bind("tcp://127.0.0.1:5555")
+    if "Address already in use" in str(e) or "Address already in use" in str(e):
+        print("⚠️  Port 5555 already in use.")
+        print("   This usually means another instance is running.")
+        print("   Please close the other instance or restart the app.")
+        print("   Attempting to continue anyway...")
+        # Try to use a different port as fallback
+        try:
+            socket.bind("tcp://127.0.0.1:5556")
+            print("   Using fallback port 5556 instead")
+        except:
+            print("   ❌ Could not bind to any port. Exiting.")
+            import sys
+            sys.exit(1)
     else:
         raise
 
