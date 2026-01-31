@@ -139,13 +139,34 @@ function setupZMQConnection() {
             }
         }
         zmqSocket = new zmq.Request();
-        zmqSocket.connect("tcp://127.0.0.1:5555");
-        // Note: zeromq doesn't expose setsockopt directly, timeout handled in receive
         
-        safeLog('🔌 ZMQ socket connected to Python backend');
+        // Try primary port first, then fallback
+        let connected = false;
+        try {
+            zmqSocket.connect("tcp://127.0.0.1:5555");
+            connected = true;
+        } catch (error) {
+            safeLog('⚠️  Port 5555 unavailable, trying fallback port 5556...', true);
+            try {
+                if (zmqSocket) {
+                    zmqSocket.close();
+                }
+                zmqSocket = new zmq.Request();
+                zmqSocket.connect("tcp://127.0.0.1:5556");
+                connected = true;
+            } catch (e) {
+                safeLog(`❌ Failed to connect to Python backend on both ports: ${e.message}`, true);
+            }
+        }
         
-        // Reset restart counter on successful connection
-        pythonRestartAttempts = 0;
+        if (connected) {
+            safeLog('🔌 ZMQ socket connected to Python backend');
+            // Reset restart counter on successful connection
+            pythonRestartAttempts = 0;
+        } else {
+            // Retry connection
+            setTimeout(() => setupZMQConnection(), 2000);
+        }
     } catch (error) {
         safeLog(`❌ Failed to setup ZMQ connection: ${error.message}`, true);
         // Retry connection
