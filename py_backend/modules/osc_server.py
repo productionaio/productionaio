@@ -58,6 +58,16 @@ def start_osc_meter_server(port=10000, mixer_type='behringer', zmq_pub_port=5556
         for ch in range(1, 33):
             osc_path = f"/ch/{ch}/meter"
             disp.map(osc_path, handle_allenheath_meter)
+        
+        # SQ also sends fader positions via feedback: /ch/{channel}/mix/fader
+        for ch in range(1, 33):
+            fader_path = f"/ch/{ch}/mix/fader"
+            disp.map(fader_path, handle_sq_fader_feedback)
+        
+        # SQ channel names: /ch/{channel}/config/name
+        for ch in range(1, 33):
+            name_path = f"/ch/{ch}/config/name"
+            disp.map(name_path, handle_sq_channel_name)
     
     # Create and start OSC server
     try:
@@ -137,6 +147,54 @@ def handle_allenheath_meter(osc_path, *args):
         
         if channel:
             send_meter_update(channel, level)
+
+def handle_sq_fader_feedback(osc_path, *args):
+    """Handle SQ fader position feedback."""
+    global _meter_pub_socket
+    
+    if not _meter_pub_socket or not args:
+        return
+    
+    try:
+        channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
+        fader_value = float(args[0]) if len(args) > 0 and isinstance(args[0], (int, float)) else None
+        
+        if channel and fader_value is not None:
+            # Send fader position update
+            message = {
+                "type": "FADER_POSITION",
+                "data": {
+                    "channel": channel,
+                    "position": fader_value
+                }
+            }
+            _meter_pub_socket.send_string(json.dumps(message))
+    except Exception as e:
+        print(f"  ⚠️  Error handling SQ fader feedback: {e}")
+
+def handle_sq_channel_name(osc_path, *args):
+    """Handle SQ channel name feedback."""
+    global _meter_pub_socket
+    
+    if not _meter_pub_socket or not args:
+        return
+    
+    try:
+        channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
+        channel_name = str(args[0]) if len(args) > 0 else None
+        
+        if channel and channel_name:
+            # Send channel name update
+            message = {
+                "type": "CHANNEL_NAME",
+                "data": {
+                    "channel": channel,
+                    "name": channel_name
+                }
+            }
+            _meter_pub_socket.send_string(json.dumps(message))
+    except Exception as e:
+        print(f"  ⚠️  Error handling SQ channel name: {e}")
 
 def send_meter_update(channel, level):
     """Send meter update to Electron via ZMQ PUB socket."""

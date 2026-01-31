@@ -171,12 +171,21 @@ async function setupMeterSubscription() {
                         // ZMQ PUB/SUB sends messages as buffers
                         const messageStr = message.toString();
                         const data = JSON.parse(messageStr);
-                        if (data.type === 'AUDIO_METER' && mainWindow && !mainWindow.isDestroyed()) {
-                            // Forward meter update to renderer process
-                            mainWindow.webContents.send('audio-meter-update', data.data);
+                        
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            if (data.type === 'AUDIO_METER') {
+                                // Forward meter update to renderer process
+                                mainWindow.webContents.send('audio-meter-update', data.data);
+                            } else if (data.type === 'FADER_POSITION') {
+                                // Forward fader position update
+                                mainWindow.webContents.send('fader-position-update', data.data);
+                            } else if (data.type === 'CHANNEL_NAME') {
+                                // Forward channel name update
+                                mainWindow.webContents.send('channel-name-update', data.data);
+                            }
                         }
                     } catch (error) {
-                        console.error('Error parsing meter update:', error);
+                        console.error('Error parsing update:', error);
                     }
                 }
             } catch (error) {

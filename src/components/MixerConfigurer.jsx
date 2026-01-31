@@ -73,11 +73,19 @@ function MixerConfigurer({ isOpen, onClose, mixerType, onChannelsConfigured }) {
     const handleSyncFaders = async () => {
         setSyncing(true);
         try {
-            // Query fader positions from mixer
-            // For now, we'll simulate this - in production, this would query via OSC
-            console.log('Syncing fader positions from mixer...');
-            // TODO: Implement actual OSC query for fader positions
-            alert('Fader sync not yet implemented. This will query current fader positions from the mixer.');
+            // Request fader positions from mixer via OSC feedback
+            // The mixer will send fader positions via OSC feedback if configured
+            console.log('Requesting fader positions from mixer...');
+            
+            // For SQ mixers, we need to request OSC feedback
+            // The actual positions will come via OSC feedback messages
+            // For now, show a message about configuration
+            alert('Fader sync requires OSC feedback to be enabled on your SQ mixer.\n\n' +
+                  'Please ensure:\n' +
+                  '1. OSC Feedback is enabled in SQ Setup > OSC\n' +
+                  '2. OSC Feedback IP is set to your computer\'s IP\n' +
+                  '3. "Send Fader Positions" is enabled\n\n' +
+                  'Fader positions will update automatically when received.');
         } catch (error) {
             console.error('Failed to sync faders:', error);
             alert('Failed to sync fader positions: ' + error.message);

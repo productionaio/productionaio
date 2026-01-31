@@ -11,7 +11,20 @@ from modules.atem_client import send_atem_command, initialize_atem_connection, d
 # Setup ZeroMQ Context (Listening for Electron)
 context = zmq.Context()
 socket = context.socket(zmq.REP)
-socket.bind("tcp://127.0.0.1:5555")
+
+# Handle port already in use - try to unbind first
+try:
+    socket.bind("tcp://127.0.0.1:5555")
+except zmq.error.ZMQError as e:
+    if "Address already in use" in str(e):
+        print("⚠️  Port 5555 already in use. Trying to reuse...")
+        # Close and recreate socket
+        socket.close()
+        socket = context.socket(zmq.REP)
+        socket.setsockopt(zmq.ZMQ_REUSEADDR, 1)
+        socket.bind("tcp://127.0.0.1:5555")
+    else:
+        raise
 
 print("🐍 Python Backend Service Started...")
 print("📡 Listening on tcp://127.0.0.1:5555")
@@ -85,9 +98,28 @@ while True:
                 # Start OSC meter server to receive meter data
                 # Note: Mixer needs to be configured to send meter data to this port
                 meter_port = data.get('meter_port', 10000)
+                
+                # Get local IP for OSC feedback configuration
+                import socket
+                try:
+                    # Get the IP address that can reach the mixer
+                    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    s.connect((mixer_ip, 80))
+                    local_ip = s.getsockname()[0]
+                    s.close()
+                except:
+                    local_ip = "127.0.0.1"
+                
                 start_osc_meter_server(port=meter_port, mixer_type=mixer_type, zmq_pub_port=5556)
-            else:
-                print("  ⚠️  No mixer IP provided")
+                
+                if mixer_type.lower() in ['allenheath', 'allen_heath', 'sq']:
+                    print(f"  📋 SQ Mixer Configuration Required:")
+                    print(f"     1. On SQ mixer, go to: Setup > OSC")
+                    print(f"     2. Enable 'OSC Feedback'")
+                    print(f"     3. Set 'OSC Feedback IP' to: {local_ip}")
+                    print(f"     4. Set 'OSC Feedback Port' to: {meter_port}")
+                    print(f"     5. Enable 'Send Meters' for real-time meter data")
+                    print(f"     6. Enable 'Send Fader Positions' for fader sync")
             
             # Initialize VISCA connections for cameras
             visca_successes = {}

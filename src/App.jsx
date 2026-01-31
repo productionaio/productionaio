@@ -188,7 +188,7 @@ function App() {
         });
     };
 
-    // Listen for real-time audio meter updates
+    // Listen for real-time audio meter updates and other OSC feedback
     React.useEffect(() => {
         const handleMeterUpdate = (event, meterData) => {
             // meterData: { channel, level (0-1), peak }
@@ -203,14 +203,46 @@ function App() {
             }
         };
 
-        // Listen for meter updates from main process
+        const handleFaderPosition = (event, faderData) => {
+            // faderData: { channel, position (0-1) }
+            if (faderData && faderData.channel !== undefined) {
+                // Update fader position in UI
+                const faderElement = document.querySelector(`[data-channel="${faderData.channel}"]`);
+                if (faderElement && faderElement.value !== faderData.position.toString()) {
+                    faderElement.value = faderData.position;
+                    // Trigger change event to update state
+                    const event = new Event('input', { bubbles: true });
+                    faderElement.dispatchEvent(event);
+                }
+            }
+        };
+
+        const handleChannelName = (event, nameData) => {
+            // nameData: { channel, name }
+            if (nameData && nameData.channel !== undefined) {
+                // Update channel name in configuration
+                setConfiguredChannels(prev => ({
+                    ...prev,
+                    channelNames: {
+                        ...prev.channelNames,
+                        [nameData.channel]: nameData.name
+                    }
+                }));
+            }
+        };
+
+        // Listen for updates from main process
         if (ipcRenderer) {
             ipcRenderer.on('audio-meter-update', handleMeterUpdate);
+            ipcRenderer.on('fader-position-update', handleFaderPosition);
+            ipcRenderer.on('channel-name-update', handleChannelName);
         }
 
         return () => {
             if (ipcRenderer) {
                 ipcRenderer.removeListener('audio-meter-update', handleMeterUpdate);
+                ipcRenderer.removeListener('fader-position-update', handleFaderPosition);
+                ipcRenderer.removeListener('channel-name-update', handleChannelName);
             }
         };
     }, []);

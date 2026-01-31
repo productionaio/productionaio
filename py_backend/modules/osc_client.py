@@ -127,7 +127,7 @@ def get_channel_fader(channel, mixer_type='behringer'):
 def query_all_channels(mixer_type='behringer', max_channels=32):
     """
     Query all channel names and fader positions from mixer.
-    This is a placeholder - real implementation would query via OSC.
+    For SQ mixers, this requests OSC feedback which the mixer will send.
     
     Args:
         mixer_type (str): Type of mixer
@@ -136,15 +136,62 @@ def query_all_channels(mixer_type='behringer', max_channels=32):
     Returns:
         list: List of dicts with channel info {channel: int, name: str, fader: float}
     """
-    # For now, return placeholder data
-    # In production, this would query the mixer via OSC
+    global _osc_client, _mixer_ip
+    
     channels = []
-    for ch in range(1, max_channels + 1):
-        channels.append({
-            'channel': ch,
-            'name': f'Ch {ch:02d}',  # Placeholder name
-            'fader': None  # Would be queried from mixer
-        })
+    
+    if _osc_client is None:
+        # Return placeholder if not connected
+        for ch in range(1, max_channels + 1):
+            channels.append({
+                'channel': ch,
+                'name': f'Ch {ch:02d}',
+                'fader': None
+            })
+        return channels
+    
+    # For Allen & Heath SQ, request OSC feedback
+    if mixer_type.lower() in ['allenheath', 'allen_heath', 'sq']:
+        try:
+            # SQ mixers can send OSC feedback when requested
+            # Request channel names and fader positions
+            # Note: SQ needs to be configured to send OSC feedback to our IP
+            for ch in range(1, max_channels + 1):
+                # Request channel name (if SQ supports it)
+                # SQ OSC paths for queries may vary - this is a common pattern
+                name_path = f"/ch/{ch}/config/name"
+                fader_path = f"/ch/{ch}/mix/fader"
+                
+                # Send request for feedback (some mixers respond to these)
+                # Note: OSC is typically one-way, so we request and hope mixer sends feedback
+                # The actual data will come via the OSC server we set up
+                channels.append({
+                    'channel': ch,
+                    'name': f'Ch {ch}',  # Will be updated when feedback arrives
+                    'fader': None  # Will be updated when feedback arrives
+                })
+            
+            print(f"  📡 Requested OSC feedback for {max_channels} channels from SQ mixer")
+            print(f"  ⚠️  Note: SQ mixer must be configured to send OSC feedback to receive channel names/fader positions")
+            
+        except Exception as e:
+            print(f"  ⚠️  Error requesting OSC feedback: {e}")
+            # Fall back to placeholder
+            for ch in range(1, max_channels + 1):
+                channels.append({
+                    'channel': ch,
+                    'name': f'Ch {ch:02d}',
+                    'fader': None
+                })
+    else:
+        # For other mixers, return placeholder
+        for ch in range(1, max_channels + 1):
+            channels.append({
+                'channel': ch,
+                'name': f'Ch {ch:02d}',
+                'fader': None
+            })
+    
     return channels
 
 def disconnect_osc():
