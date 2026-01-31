@@ -1,47 +1,29 @@
 # Dependencies
 node_modules/
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
+py_backend/venv/
+py_backend/__pycache__/
+py_backend/**/__pycache__/
 
 # Build outputs
 dist/
 build/
-*.egg-info/
+*.log
 
-# Environment
-.env
-.venv
-venv/
-ENV/
-
-# IDE
-.vscode/
-.idea/
+# OS files
+.DS_Store
+Thumbs.db
 *.swp
 *.swo
 *~
 
-# OS
-.DS_Store
-Thumbs.db
+# IDE
+.vscode/
+.idea/
+*.iml
 
-# Logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
+# Environment
+.env
+.env.local
 
-# Electron
-out/
-*.asar
-
-# Python
-*.pyc
-*.pyo
-*.pyd
-.pytest_cache/
-.coverage
-htmlcov/
+# Temporary files
+.tmp.driveupload/

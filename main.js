@@ -13,18 +13,24 @@ let isProcessing = false;
 
 // 1. Spawn Python Backend
 function startPythonBackend() {
+    // In production builds, py_backend is in resources, otherwise it's in the project root
+    const isPackaged = app.isPackaged;
+    const pyBackendDir = isPackaged 
+        ? path.join(process.resourcesPath, 'py_backend')
+        : path.join(__dirname, 'py_backend');
+    
     // Use virtual environment Python if it exists, otherwise fall back to system Python
     const venvPython = process.platform === 'win32' 
-        ? path.join(__dirname, 'py_backend', 'venv', 'Scripts', 'python.exe')
-        : path.join(__dirname, 'py_backend', 'venv', 'bin', 'python3');
+        ? path.join(pyBackendDir, 'venv', 'Scripts', 'python.exe')
+        : path.join(pyBackendDir, 'venv', 'bin', 'python3');
     
     const systemPython = process.platform === 'win32' ? 'python' : 'python3';
     const pythonPath = fs.existsSync(venvPython) ? venvPython : systemPython;
     
-    const scriptPath = path.join(__dirname, 'py_backend', 'main.py');
+    const scriptPath = path.join(pyBackendDir, 'main.py');
     
     pythonProcess = spawn(pythonPath, [scriptPath], {
-        cwd: path.join(__dirname, 'py_backend'),
+        cwd: pyBackendDir,
         stdio: ['ignore', 'pipe', 'pipe']
     });
 
