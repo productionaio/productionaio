@@ -96,6 +96,13 @@ function App() {
         });
     };
 
+    const handleATEMCommand = (atemId, commandData) => {
+        handleCommand('ATEM_COMMAND', {
+            atem_id: atemId,
+            ...commandData
+        });
+    };
+
     // Keyboard Shortcuts
     React.useEffect(() => {
         const handleKeyDown = (e) => {
@@ -229,6 +236,16 @@ function App() {
                         </div>
 
                         <div className="right-panel">
+                            {connectedChurch.atem_ip && (
+                                <section className="atem-section">
+                                    <ATEMControl
+                                        atemId={connectedChurch.atem_id || 'atem1'}
+                                        connected={true}
+                                        onCommand={(cmd) => handleATEMCommand(connectedChurch.atem_id || 'atem1', cmd)}
+                                    />
+                                </section>
+                            )}
+                            
                             <section className="audio-section">
                                 <h2>Audio Mixer</h2>
                                 <div className="fader-bank-compact">
