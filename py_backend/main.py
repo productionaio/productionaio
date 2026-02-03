@@ -110,15 +110,27 @@ while True:
                 meter_port = data.get('meter_port', 10000)
                 
                 # Get local IP for OSC feedback configuration
+                # Prefer the UI-selected network interface when provided.
                 import socket
+                local_ip = None
                 try:
-                    # Get the IP address that can reach the mixer
-                    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                    s.connect((mixer_ip, 80))
-                    local_ip = s.getsockname()[0]
-                    s.close()
-                except:
-                    local_ip = "127.0.0.1"
+                    ni = data.get('network_interface') or {}
+                    addrs = ni.get('addresses') or []
+                    if addrs and isinstance(addrs, list):
+                        # Prefer first IPv4 address
+                        local_ip = addrs[0].get('address')
+                except Exception:
+                    local_ip = None
+
+                if not local_ip:
+                    try:
+                        # Fallback: infer the IP address that can reach the mixer
+                        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                        s.connect((mixer_ip, 80))
+                        local_ip = s.getsockname()[0]
+                        s.close()
+                    except Exception:
+                        local_ip = "127.0.0.1"
                 
                 start_osc_meter_server(port=meter_port, mixer_type=mixer_type, zmq_pub_port=5556)
                 
