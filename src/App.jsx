@@ -106,6 +106,25 @@ function App() {
                 channelNames: {}
             });
         }
+
+        // Best-effort: immediately request mixer channel metadata so names/faders can populate.
+        if (churchData.mixer_ip) {
+            handleCommand('QUERY_MIXER_CHANNELS', {
+                mixer_type: churchData.mixer_type || 'behringer',
+                max_channels: 32
+            }).then((resp) => {
+                if (resp && resp.status === 'ok' && Array.isArray(resp.channels)) {
+                    setConfiguredChannels(prev => ({
+                        ...prev,
+                        channelNames: resp.channels.reduce((acc, ch) => {
+                            acc[ch.channel] = ch.name;
+                            return acc;
+                        }, { ...(prev.channelNames || {}) })
+                    }));
+                }
+            }).catch(() => {});
+        }
+
         setStatus(`✓ Connected to ${churchData.name}`);
     };
 

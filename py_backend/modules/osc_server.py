@@ -12,6 +12,19 @@ _meter_pub_socket = None
 _mixer_type = 'behringer'
 _listening_port = 10000  # Port to receive OSC meter data
 
+# Caches (best-effort) for mixer state we learn via OSC feedback.
+# Keys are 1-based channel numbers.
+_channel_names = {}
+_fader_positions = {}
+
+
+def get_cached_channel_name(channel: int):
+    return _channel_names.get(int(channel))
+
+
+def get_cached_fader_position(channel: int):
+    return _fader_positions.get(int(channel))
+
 def start_osc_meter_server(port=10000, mixer_type='behringer', zmq_pub_port=5556):
     """
     Start OSC server to receive meter data from audio mixer.
@@ -25,6 +38,11 @@ def start_osc_meter_server(port=10000, mixer_type='behringer', zmq_pub_port=5556
     
     _mixer_type = mixer_type
     _listening_port = port
+
+    # Reset caches for new connection/session
+    global _channel_names, _fader_positions
+    _channel_names = {}
+    _fader_positions = {}
     
     # Setup ZMQ PUB socket to send meter data to Electron
     context = zmq.Context()
@@ -41,7 +59,13 @@ def start_osc_meter_server(port=10000, mixer_type='behringer', zmq_pub_port=5556
         for ch in range(1, 33):  # Support up to 32 channels
             osc_path = f"/ch/{ch:02d}/meter"
             disp.map(osc_path, handle_behringer_meter)
-        
+
+            # Best-effort state feedback (requires mixer configured to send feedback to our port)
+            # Fader feedback: /ch/01/mix/fader
+            disp.map(f"/ch/{ch:02d}/mix/fader", handle_behringer_fader_feedback)
+            # Channel name feedback: /ch/01/config/name
+            disp.map(f"/ch/{ch:02d}/config/name", handle_behringer_channel_name)
+
         # Also handle bus meters
         for bus in range(1, 9):
             osc_path = f"/bus/{bus:02d}/meter"
@@ -150,16 +174,18 @@ def handle_allenheath_meter(osc_path, *args):
 
 def handle_sq_fader_feedback(osc_path, *args):
     """Handle SQ fader position feedback."""
-    global _meter_pub_socket
-    
+    global _meter_pub_socket, _fader_positions
+
     if not _meter_pub_socket or not args:
         return
-    
+
     try:
         channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
         fader_value = float(args[0]) if len(args) > 0 and isinstance(args[0], (int, float)) else None
-        
+
         if channel and fader_value is not None:
+            _fader_positions[int(channel)] = fader_value
+
             # Send fader position update
             message = {
                 "type": "FADER_POSITION",
@@ -174,16 +200,18 @@ def handle_sq_fader_feedback(osc_path, *args):
 
 def handle_sq_channel_name(osc_path, *args):
     """Handle SQ channel name feedback."""
-    global _meter_pub_socket
-    
+    global _meter_pub_socket, _channel_names
+
     if not _meter_pub_socket or not args:
         return
-    
+
     try:
         channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
         channel_name = str(args[0]) if len(args) > 0 else None
-        
+
         if channel and channel_name:
+            _channel_names[int(channel)] = channel_name
+
             # Send channel name update
             message = {
                 "type": "CHANNEL_NAME",
@@ -195,6 +223,50 @@ def handle_sq_channel_name(osc_path, *args):
             _meter_pub_socket.send_string(json.dumps(message))
     except Exception as e:
         print(f"  ⚠️  Error handling SQ channel name: {e}")
+
+def handle_behringer_fader_feedback(osc_path, *args):
+    """Handle X32/M32 fader position feedback (best-effort)."""
+    global _meter_pub_socket, _fader_positions
+
+    if not _meter_pub_socket or not args:
+        return
+
+    try:
+        channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
+        fader_value = float(args[0]) if len(args) > 0 and isinstance(args[0], (int, float)) else None
+
+        if channel and fader_value is not None:
+            _fader_positions[int(channel)] = fader_value
+            message = {
+                "type": "FADER_POSITION",
+                "data": {"channel": channel, "position": fader_value}
+            }
+            _meter_pub_socket.send_string(json.dumps(message))
+    except Exception as e:
+        print(f"  ⚠️  Error handling Behringer fader feedback: {e}")
+
+
+def handle_behringer_channel_name(osc_path, *args):
+    """Handle X32/M32 channel name feedback (best-effort)."""
+    global _meter_pub_socket, _channel_names
+
+    if not _meter_pub_socket or not args:
+        return
+
+    try:
+        channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
+        channel_name = str(args[0]) if len(args) > 0 else None
+
+        if channel and channel_name:
+            _channel_names[int(channel)] = channel_name
+            message = {
+                "type": "CHANNEL_NAME",
+                "data": {"channel": channel, "name": channel_name}
+            }
+            _meter_pub_socket.send_string(json.dumps(message))
+    except Exception as e:
+        print(f"  ⚠️  Error handling Behringer channel name: {e}")
+
 
 def send_meter_update(channel, level):
     """Send meter update to Electron via ZMQ PUB socket."""

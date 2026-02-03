@@ -104,7 +104,7 @@ while True:
             mixer_type = data.get('mixer_type', 'behringer')
             osc_success = False
             if mixer_ip:
-                osc_success = initialize_osc_connection(mixer_ip, mixer_port)
+                osc_success = initialize_osc_connection(mixer_ip, mixer_port, mixer_type=mixer_type)
                 # Start OSC meter server to receive meter data
                 # Note: Mixer needs to be configured to send meter data to this port
                 meter_port = data.get('meter_port', 10000)
