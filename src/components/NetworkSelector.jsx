@@ -39,7 +39,7 @@ function NetworkSelector({ selectedInterface, onSelect, isOpen, onClose }) {
         <div className="modal-overlay" onClick={onClose}>
             <div className="modal-content network-selector-modal" onClick={(e) => e.stopPropagation()}>
                 <div className="modal-header">
-                    <h2>🌐 Configure Network Interface</h2>
+                    <h2>Configure Network Interface</h2>
                     <button className="modal-close" onClick={onClose}>×</button>
                 </div>
 
@@ -69,8 +69,8 @@ function NetworkSelector({ selectedInterface, onSelect, isOpen, onClose }) {
                                         className={`network-interface-item ${isSelected ? 'selected' : ''} ${!iface.internal ? 'external' : ''}`}
                                         onClick={() => handleSelect(iface)}
                                     >
-                                        <div className="interface-icon">
-                                            {iface.internal ? '🔌' : '📡'}
+                                        <div className="interface-icon" aria-hidden="true">
+                                            {iface.internal ? 'LAN' : 'NET'}
                                         </div>
                                         <div className="interface-info">
                                             <div className="interface-name">
@@ -85,7 +85,7 @@ function NetworkSelector({ selectedInterface, onSelect, isOpen, onClose }) {
                                             </div>
                                         </div>
                                         {isSelected && (
-                                            <div className="selected-indicator">✓</div>
+                                            <div className="selected-indicator">&#10003;</div>
                                         )}
                                     </div>
                                 );

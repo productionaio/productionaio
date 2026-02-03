@@ -1,4 +1,5 @@
-/* Dark Mode Styling for Production AIO - Mixer Station Theme */
+/* Production AIO - Professional dark theme, sharp corners.
+   Palette: #11151c #212d40 #364156 #7d4e57 #d66853 */
 
 * {
     margin: 0;
@@ -10,7 +11,7 @@ body {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
         'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
         sans-serif;
-    background: #1a1a1a;
+    background: #11151c;
     color: #e0e0e0;
     overflow: hidden;
     margin: 0;
@@ -25,9 +26,9 @@ body {
 }
 
 .app-header {
-    background: #0d0d0d;
+    background: #11151c;
     padding: 0.75rem 1.5rem;
-    border-bottom: 2px solid #333;
+    border-bottom: 2px solid #364156;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -42,10 +43,10 @@ body {
 
 .status-indicator {
     padding: 0.5rem 1rem;
-    background: #2a2a2a;
-    border-radius: 4px;
+    background: #212d40;
+    border-radius: 0;
     font-size: 0.9rem;
-    color: #4ade80;
+    color: #d66853;
 }
 
 .dashboard {
@@ -115,27 +116,27 @@ body {
 }
 
 .fader-bank-compact::-webkit-scrollbar-track {
-    background: #1a1a1a;
-    border-radius: 3px;
+    background: #11151c;
+    border-radius: 0;
 }
 
 .fader-bank-compact::-webkit-scrollbar-thumb {
-    background: #444;
-    border-radius: 3px;
+    background: #364156;
+    border-radius: 0;
 }
 
 .fader-bank-compact::-webkit-scrollbar-thumb:hover {
-    background: #555;
+    background: #7d4e57;
 }
 
 .audio-fader {
     display: flex;
     flex-direction: column;
     align-items: center;
-    background: #252525;
+    background: #212d40;
     padding: 0.75rem 0.5rem;
-    border-radius: 6px;
-    border: 1px solid #333;
+    border-radius: 0;
+    border: 1px solid #364156;
     min-width: 80px;
 }
 
@@ -167,8 +168,8 @@ body {
     height: 180px;
     -webkit-appearance: slider-vertical;
     writing-mode: bt-lr;
-    background: #1a1a1a;
-    border-radius: 4px;
+    background: #11151c;
+    border-radius: 0;
     outline: none;
     cursor: pointer;
 }
@@ -178,8 +179,8 @@ body {
     appearance: none;
     width: 50px;
     height: 20px;
-    background: #4ade80;
-    border-radius: 4px;
+    background: #d66853;
+    border-radius: 0;
     cursor: pointer;
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
 }
@@ -187,8 +188,8 @@ body {
 .fader-slider::-moz-range-thumb {
     width: 50px;
     height: 20px;
-    background: #4ade80;
-    border-radius: 4px;
+    background: #d66853;
+    border-radius: 0;
     cursor: pointer;
     border: none;
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
@@ -202,7 +203,7 @@ body {
 .db-value {
     font-size: 0.9rem;
     font-weight: 600;
-    color: #4ade80;
+    color: #d66853;
     margin-bottom: 0.15rem;
 }
 
@@ -225,7 +226,7 @@ body {
 }
 
 .connected-badge {
-    color: #4ade80;
+    color: #d66853;
     font-weight: 600;
 }
 
@@ -237,7 +238,7 @@ body {
 .btn-connect, .btn-disconnect {
     padding: 0.5rem 1rem;
     border: none;
-    border-radius: 4px;
+    border-radius: 0;
     cursor: pointer;
     font-size: 0.9rem;
     font-weight: 500;
@@ -245,21 +246,23 @@ body {
 }
 
 .btn-connect {
-    background: #4ade80;
-    color: #0d0d0d;
+    background: #d66853;
+    color: #11151c;
 }
 
 .btn-connect:hover {
-    background: #22c55e;
-}
-
-.btn-disconnect {
-    background: #ef4444;
+    background: #7d4e57;
     color: #fff;
 }
 
+.btn-disconnect {
+    background: #364156;
+    color: #fff;
+    border: 1px solid #7d4e57;
+}
+
 .btn-disconnect:hover {
-    background: #dc2626;
+    background: #7d4e57;
 }
 
 /* Welcome Screen */
@@ -288,10 +291,10 @@ body {
 
 .btn-primary {
     padding: 0.75rem 1.5rem;
-    background: #4ade80;
-    color: #0d0d0d;
+    background: #d66853;
+    color: #11151c;
     border: none;
-    border-radius: 4px;
+    border-radius: 0;
     font-size: 1rem;
     font-weight: 600;
     cursor: pointer;
@@ -299,7 +302,8 @@ body {
 }
 
 .btn-primary:hover {
-    background: #22c55e;
+    background: #7d4e57;
+    color: #fff;
 }
 
 .btn-large {
@@ -341,16 +345,16 @@ body {
 }
 
 .video-player {
-    background: #252525;
-    border-radius: 8px;
-    border: 1px solid #333;
+    background: #212d40;
+    border-radius: 0;
+    border: 1px solid #364156;
     overflow: hidden;
 }
 
 .video-label {
     padding: 0.5rem 0.75rem;
-    background: #1a1a1a;
-    border-bottom: 1px solid #333;
+    background: #11151c;
+    border-bottom: 1px solid #364156;
     font-weight: 500;
     color: #fff;
     font-size: 0.85rem;
@@ -405,7 +409,7 @@ body {
 
 .video-status {
     padding: 0.4rem 0.75rem;
-    background: #1a1a1a;
+    background: #11151c;
     display: flex;
     align-items: center;
     gap: 0.5rem;
@@ -413,7 +417,7 @@ body {
 }
 
 .status-indicator.connected {
-    color: #4ade80;
+    color: #d66853;
 }
 
 .status-indicator.disconnected {
@@ -456,9 +460,9 @@ body {
 }
 
 .ptz-presets {
-    background: #1a1a1a;
-    border-radius: 6px;
-    border: 1px solid #333;
+    background: #212d40;
+    border-radius: 0;
+    border: 1px solid #364156;
     padding: 0.5rem;
 }
 
@@ -483,9 +487,9 @@ body {
 
 .preset-recall-btn {
     padding: 0.5rem;
-    background: #1a1a1a;
-    border: 1px solid #333;
-    border-radius: 4px;
+    background: #212d40;
+    border: 1px solid #364156;
+    border-radius: 0;
     color: #ccc;
     cursor: pointer;
     font-size: 0.85rem;
@@ -494,19 +498,19 @@ body {
 }
 
 .preset-recall-btn.stored {
-    background: #1a3a2a;
-    border-color: #4ade80;
-    color: #4ade80;
+    background: #212d40;
+    border-color: #d66853;
+    color: #d66853;
 }
 
 .preset-recall-btn.stored:hover:not(:disabled) {
-    background: #2a5a3a;
-    border-color: #22c55e;
+    background: #364156;
+    border-color: #d66853;
 }
 
 .preset-recall-btn.empty {
-    background: #1a1a1a;
-    border-color: #333;
+    background: #212d40;
+    border-color: #364156;
     color: #666;
     cursor: not-allowed;
 }
@@ -518,9 +522,9 @@ body {
 
 .preset-store-btn {
     padding: 0.25rem;
-    background: #333;
-    border: 1px solid #444;
-    border-radius: 4px;
+    background: #364156;
+    border: 1px solid #7d4e57;
+    border-radius: 0;
     color: #fff;
     cursor: pointer;
     font-size: 0.9rem;
@@ -528,14 +532,14 @@ body {
 }
 
 .preset-store-btn:hover {
-    background: #444;
-    border-color: #555;
+    background: #7d4e57;
+    border-color: #d66853;
 }
 
 .ptz-joystick-container {
-    background: #252525;
-    border-radius: 6px;
-    border: 1px solid #333;
+    background: #212d40;
+    border-radius: 0;
+    border: 1px solid #364156;
     padding: 0.75rem;
     display: flex;
     flex-direction: column;
@@ -553,9 +557,9 @@ body {
     position: relative;
     width: 150px;
     height: 150px;
-    border-radius: 50%;
-    background: #1a1a1a;
-    border: 2px solid #333;
+    border-radius: 0;
+    background: #11151c;
+    border: 2px solid #364156;
     cursor: pointer;
     user-select: none;
 }
@@ -569,7 +573,7 @@ body {
 
 .joystick-center-line {
     position: absolute;
-    background: #333;
+    background: #364156;
 }
 
 .joystick-center-line.vertical {
@@ -594,11 +598,10 @@ body {
     left: 50%;
     width: 30px;
     height: 30px;
-    background: #4ade80;
-    border-radius: 50%;
+    background: #d66853;
+    border-radius: 0;
     transition: opacity 0.2s;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-    /* Transform is handled inline to combine centering with position offset */
 }
 
 .ptz-controls {
@@ -608,21 +611,21 @@ body {
 
 .ptz-btn {
     padding: 0.4rem 0.75rem;
-    background: #333;
+    background: #364156;
     color: #fff;
-    border: none;
-    border-radius: 4px;
+    border: 1px solid #7d4e57;
+    border-radius: 0;
     cursor: pointer;
     font-size: 1rem;
     transition: background 0.2s;
 }
 
 .ptz-btn:hover {
-    background: #444;
+    background: #7d4e57;
 }
 
 .ptz-btn:active {
-    background: #555;
+    background: #d66853;
 }
 
 /* Connection Modal */
@@ -640,9 +643,9 @@ body {
 }
 
 .modal-content {
-    background: #252525;
-    border-radius: 8px;
-    border: 1px solid #333;
+    background: #212d40;
+    border-radius: 0;
+    border: 1px solid #364156;
     width: 90%;
     max-width: 800px;
     max-height: 90vh;
@@ -653,7 +656,7 @@ body {
 
 .modal-header {
     padding: 1.5rem;
-    border-bottom: 1px solid #333;
+    border-bottom: 1px solid #364156;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -692,9 +695,9 @@ body {
 .network-selector-section {
     margin-bottom: 1.5rem;
     padding: 1rem;
-    background: #1a1a1a;
-    border-radius: 6px;
-    border: 1px solid #333;
+    background: #11151c;
+    border-radius: 0;
+    border: 1px solid #364156;
 }
 
 .network-selector-header {
@@ -712,10 +715,10 @@ body {
 
 .btn-network-select {
     padding: 0.5rem 1rem;
-    background: #333;
+    background: #364156;
     color: #fff;
-    border: 1px solid #444;
-    border-radius: 4px;
+    border: 1px solid #7d4e57;
+    border-radius: 0;
     cursor: pointer;
     font-size: 0.85rem;
     transition: all 0.2s;
@@ -731,13 +734,13 @@ body {
     gap: 1rem;
     align-items: center;
     padding: 0.5rem;
-    background: #252525;
-    border-radius: 4px;
+    background: #212d40;
+    border-radius: 0;
     font-size: 0.85rem;
 }
 
 .network-name {
-    color: #4ade80;
+    color: #d66853;
     font-weight: 500;
 }
 
@@ -782,25 +785,25 @@ body {
     align-items: center;
     gap: 1rem;
     padding: 1rem;
-    background: #1a1a1a;
-    border: 1px solid #333;
-    border-radius: 6px;
+    background: #212d40;
+    border: 1px solid #364156;
+    border-radius: 0;
     cursor: pointer;
     transition: all 0.2s;
 }
 
 .network-interface-item:hover {
-    background: #2a2a2a;
-    border-color: #4ade80;
+    background: #364156;
+    border-color: #7d4e57;
 }
 
 .network-interface-item.selected {
-    background: #1a3a2a;
-    border-color: #4ade80;
+    background: #212d40;
+    border-color: #d66853;
 }
 
 .network-interface-item.external {
-    border-left: 3px solid #4ade80;
+    border-left: 3px solid #d66853;
 }
 
 .interface-icon {
@@ -825,9 +828,9 @@ body {
 .internal-badge {
     font-size: 0.7rem;
     padding: 0.2rem 0.5rem;
-    background: #333;
+    background: #364156;
     color: #888;
-    border-radius: 3px;
+    border-radius: 0;
 }
 
 .interface-details {
@@ -838,7 +841,7 @@ body {
 }
 
 .interface-ip {
-    color: #4ade80;
+    color: #d66853;
 }
 
 .interface-mac {
@@ -846,17 +849,17 @@ body {
 }
 
 .selected-indicator {
-    color: #4ade80;
+    color: #d66853;
     font-size: 1.2rem;
     font-weight: bold;
 }
 
 .selected-interface-info {
     padding: 0.75rem;
-    background: #1a3a2a;
-    border: 1px solid #4ade80;
-    border-radius: 4px;
-    color: #4ade80;
+    background: #212d40;
+    border: 1px solid #d66853;
+    border-radius: 0;
+    color: #d66853;
     font-size: 0.9rem;
     margin-top: 1rem;
 }
@@ -881,23 +884,23 @@ body {
 
 .profile-item {
     padding: 0.75rem 1rem;
-    background: #1a1a1a;
-    border: 1px solid #333;
-    border-radius: 4px;
+    background: #212d40;
+    border: 1px solid #364156;
+    border-radius: 0;
     cursor: pointer;
     transition: all 0.2s;
     color: #ccc;
 }
 
 .profile-item:hover {
-    background: #2a2a2a;
-    border-color: #4ade80;
+    background: #364156;
+    border-color: #7d4e57;
 }
 
 .profile-item.selected {
-    background: #1a3a2a;
-    border-color: #4ade80;
-    color: #4ade80;
+    background: #212d40;
+    border-color: #d66853;
+    color: #d66853;
 }
 
 .no-profiles {
@@ -927,9 +930,9 @@ body {
 .form-group select {
     width: 100%;
     padding: 0.75rem;
-    background: #1a1a1a;
-    border: 1px solid #333;
-    border-radius: 4px;
+    background: #11151c;
+    border: 1px solid #364156;
+    border-radius: 0;
     color: #fff;
     font-size: 1rem;
 }
@@ -937,7 +940,7 @@ body {
 .form-group input:focus,
 .form-group select:focus {
     outline: none;
-    border-color: #4ade80;
+    border-color: #d66853;
 }
 
 .cameras-section {
@@ -958,17 +961,18 @@ body {
 
 .btn-add {
     padding: 0.5rem 1rem;
-    background: #4ade80;
-    color: #0d0d0d;
+    background: #d66853;
+    color: #11151c;
     border: none;
-    border-radius: 4px;
+    border-radius: 0;
     cursor: pointer;
     font-size: 0.9rem;
     font-weight: 500;
 }
 
 .btn-add:hover {
-    background: #22c55e;
+    background: #7d4e57;
+    color: #fff;
 }
 
 .camera-input-group {
@@ -981,19 +985,19 @@ body {
 
 .camera-input-group input {
     padding: 0.5rem;
-    background: #1a1a1a;
-    border: 1px solid #333;
-    border-radius: 4px;
+    background: #11151c;
+    border: 1px solid #364156;
+    border-radius: 0;
     color: #fff;
     font-size: 0.9rem;
 }
 
 .btn-remove {
     padding: 0.5rem;
-    background: #ef4444;
+    background: #7d4e57;
     color: #fff;
     border: none;
-    border-radius: 4px;
+    border-radius: 0;
     cursor: pointer;
     font-size: 1.2rem;
     line-height: 1;
@@ -1005,12 +1009,12 @@ body {
 }
 
 .btn-remove:hover {
-    background: #dc2626;
+    background: #d66853;
 }
 
 .modal-footer {
     padding: 1.5rem;
-    border-top: 1px solid #333;
+    border-top: 1px solid #364156;
     display: flex;
     justify-content: flex-end;
     gap: 1rem;
@@ -1018,17 +1022,17 @@ body {
 
 .btn-secondary {
     padding: 0.75rem 1.5rem;
-    background: #333;
+    background: #364156;
     color: #fff;
-    border: none;
-    border-radius: 4px;
+    border: 1px solid #7d4e57;
+    border-radius: 0;
     cursor: pointer;
     font-size: 1rem;
     font-weight: 500;
 }
 
 .btn-secondary:hover:not(:disabled) {
-    background: #444;
+    background: #7d4e57;
 }
 
 .btn-secondary:disabled {
@@ -1043,16 +1047,16 @@ body {
 }
 
 .atem-control {
-    background: #252525;
-    border-radius: 6px;
-    border: 1px solid #333;
+    background: #212d40;
+    border-radius: 0;
+    border: 1px solid #364156;
     padding: 1rem;
 }
 
 .atem-control-disabled {
-    background: #1a1a1a;
-    border-radius: 6px;
-    border: 1px solid #333;
+    background: #11151c;
+    border-radius: 0;
+    border: 1px solid #364156;
     padding: 2rem;
     text-align: center;
     color: #666;
@@ -1085,9 +1089,9 @@ body {
 
 .atem-me-selector select {
     padding: 0.25rem 0.5rem;
-    background: #1a1a1a;
-    border: 1px solid #333;
-    border-radius: 4px;
+    background: #11151c;
+    border: 1px solid #364156;
+    border-radius: 0;
     color: #fff;
     font-size: 0.85rem;
 }
@@ -1119,9 +1123,9 @@ body {
 
 .atem-input-btn {
     padding: 0.5rem;
-    background: #1a1a1a;
-    border: 1px solid #333;
-    border-radius: 4px;
+    background: #212d40;
+    border: 1px solid #364156;
+    border-radius: 0;
     color: #ccc;
     cursor: pointer;
     font-size: 0.85rem;
@@ -1130,19 +1134,19 @@ body {
 }
 
 .atem-input-btn:hover {
-    background: #2a2a2a;
-    border-color: #444;
+    background: #364156;
+    border-color: #7d4e57;
 }
 
 .atem-input-btn.active.program {
-    background: #ef4444;
-    border-color: #ef4444;
+    background: #d66853;
+    border-color: #d66853;
     color: #fff;
 }
 
 .atem-input-btn.active.preview {
-    background: #3b82f6;
-    border-color: #3b82f6;
+    background: #7d4e57;
+    border-color: #7d4e57;
     color: #fff;
 }
 
@@ -1163,7 +1167,7 @@ body {
 .atem-btn-fade {
     padding: 0.75rem;
     border: none;
-    border-radius: 4px;
+    border-radius: 0;
     font-size: 0.9rem;
     font-weight: 600;
     cursor: pointer;
@@ -1172,30 +1176,33 @@ body {
 }
 
 .atem-btn-cut {
-    background: #ef4444;
-    color: #fff;
+    background: #d66853;
+    color: #11151c;
 }
 
 .atem-btn-cut:hover {
-    background: #dc2626;
-}
-
-.atem-btn-auto {
-    background: #3b82f6;
+    background: #7d4e57;
     color: #fff;
 }
 
+.atem-btn-auto {
+    background: #364156;
+    color: #fff;
+    border: 1px solid #7d4e57;
+}
+
 .atem-btn-auto:hover {
-    background: #2563eb;
+    background: #7d4e57;
 }
 
 .atem-btn-fade {
-    background: #4ade80;
-    color: #0d0d0d;
+    background: #364156;
+    color: #fff;
+    border: 1px solid #d66853;
 }
 
 .atem-btn-fade:hover {
-    background: #22c55e;
+    background: #7d4e57;
 }
 
 .atem-rate-control {
@@ -1213,8 +1220,8 @@ body {
 .atem-rate-slider {
     flex: 1;
     height: 4px;
-    background: #1a1a1a;
-    border-radius: 2px;
+    background: #11151c;
+    border-radius: 0;
     outline: none;
     -webkit-appearance: none;
 }
@@ -1224,22 +1231,22 @@ body {
     appearance: none;
     width: 16px;
     height: 16px;
-    background: #4ade80;
-    border-radius: 50%;
+    background: #d66853;
+    border-radius: 0;
     cursor: pointer;
 }
 
 .atem-rate-slider::-moz-range-thumb {
     width: 16px;
     height: 16px;
-    background: #4ade80;
-    border-radius: 50%;
+    background: #d66853;
+    border-radius: 0;
     cursor: pointer;
     border: none;
 }
 
 .atem-rate-value {
-    color: #4ade80;
+    color: #d66853;
     font-size: 0.85rem;
     font-weight: 600;
     min-width: 40px;
@@ -1264,9 +1271,9 @@ body {
     position: relative;
     width: 20px;
     height: 180px;
-    background: #0d0d0d;
-    border: 1px solid #333;
-    border-radius: 2px;
+    background: #11151c;
+    border: 1px solid #364156;
+    border-radius: 0;
     display: flex;
     align-items: flex-end;
 }
@@ -1311,7 +1318,7 @@ body {
 
 .meter-value {
     font-size: 0.7rem;
-    color: #4ade80;
+    color: #d66853;
     font-weight: 600;
     min-height: 20px;
     text-align: center;
@@ -1324,9 +1331,9 @@ body {
 }
 
 .scene-recall {
-    background: #252525;
-    border-radius: 6px;
-    border: 1px solid #333;
+    background: #212d40;
+    border-radius: 0;
+    border: 1px solid #364156;
     padding: 1rem;
 }
 
@@ -1353,9 +1360,9 @@ body {
 .scene-recall-btn {
     width: 100%;
     padding: 0.75rem;
-    background: #1a1a1a;
-    border: 1px solid #333;
-    border-radius: 4px;
+    background: #212d40;
+    border: 1px solid #364156;
+    border-radius: 0;
     color: #ccc;
     cursor: pointer;
     font-size: 1rem;
@@ -1364,19 +1371,19 @@ body {
 }
 
 .scene-recall-btn.stored {
-    background: #1a3a2a;
-    border-color: #4ade80;
-    color: #4ade80;
+    background: #212d40;
+    border-color: #d66853;
+    color: #d66853;
 }
 
 .scene-recall-btn.stored:hover:not(:disabled) {
-    background: #2a5a3a;
-    border-color: #22c55e;
+    background: #364156;
+    border-color: #d66853;
 }
 
 .scene-recall-btn.empty {
-    background: #1a1a1a;
-    border-color: #333;
+    background: #212d40;
+    border-color: #364156;
     color: #666;
     cursor: not-allowed;
 }
@@ -1394,9 +1401,9 @@ body {
 .scene-store-btn {
     width: 100%;
     padding: 0.5rem;
-    background: #333;
-    border: 1px solid #444;
-    border-radius: 4px;
+    background: #364156;
+    border: 1px solid #7d4e57;
+    border-radius: 0;
     color: #fff;
     cursor: pointer;
     font-size: 0.75rem;
@@ -1404,8 +1411,8 @@ body {
 }
 
 .scene-store-btn:hover {
-    background: #444;
-    border-color: #555;
+    background: #7d4e57;
+    border-color: #d66853;
 }
 
 /* Mixer Configurer Styles */
@@ -1426,7 +1433,7 @@ body {
     align-items: center;
     margin-bottom: 1.5rem;
     padding-bottom: 1rem;
-    border-bottom: 1px solid #333;
+    border-bottom: 1px solid #364156;
 }
 
 .mixer-config-info {
@@ -1447,9 +1454,9 @@ body {
 }
 
 .channel-item {
-    background: #1a1a1a;
-    border: 2px solid #333;
-    border-radius: 6px;
+    background: #212d40;
+    border: 2px solid #364156;
+    border-radius: 0;
     padding: 1rem;
     display: flex;
     flex-direction: column;
@@ -1458,8 +1465,8 @@ body {
 }
 
 .channel-item.selected {
-    border-color: #4ade80;
-    background: #1a2a1f;
+    border-color: #d66853;
+    background: #364156;
 }
 
 .channel-item.disabled {
@@ -1481,14 +1488,14 @@ body {
 
 .channel-number {
     font-weight: 600;
-    color: #4ade80;
+    color: #d66853;
     font-size: 0.9rem;
 }
 
 .channel-name-input {
-    background: #0d0d0d;
-    border: 1px solid #333;
-    border-radius: 4px;
+    background: #11151c;
+    border: 1px solid #364156;
+    border-radius: 0;
     padding: 0.5rem;
     color: #fff;
     font-size: 0.9rem;
@@ -1497,7 +1504,7 @@ body {
 
 .channel-name-input:focus {
     outline: none;
-    border-color: #4ade80;
+    border-color: #d66853;
 }
 
 .channel-fader-display {
@@ -1505,8 +1512,8 @@ body {
     color: #888;
     text-align: center;
     padding: 0.25rem;
-    background: #0d0d0d;
-    border-radius: 3px;
+    background: #11151c;
+    border-radius: 0;
 }
 
 .audio-section-header {

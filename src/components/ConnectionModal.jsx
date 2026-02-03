@@ -135,7 +135,7 @@ function ConnectionModal({ isOpen, onClose, onConnect }) {
         <div className="modal-overlay" onClick={onClose}>
             <div className="modal-content" onClick={(e) => e.stopPropagation()}>
                 <div className="modal-header">
-                    <h2>🏛️ Church Connection</h2>
+                    <h2>Connection</h2>
                     <button className="modal-close" onClick={onClose}>×</button>
                 </div>
 
@@ -148,7 +148,7 @@ function ConnectionModal({ isOpen, onClose, onConnect }) {
                                 onClick={() => setShowNetworkSelector(true)}
                                 type="button"
                             >
-                                🌐 Configure Network
+                                Configure Network
                             </button>
                         </div>
                         {selectedNetworkInterface && (
@@ -270,10 +270,10 @@ function ConnectionModal({ isOpen, onClose, onConnect }) {
 
                 <div className="modal-footer">
                     <button className="btn-secondary" onClick={handleSave} disabled={loading}>
-                        💾 Save Profile
+                        Save Profile
                     </button>
                     <button className="btn-primary" onClick={handleConnect} disabled={loading || !formData.name}>
-                        🔌 Connect
+                        Connect
                     </button>
                 </div>
             </div>

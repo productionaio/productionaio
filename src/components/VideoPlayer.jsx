@@ -113,7 +113,7 @@ function VideoPlayer({ streamUrl, label, cameraId }) {
                 {!isConnected && (
                     <div className="video-placeholder">
                         <div className="placeholder-content">
-                            <div className="placeholder-icon">📹</div>
+                            <div className="placeholder-icon">NO VIDEO</div>
                             <div className="placeholder-text">
                                 {streamUrl ? `Connecting to ${streamUrl}...` : 'No stream URL'}
                             </div>

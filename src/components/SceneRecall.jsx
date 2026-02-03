@@ -49,7 +49,7 @@ function SceneRecall({ onRecall, onStore, scenes }) {
                             onClick={() => handleStore(scene.id)}
                             title={`Store current state as ${scene.name}`}
                         >
-                            ⚡ Store
+                            Store
                         </button>
                     </div>
                 ))}

@@ -78,14 +78,14 @@ function App() {
             setStatus('Sending command...');
             const response = await ipcRenderer.invoke('send-command', { type, data });
             if (response.status === 'ok') {
-                setStatus(`✓ ${response.message || 'Command sent'}`);
+                setStatus(`OK: ${response.message || 'Command sent'}`);
                 return response;
             } else {
-                setStatus(`✗ Error: ${response.message}`);
+                setStatus(`Error: ${response.message}`);
                 return response;
             }
         } catch (error) {
-            setStatus(`✗ Error: ${error.message}`);
+            setStatus(`Error: ${error.message}`);
             return { status: 'error', message: error.message };
         }
     };
@@ -125,7 +125,7 @@ function App() {
             }).catch(() => {});
         }
 
-        setStatus(`✓ Connected to ${churchData.name}`);
+        setStatus(`Connected to ${churchData.name}`);
     };
 
     const handleChannelsConfigured = (config) => {
@@ -333,7 +333,7 @@ function App() {
     return (
         <div className="app">
             <header className="app-header">
-                <h1>🎛️ Production AIO</h1>
+                <h1>Production AIO</h1>
                 <div className="header-controls">
                     {connectedChurch ? (
                         <>
@@ -347,7 +347,7 @@ function App() {
                         </>
                     ) : (
                         <button className="btn-connect" onClick={() => setIsModalOpen(true)}>
-                            🔌 Connect to Church
+                            Connect
                         </button>
                     )}
                     <div className="status-indicator">
@@ -362,7 +362,7 @@ function App() {
                             <h2>Welcome to Production AIO</h2>
                             <p>Connect to a church to start controlling production equipment</p>
                             <button className="btn-primary btn-large" onClick={() => setIsModalOpen(true)}>
-                                🔌 Connect to Church
+                                Connect
                             </button>
                         </div>
                     </div>
@@ -423,7 +423,7 @@ function App() {
                                         onClick={() => setIsMixerConfigOpen(true)}
                                         title="Configure mixer channels"
                                     >
-                                        ⚙️ Configure
+                                        Configure
                                     </button>
                                 </div>
                                 <div className="fader-bank-compact">

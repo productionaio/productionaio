@@ -118,7 +118,7 @@ function MixerConfigurer({ isOpen, onClose, mixerType, onChannelsConfigured }) {
         <div className="modal-overlay" onClick={onClose}>
             <div className="modal-content mixer-config-modal" onClick={(e) => e.stopPropagation()}>
                 <div className="modal-header">
-                    <h2>🎛️ Mixer Surface Configuration</h2>
+                    <h2>Mixer Surface Configuration</h2>
                     <button className="modal-close" onClick={onClose}>×</button>
                 </div>
                 
@@ -129,7 +129,7 @@ function MixerConfigurer({ isOpen, onClose, mixerType, onChannelsConfigured }) {
                             onClick={handleSyncFaders}
                             disabled={syncing}
                         >
-                            {syncing ? 'Syncing...' : '🔄 Sync Fader Positions'}
+                            {syncing ? 'Syncing...' : 'Sync Fader Positions'}
                         </button>
                         <div className="mixer-config-info">
                             <p>Select up to 8 channels to display on the main page</p>
