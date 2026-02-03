@@ -758,3 +758,262 @@ select:focus-visible {
   padding: 20px;
   color: var(--text-muted);
 }
+
+/* Connection modal + Network selector (missing in first pass) */
+.network-selector-section,
+.profile-item,
+.network-interface-item,
+.channel-item,
+.camera-input-group input {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.network-selector-section {
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.network-selector-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.network-selector-header label {
+  color: var(--text);
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.btn-network-select,
+.btn-add {
+  padding: 8px 12px;
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.btn-network-select:hover,
+.btn-add:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.selected-network-info {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.network-name {
+  color: var(--text);
+  font-weight: 800;
+  font-size: 12px;
+}
+
+.network-ip {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.profile-section h3,
+.form-section h3 {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+
+.profile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.profile-item {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.profile-item:hover {
+  border-color: rgba(214, 104, 83, 0.55);
+  background: rgba(214, 104, 83, 0.08);
+}
+
+.profile-item.selected {
+  border-color: rgba(214, 104, 83, 0.75);
+  background: rgba(214, 104, 83, 0.10);
+}
+
+.no-profiles {
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 12px 0 10px;
+}
+
+.section-header h4 {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.camera-input-group {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr auto;
+  gap: 8px;
+  margin-bottom: 8px;
+  align-items: center;
+}
+
+.camera-input-group input {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+}
+
+.btn-remove {
+  width: 34px;
+  height: 34px;
+  background: transparent;
+  color: var(--text);
+  border: 1px solid rgba(125, 78, 87, 0.7);
+  border-radius: var(--radius);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.btn-remove:hover {
+  background: rgba(125, 78, 87, 0.18);
+}
+
+.network-interfaces-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 420px;
+  overflow-y: auto;
+  margin-bottom: 10px;
+}
+
+.network-interface-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.network-interface-item:hover {
+  border-color: rgba(214, 104, 83, 0.55);
+  background: rgba(214, 104, 83, 0.08);
+}
+
+.network-interface-item.selected {
+  border-color: rgba(214, 104, 83, 0.75);
+  background: rgba(214, 104, 83, 0.10);
+}
+
+.interface-icon {
+  width: 42px;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.10em;
+}
+
+.interface-name {
+  color: var(--text);
+  font-weight: 800;
+  font-size: 12px;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.internal-badge {
+  font-size: 10px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+}
+
+.interface-details {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.selected-indicator {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 900;
+}
+
+.selected-interface-info {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.network-selector-description {
+  color: var(--text-muted);
+  margin-bottom: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* Make placeholder/input text consistent */
+input::placeholder {
+  color: rgba(169, 178, 195, 0.65);
+}
+
+select option {
+  background: var(--bg0);
+  color: var(--text);
+}
