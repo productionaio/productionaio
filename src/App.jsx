@@ -356,35 +356,32 @@ function App() {
                 </div>
             </header>
             <main className="dashboard">
-                {!connectedChurch ? (
-                    <div className="welcome-screen">
-                        <div className="welcome-content">
-                            <h2>Welcome to Production AIO</h2>
-                            <p>Connect to a church to start controlling production equipment</p>
-                            <button className="btn-primary btn-large" onClick={() => setIsModalOpen(true)}>
-                                Connect
-                            </button>
-                        </div>
-                    </div>
-                ) : (
-                    <div className="main-control-panel">
-                        <div className="left-panel">
-                            <section className="video-section">
-                                <h2>Video Feeds</h2>
-                                <div className="video-grid-compact">
-                                    {cameras.map((camera, idx) => (
+                <div className="main-control-panel">
+                    <div className="left-panel">
+                        <section className="video-section">
+                            <h2>Video</h2>
+                            <div className="video-grid-compact">
+                                {connectedChurch ? (
+                                    cameras.map((camera, idx) => (
                                         <VideoPlayer
                                             key={idx}
                                             cameraId={camera.id}
                                             label={camera.id}
                                             streamUrl={camera.stream_url || `rtsp://${camera.ip}/stream`}
                                         />
-                                    ))}
-                                </div>
-                            </section>
+                                    ))
+                                ) : (
+                                    <>
+                                        <VideoPlayer cameraId="cam1" label="Camera 1" streamUrl="" />
+                                        <VideoPlayer cameraId="cam2" label="Camera 2" streamUrl="" />
+                                    </>
+                                )}
+                            </div>
+                        </section>
 
-                            <section className="ptz-section">
-                                <h2>PTZ Control</h2>
+                        <section className="ptz-section">
+                            <h2>PTZ</h2>
+                            {connectedChurch ? (
                                 <div className="ptz-controls-compact">
                                     {cameras.map((camera, idx) => (
                                         <div key={idx} className="ptz-control-group">
@@ -401,31 +398,40 @@ function App() {
                                         </div>
                                     ))}
                                 </div>
-                            </section>
-                        </div>
-
-                        <div className="right-panel">
-                            {connectedChurch.atem_ip && (
-                                <section className="atem-section">
-                                    <ATEMControl
-                                        atemId={connectedChurch.atem_id || 'atem1'}
-                                        connected={true}
-                                        onCommand={(cmd) => handleATEMCommand(connectedChurch.atem_id || 'atem1', cmd)}
-                                    />
-                                </section>
-                            )}
-                            
-                            <section className="audio-section">
-                                <div className="audio-section-header">
-                                    <h2>Audio Mixer</h2>
-                                    <button 
-                                        className="btn btn-small btn-secondary"
-                                        onClick={() => setIsMixerConfigOpen(true)}
-                                        title="Configure mixer channels"
-                                    >
-                                        Configure
-                                    </button>
+                            ) : (
+                                <div className="empty-state">
+                                    <div className="empty-title">Not connected</div>
+                                    <div className="empty-subtitle">Connect to enable PTZ control.</div>
                                 </div>
+                            )}
+                        </section>
+                    </div>
+
+                    <div className="right-panel">
+                        {connectedChurch && connectedChurch.atem_ip && (
+                            <section className="atem-section">
+                                <ATEMControl
+                                    atemId={connectedChurch.atem_id || 'atem1'}
+                                    connected={true}
+                                    onCommand={(cmd) => handleATEMCommand(connectedChurch.atem_id || 'atem1', cmd)}
+                                />
+                            </section>
+                        )}
+
+                        <section className="audio-section">
+                            <div className="audio-section-header">
+                                <h2>Audio</h2>
+                                <button
+                                    className="btn-secondary btn-small"
+                                    onClick={() => setIsMixerConfigOpen(true)}
+                                    title="Configure mixer channels"
+                                    disabled={!connectedChurch}
+                                >
+                                    Configure
+                                </button>
+                            </div>
+
+                            {connectedChurch ? (
                                 <div className="fader-bank-compact">
                                     {configuredChannels.selectedChannels.map((ch) => {
                                         const meterData = meterLevels[ch];
@@ -446,17 +452,26 @@ function App() {
                                         );
                                     })}
                                 </div>
-                            </section>
+                            ) : (
+                                <div className="empty-state">
+                                    <div className="empty-title">Not connected</div>
+                                    <div className="empty-subtitle">Connect to control audio.</div>
+                                </div>
+                            )}
+                        </section>
 
-                            <section className="scene-section">
-                                <SceneRecall
-                                    onRecall={handleRecallScene}
-                                    onStore={handleStoreScene}
-                                />
-                            </section>
-                        </div>
+                        <section className="scene-section">
+                            {connectedChurch ? (
+                                <SceneRecall onRecall={handleRecallScene} onStore={handleStoreScene} />
+                            ) : (
+                                <div className="empty-state">
+                                    <div className="empty-title">Scenes unavailable</div>
+                                    <div className="empty-subtitle">Connect to store and recall scenes.</div>
+                                </div>
+                            )}
+                        </section>
                     </div>
-                )}
+                </div>
             </main>
 
             <ConnectionModal

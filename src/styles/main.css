@@ -259,35 +259,33 @@ select:focus-visible {
   margin: 0;
 }
 
-/* Welcome */
-.welcome-screen {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-}
-
-.welcome-content {
-  text-align: center;
-  max-width: 520px;
-  padding: 24px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border);
+/* Empty states (console-first, no "welcome" screen) */
+.empty-state {
+  flex: 1;
+  min-height: 140px;
+  border: 1px dashed var(--border);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  background: rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 14px;
 }
 
-.welcome-content h2 {
-  font-size: 20px;
-  margin-bottom: 8px;
+.empty-title {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--text);
+  margin-bottom: 6px;
 }
 
-.welcome-content p {
-  font-size: 13px;
+.empty-subtitle {
+  font-size: 12px;
   color: var(--text-muted);
-  margin-bottom: 16px;
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 /* Video */
