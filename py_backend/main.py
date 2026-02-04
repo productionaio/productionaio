@@ -111,7 +111,7 @@ while True:
                 
                 # Get local IP for OSC feedback configuration
                 # Prefer the UI-selected network interface when provided.
-                import socket
+                import socket as pysocket
                 local_ip = None
                 try:
                     ni = data.get('network_interface') or {}
@@ -125,7 +125,7 @@ while True:
                 if not local_ip:
                     try:
                         # Fallback: infer the IP address that can reach the mixer
-                        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                        s = pysocket.socket(pysocket.AF_INET, pysocket.SOCK_DGRAM)
                         s.connect((mixer_ip, 80))
                         local_ip = s.getsockname()[0]
                         s.close()
