@@ -617,3 +617,173 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 input::placeholder { color: rgba(169, 178, 195, 0.65); }
 select option { background: var(--bg0); color: var(--text); }
+
+/* ATEM panel */
+.atem-section { flex: 0 0 auto; }
+
+.atem-control {
+  padding: 12px;
+}
+
+.atem-control-disabled {
+  padding: 16px;
+  color: var(--text-muted);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+
+.atem-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.atem-header h3 {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.atem-me-selector { display: flex; align-items: center; gap: 8px; }
+.atem-me-selector label { font-size: 12px; color: var(--text-muted); font-weight: 700; }
+.atem-me-selector select {
+  padding: 8px 10px;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius);
+}
+
+.atem-inputs { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
+.atem-input-group label { font-size: 12px; color: var(--text-muted); font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+
+.atem-input-buttons {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.atem-input-btn {
+  padding: 8px 0;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-weight: 900;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.atem-input-btn:hover { border-color: rgba(214, 104, 83, 0.55); background: rgba(214, 104, 83, 0.08); }
+
+.atem-input-btn.active.program {
+  background: rgba(214, 104, 83, 0.22);
+  border-color: rgba(214, 104, 83, 0.75);
+}
+
+.atem-input-btn.active.preview {
+  background: rgba(54, 65, 86, 0.45);
+  border-color: rgba(255,255,255,0.22);
+}
+
+.atem-transitions { display: flex; flex-direction: column; gap: 10px; }
+.atem-transition-controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+
+.atem-btn-cut,
+.atem-btn-auto,
+.atem-btn-fade {
+  padding: 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: rgba(255,255,255,0.03);
+  color: var(--text);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.atem-btn-cut:hover,
+.atem-btn-auto:hover,
+.atem-btn-fade:hover {
+  border-color: rgba(214, 104, 83, 0.55);
+  background: rgba(214, 104, 83, 0.08);
+}
+
+.atem-rate-control { display: flex; align-items: center; gap: 10px; }
+.atem-rate-control label { font-size: 12px; color: var(--text-muted); font-weight: 800; }
+
+.atem-rate-slider {
+  flex: 1;
+  height: 4px;
+  background: rgba(255,255,255,0.10);
+  border-radius: 999px;
+  outline: none;
+  -webkit-appearance: none;
+}
+
+.atem-rate-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  cursor: pointer;
+}
+
+.atem-rate-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  cursor: pointer;
+  border: none;
+}
+
+.atem-rate-value { font-size: 12px; color: var(--text); font-weight: 900; width: 40px; text-align: right; }
+
+/* Scenes */
+.scene-section { flex: 0 0 auto; }
+.scene-recall-header h3 {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+
+.scene-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.scene-item { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+
+.scene-recall-btn {
+  padding: 10px;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.scene-recall-btn.stored { border-color: rgba(214, 104, 83, 0.65); background: rgba(214, 104, 83, 0.12); }
+.scene-recall-btn.empty { opacity: 0.5; cursor: not-allowed; }
+
+.scene-name { font-size: 11px; color: var(--text-muted); }
+
+.scene-store-btn {
+  padding: 8px 10px;
+  background: transparent;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.scene-store-btn:hover { background: rgba(255,255,255,0.05); }
+
+/* Audio meter scale readability */
+.meter-scale { color: rgba(255,255,255,0.35); }
