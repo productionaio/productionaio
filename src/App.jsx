@@ -474,10 +474,11 @@ function App() {
                 </div>
             </main>
 
-            <ConnectionModal
+            <SystemSetupDrawer
                 isOpen={isModalOpen}
                 onClose={() => setIsModalOpen(false)}
                 onConnect={handleConnect}
+                isConnected={!!connectedChurch}
             />
             {connectedChurch && (
                 <MixerConfigurer 
