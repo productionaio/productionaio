@@ -1,25 +1,24 @@
 const { ipcRenderer } = require('electron');
 
-// AudioFader Component (inline version - will use separate component if available)
-function AudioFader({ channelID, label, onSlide, meterLevel, meterPeak }) {
-    const [value, setValue] = React.useState(0.75); // Default to 75%
+// AudioFader Component - controlled by parent so fader state is accessible for scenes
+function AudioFader({ channelID, label, value, onSlide, meterLevel, meterPeak }) {
+    const displayValue = value ?? 0.75;
 
     const handleChange = (e) => {
         const newValue = parseFloat(e.target.value);
-        setValue(newValue);
         if (onSlide) {
             onSlide(newValue);
         }
     };
 
     // Convert linear value (0-1) to dB for display
-    const dbValue = value > 0 ? (20 * Math.log10(value)).toFixed(1) : '-∞';
-    
+    const dbValue = displayValue > 0 ? (20 * Math.log10(displayValue)).toFixed(1) : '-∞';
+
     // Convert meter level (0-1 linear) to dB for AudioMeter
     // AudioMeter expects -60 to 0 dB range
-    const meterLevelDb = meterLevel !== undefined 
+    const meterLevelDb = meterLevel !== undefined
         ? (meterLevel > 0 ? 20 * Math.log10(meterLevel) : -60)
-        : (value > 0 ? 20 * Math.log10(value) : -60);
+        : (displayValue > 0 ? 20 * Math.log10(displayValue) : -60);
     const meterPeakDb = meterPeak !== undefined
         ? (meterPeak > 0 ? 20 * Math.log10(meterPeak) : -60)
         : meterLevelDb + 3;
@@ -42,7 +41,7 @@ function AudioFader({ channelID, label, onSlide, meterLevel, meterPeak }) {
                         min="0"
                         max="1"
                         step="0.01"
-                        value={value}
+                        value={displayValue}
                         onChange={handleChange}
                         className="fader-slider"
                         orient="vertical"
@@ -52,7 +51,7 @@ function AudioFader({ channelID, label, onSlide, meterLevel, meterPeak }) {
                 </div>
                 <div className="fader-value">
                     <div className="db-value">{dbValue} dB</div>
-                    <div className="percent-value">{(value * 100).toFixed(0)}%</div>
+                    <div className="percent-value">{(displayValue * 100).toFixed(0)}%</div>
                 </div>
             </div>
         </div>
@@ -68,6 +67,7 @@ function App() {
     const [cameras, setCameras] = React.useState([]);
     const [selectedCamera, setSelectedCamera] = React.useState(null);
     const [meterLevels, setMeterLevels] = React.useState({}); // { channel: level (0-1) }
+    const [faderValues, setFaderValues] = React.useState({}); // { channel: value (0-1) }
     const [configuredChannels, setConfiguredChannels] = React.useState({
         selectedChannels: [1, 2, 3, 4, 5, 6, 7, 8],
         channelNames: {} // { channel: name }
@@ -145,6 +145,7 @@ function App() {
         setConnectedChurch(null);
         setCameras([]);
         setSelectedCamera(null);
+        setFaderValues({});
         setStatus('Disconnected');
     };
 
@@ -184,16 +185,36 @@ function App() {
     };
 
     const handleStoreScene = async (sceneId) => {
-        // Capture current state
+        // Capture current fader values from lifted state
+        const faders = {};
+        configuredChannels.selectedChannels.forEach(ch => {
+            if (faderValues[ch] !== undefined) {
+                faders[ch] = faderValues[ch];
+            }
+        });
+
+        // Capture current ATEM state from backend
+        let atemState = null;
+        if (connectedChurch?.atem_ip) {
+            const atemId = connectedChurch.atem_id || 'atem1';
+            const resp = await handleCommand('QUERY_ATEM_STATE', { atem_id: atemId });
+            if (resp?.status === 'ok' && resp.atem_state?.mes) {
+                const me0 = resp.atem_state.mes['0'];
+                atemState = {
+                    atem_id: atemId,
+                    program: me0?.program,
+                    preview: me0?.preview,
+                    me: 0
+                };
+            }
+        }
+
         const sceneData = {
-            faders: {}, // Would capture from fader components
+            faders,
             mixer_type: connectedChurch?.mixer_type || 'behringer',
-            atem: connectedChurch?.atem_ip ? {
-                atem_id: connectedChurch.atem_id || 'atem1',
-                // Would capture current ATEM state
-            } : null
+            atem: atemState
         };
-        
+
         await handleCommand('STORE_SCENE', {
             scene_id: sceneId,
             name: `Scene ${sceneId}`,
@@ -225,14 +246,11 @@ function App() {
         const handleFaderPosition = (event, faderData) => {
             // faderData: { channel, position (0-1) }
             if (faderData && faderData.channel !== undefined) {
-                // Update fader position in UI
-                const faderElement = document.querySelector(`[data-channel="${faderData.channel}"]`);
-                if (faderElement && faderElement.value !== faderData.position.toString()) {
-                    faderElement.value = faderData.position;
-                    // Trigger change event to update state
-                    const event = new Event('input', { bubbles: true });
-                    faderElement.dispatchEvent(event);
-                }
+                // Update lifted fader state (drives the controlled component)
+                setFaderValues(prev => ({
+                    ...prev,
+                    [faderData.channel]: faderData.position
+                }));
             }
         };
 
@@ -441,13 +459,17 @@ function App() {
                                                 key={ch}
                                                 channelID={ch}
                                                 label={channelName}
+                                                value={faderValues[ch]}
                                                 meterLevel={meterData?.level}
                                                 meterPeak={meterData?.peak}
-                                                onSlide={(value) => handleCommand('AUDIO_FADER', {
-                                                    ch: ch,
-                                                    val: value,
-                                                    mixer_type: connectedChurch.mixer_type || 'behringer'
-                                                })}
+                                                onSlide={(val) => {
+                                                    setFaderValues(prev => ({ ...prev, [ch]: val }));
+                                                    handleCommand('AUDIO_FADER', {
+                                                        ch: ch,
+                                                        val: val,
+                                                        mixer_type: connectedChurch.mixer_type || 'behringer'
+                                                    });
+                                                }}
                                             />
                                         );
                                     })}

@@ -216,7 +216,7 @@ Meter data is automatically received and displayed on the audio faders in real-t
 
 ### 🔄 Future Enhancements
 - [ ] Full WebRTC signaling server integration
-- [ ] Real-time audio meter feedback from mixers
+- [x] Real-time audio meter feedback from mixers
 - [ ] Multi-ME (Mix Effect) support for ATEM
 - [ ] Advanced PTZ features (focus, iris control)
 - [ ] MIDI device support

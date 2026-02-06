@@ -6,7 +6,7 @@ import time
 from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc, query_all_channels
 from modules.osc_server import start_osc_meter_server, stop_osc_meter_server
 from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset
-from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem
+from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state
 
 # Setup ZeroMQ Context (Listening for Electron)
 context = zmq.Context()
@@ -344,7 +344,18 @@ while True:
             channels = query_all_channels(mixer_type, max_channels)
             response["channels"] = channels
             response["message"] = f"Queried {len(channels)} channels"
-            
+
+        elif cmd_type == 'QUERY_ATEM_STATE':
+            # Query current ATEM switcher state (program/preview/ME)
+            atem_id = data.get('atem_id', 'atem1')
+            state = get_atem_state(atem_id)
+            if state is not None:
+                response["atem_state"] = state
+                response["message"] = f"ATEM state for {atem_id}"
+            else:
+                response["atem_state"] = None
+                response["message"] = f"ATEM {atem_id} not connected"
+
         else:
             response = {"status": "error", "message": f"Unknown command type: {cmd_type}"}
 
