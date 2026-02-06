@@ -557,11 +557,34 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .drawer-footer {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
   gap: 10px;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
+}
+.drawer-footer-right {
+  display: flex;
+  gap: 10px;
+}
+.btn-demo {
+  padding: 8px 16px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 13px;
+  transition: background 0.15s, color 0.15s;
+}
+.btn-demo:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--bg);
+}
+.btn-demo:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* Shared form bits used inside drawer */

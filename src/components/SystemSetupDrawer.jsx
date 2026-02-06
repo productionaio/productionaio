@@ -126,6 +126,39 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
         }
     };
 
+    const handleDemoMode = async () => {
+        setLoading(true);
+        try {
+            const demoData = {
+                name: 'Demo System',
+                mixer_ip: 'SIM',
+                mixer_port: 9000,
+                mixer_type: 'behringer',
+                cameras: [
+                    { id: 'cam1', ip: 'SIM', port: 52381 },
+                    { id: 'cam2', ip: 'SIM', port: 52381 }
+                ],
+                atem_ip: 'SIM',
+                atem_id: 'atem1'
+            };
+
+            const response = await ipcRenderer.invoke('send-command', {
+                type: 'CONNECT_CHURCH',
+                data: demoData
+            });
+            if (response.status === 'ok') {
+                if (onConnect) onConnect(demoData, response);
+                onClose();
+            } else {
+                alert('Demo mode failed: ' + response.message);
+            }
+        } catch (error) {
+            alert('Demo mode error: ' + error.message);
+        } finally {
+            setLoading(false);
+        }
+    };
+
     if (!isOpen) return null;
 
     return (
@@ -281,15 +314,26 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                         </div>
 
                         <div className="drawer-footer">
-                            <button className="btn-secondary" onClick={onClose} type="button">Close</button>
                             <button
-                                className="btn-primary"
-                                onClick={handleConnect}
-                                disabled={loading || !formData.name || isConnected}
+                                className="btn-demo"
+                                onClick={handleDemoMode}
+                                disabled={loading || isConnected}
                                 type="button"
+                                title="Connect with simulated hardware for testing"
                             >
-                                {isConnected ? 'Connected' : 'Connect'}
+                                Demo Mode
                             </button>
+                            <div className="drawer-footer-right">
+                                <button className="btn-secondary" onClick={onClose} type="button">Close</button>
+                                <button
+                                    className="btn-primary"
+                                    onClick={handleConnect}
+                                    disabled={loading || !formData.name || isConnected}
+                                    type="button"
+                                >
+                                    {isConnected ? 'Connected' : 'Connect'}
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>

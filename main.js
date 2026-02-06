@@ -15,49 +15,47 @@ let maxRestartAttempts = 5;
 let restartDelay = 3000; // 3 seconds
 let connectionHealthCheckInterval = null;
 
+// Safe logging function that handles EPIPE errors (module-level so all functions can use it)
+const safeLog = (message, isError = false) => {
+    try {
+        if (isError) {
+            process.stderr.write(message + '\n');
+        } else {
+            process.stdout.write(message + '\n');
+        }
+    } catch (error) {
+        if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_DESTROYED') {
+            try {
+                process.stderr.write(`Logging error: ${error.message}\n`);
+            } catch (e) {
+                // Even error logging failed, ignore
+            }
+        }
+    }
+};
+
 // 1. Spawn Python Backend
 function startPythonBackend() {
     // In production builds, py_backend is in resources, otherwise it's in the project root
     const isPackaged = app.isPackaged;
-    const pyBackendDir = isPackaged 
+    const pyBackendDir = isPackaged
         ? path.join(process.resourcesPath, 'py_backend')
         : path.join(__dirname, 'py_backend');
-    
+
     // Use virtual environment Python if it exists, otherwise fall back to system Python
-    const venvPython = process.platform === 'win32' 
+    const venvPython = process.platform === 'win32'
         ? path.join(pyBackendDir, 'venv', 'Scripts', 'python.exe')
         : path.join(pyBackendDir, 'venv', 'bin', 'python3');
-    
+
     const systemPython = process.platform === 'win32' ? 'python' : 'python3';
     const pythonPath = fs.existsSync(venvPython) ? venvPython : systemPython;
-    
+
     const scriptPath = path.join(pyBackendDir, 'main.py');
-    
+
     pythonProcess = spawn(pythonPath, [scriptPath], {
         cwd: pyBackendDir,
         stdio: ['ignore', 'pipe', 'pipe']
     });
-
-    // Safe logging function that handles EPIPE errors
-    const safeLog = (message, isError = false) => {
-        try {
-            if (isError) {
-                process.stderr.write(message + '\n');
-            } else {
-                process.stdout.write(message + '\n');
-            }
-        } catch (error) {
-            // Ignore EPIPE errors - process streams may be closed
-            if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_DESTROYED') {
-                // Only log non-EPIPE errors
-                try {
-                    process.stderr.write(`Logging error: ${error.message}\n`);
-                } catch (e) {
-                    // Even error logging failed, ignore
-                }
-            }
-        }
-    };
 
     pythonProcess.stdout.on('data', (data) => {
         safeLog(`Python Output: ${data.toString()}`);
