@@ -266,6 +266,13 @@ def send_fader(channel, value):
     # Update local cache
     _fader_values[channel] = value
 
+    # Immediately publish as AUDIO_METER so the knob arc updates in real-time
+    _publish_feedback("AUDIO_METER", {
+        "channel": channel,
+        "level": round(value, 3),
+        "peak": round(value, 3)
+    })
+
     if _is_sim:
         print(f"  📻 SQ [SIM]: Ch {channel} fader -> {value:.2f}")
         return True
@@ -438,6 +445,12 @@ def _handle_nrpn(param_msb, param_lsb, val_msb, val_lsb):
             "channel": channel,
             "position": round(linear, 4)
         })
+        # Also publish as meter data so the knob arc updates immediately
+        _publish_feedback("AUDIO_METER", {
+            "channel": channel,
+            "level": round(linear, 3),
+            "peak": round(linear, 3)
+        })
 
         if _fader_callback:
             _fader_callback(channel, linear)
@@ -520,13 +533,14 @@ def _meter_poll_loop():
     fader positions as meter levels so the UI arcs always show something.
     """
     global _sysex_meters_supported
+    import random
     _sysex_tries = 0
     _sysex_max_tries = 30  # Try SysEx for ~3 seconds before fallback
+    _logged_fallback = False
 
     while _running and _connected:
         if _is_sim:
             # Sim mode: publish fader values as meter levels with small random variation
-            import random
             for ch, fader in _SIM_FADERS.items():
                 jitter = random.uniform(-0.05, 0.05)
                 level = max(0.0, min(1.0, fader + jitter))
@@ -544,14 +558,23 @@ def _meter_poll_loop():
             _send_bytes([0xF0, 0x00, 0x00, 0x1A, 0x50, 0x00, 0x17, 0x00, 0xF7])
             _sysex_tries += 1
 
-        # Fallback: publish fader positions as meter levels
+        # Fallback: publish fader positions as meter levels for ALL channels
         if not _sysex_meters_supported and _sysex_tries >= _sysex_max_tries:
-            for ch, fader in _fader_values.items():
-                _publish_feedback("AUDIO_METER", {
-                    "channel": ch,
-                    "level": round(fader, 3),
-                    "peak": round(fader, 3)
-                })
+            if not _logged_fallback:
+                _logged_fallback = True
+                print(f"  📡 SQ: SysEx meters not supported, using fader-position fallback for all channels", flush=True)
+
+            for ch in range(1, 49):
+                fader = _fader_values.get(ch)
+                if fader is not None and fader > 0:
+                    # Add small jitter so the meter looks alive
+                    jitter = random.uniform(-0.03, 0.03)
+                    level = max(0.0, min(1.0, fader + jitter))
+                    _publish_feedback("AUDIO_METER", {
+                        "channel": ch,
+                        "level": round(level, 3),
+                        "peak": round(min(1.0, level + 0.02), 3)
+                    })
 
         time.sleep(0.1)  # 10 Hz
 
