@@ -158,13 +158,36 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
         return None
 
     switcher = _atem_clients[atem_id]
+
+    # Simulator path
     if hasattr(switcher, "snapshot"):
         try:
             return switcher.snapshot()
         except Exception:
             return None
-    # Real hardware mode: we don't yet read state back from PyATEMMax.
-    return {"name": atem_id, "mes": {}}
+
+    # Real PyATEMMax hardware — read live state
+    try:
+        out: Dict[str, Any] = {"name": atem_id, "mes": {}}
+        # PyATEMMax exposes programInput and previewInput per ME
+        for me in range(4):  # ATEMs have up to 4 MEs
+            try:
+                program = int(switcher.programInput[me].videoSource)
+                preview = int(switcher.previewInput[me].videoSource)
+                out["mes"][str(me)] = {
+                    "connected": True,
+                    "program": program,
+                    "preview": preview,
+                    "last_transition": "unknown",
+                    "transition_rate": 25,
+                }
+            except (IndexError, AttributeError, TypeError):
+                # This ME doesn't exist on this ATEM model
+                break
+        return out
+    except Exception as e:
+        print(f"  ⚠️  ATEM state read failed for {atem_id}: {e}")
+        return {"name": atem_id, "mes": {}}
 
 
 def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> bool:

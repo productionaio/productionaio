@@ -283,30 +283,46 @@ def handle_behringer_channel_name(osc_path, *args):
         print(f"  ⚠️  Error handling Behringer channel name: {e}")
 
 
+# Throttled meter buffer for SSE (AI agents don't need 20fps)
+_sse_meter_buffer = {}
+_sse_meter_last_flush = 0.0
+
 def send_meter_update(channel, level):
     """Send meter update to Electron via ZMQ PUB socket."""
-    global _meter_pub_socket
-    
+    global _meter_pub_socket, _sse_meter_buffer, _sse_meter_last_flush
+
     if not _meter_pub_socket:
         return
-    
+
     try:
         # Normalize level to 0-1 range
         level = max(0.0, min(1.0, float(level)))
-        
+
         # Create message
         message = {
             "type": "AUDIO_METER",
             "data": {
                 "channel": channel,
                 "level": level,
-                "peak": level  # For now, use same as level. Could implement peak hold later
+                "peak": level
             }
         }
-        
-        # Send via ZMQ PUB
+
+        # Send via ZMQ PUB (full rate for Electron UI)
         _meter_pub_socket.send_string(json.dumps(message))
-        
+
+        # Buffer for SSE — flush at most once per second
+        _sse_meter_buffer[channel] = level
+        now = time.time()
+        if now - _sse_meter_last_flush >= 1.0:
+            try:
+                from modules.api_server import publish_event
+                publish_event("METERS", dict(_sse_meter_buffer))
+                _sse_meter_buffer.clear()
+                _sse_meter_last_flush = now
+            except Exception:
+                pass
+
     except Exception as e:
         print(f"  ⚠️  Error sending meter update: {e}")
 

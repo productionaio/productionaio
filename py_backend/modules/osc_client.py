@@ -1,6 +1,7 @@
 # Handles Behringer/Yamaha/Allen & Heath Audio Mixer communications via OSC
 from pythonosc import udp_client
 import json
+import math
 import os
 
 # Cache accessors (populated by osc_server feedback when enabled)
@@ -96,7 +97,7 @@ def send_osc_message(channel, value, mixer_type='behringer'):
 
     # Convert linear value (0-1) to dB for display
     if value > 0:
-        db_value = 20 * (value - 1)  # Rough approximation
+        db_value = 20 * math.log10(value)
     else:
         db_value = -float('inf')
 
