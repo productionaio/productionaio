@@ -43,9 +43,9 @@ function AudioKnob({ channelID, label, value, onSlide, meterLevel }) {
         if (onSlide) onSlide(newVal);
     };
 
-    // SVG arc for meter ring
+    // SVG arc for meter ring (SVG Y-axis is flipped, so 135° = 7:30 position)
     const arcRadius = 28;
-    const arcStart = -135;
+    const arcStart = 135;
     const arcSweep = meterPct * 2.7; // 270 degrees total
     const startRad = (arcStart * Math.PI) / 180;
     const endRad = ((arcStart + arcSweep) * Math.PI) / 180;
@@ -69,9 +69,9 @@ function AudioKnob({ channelID, label, value, onSlide, meterLevel }) {
                 onWheel={handleWheel}
             >
                 <svg width="64" height="64" viewBox="0 0 64 64">
-                    {/* Track ring */}
+                    {/* Track ring — 270° arc with 90° gap at bottom */}
                     <circle cx="32" cy="32" r="28" fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="3"
-                        strokeDasharray="212" strokeDashoffset="53"
+                        strokeDasharray="132 44"
                         transform="rotate(135 32 32)" />
                     {/* Meter arc */}
                     {meterArc && (

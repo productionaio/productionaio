@@ -41,6 +41,12 @@ _NRPN_LSB = 98      # 0x62
 _DATA_MSB = 6       # 0x06
 _DATA_LSB = 38      # 0x26
 
+# SQ NRPN parameter pages (MSB values on MIDI ch 0 = LR bus)
+# 0x00 = Assign (on/off) — DO NOT use for fader level!
+# 0x40 = Level (14-bit fader position)
+# 0x44 = Pan
+_LEVEL_MSB = 0x40   # Fader level to LR mix
+
 # SQ channel mapping (0-based indices for NRPN LSB)
 # Input channels 1-48:  0x00-0x2F
 # Mix 1-12:             0x30-0x3B
@@ -188,8 +194,8 @@ def request_initial_sync():
     # Some MIDI devices respond with current value when they receive just the address
     for ch in range(48):
         _send_bytes([
-            _CC, _NRPN_MSB, 0x00,   # Parameter page: Level
-            _CC, _NRPN_LSB, ch,     # Channel index
+            _CC, _NRPN_MSB, _LEVEL_MSB,  # Parameter page: Level (0x40)
+            _CC, _NRPN_LSB, ch,           # Channel index
         ])
         # Small delay to avoid flooding
         if ch % 12 == 11:
@@ -253,7 +259,7 @@ def send_fader(channel, value):
         print(f"  📻 SQ [SIM]: Ch {channel} fader -> {value:.2f}")
         return True
 
-    return _send_nrpn(0x00, ch_idx, val_msb, val_lsb)
+    return _send_nrpn(_LEVEL_MSB, ch_idx, val_msb, val_lsb)
 
 
 def send_mute(channel, muted):
@@ -399,7 +405,7 @@ def _parse_midi_stream(data):
 
 def _handle_nrpn(param_msb, param_lsb, val_msb, val_lsb):
     """Handle a complete NRPN value — cache it and forward to Electron."""
-    if param_msb == 0x00 and param_lsb < 48:
+    if param_msb == _LEVEL_MSB and param_lsb < 48:
         # Input channel fader level
         channel = param_lsb + 1  # 1-based
         linear = _14bit_to_linear(val_msb, val_lsb)
