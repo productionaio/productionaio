@@ -3,11 +3,12 @@
 # Supports: SQ-5, SQ-6, SQ-7
 #
 # NRPN for fader levels, Note On/Off for mutes.
-# Meter data comes back over the same TCP stream.
+# Fader feedback is published on ZMQ PUB port 5556.
 
 import socket
 import threading
 import time
+import json
 
 _socket = None
 _is_sim = False
@@ -17,6 +18,14 @@ _port = 51325
 _reader_thread = None
 _running = False
 _lock = threading.Lock()
+
+# Cached state from the mixer
+_fader_values = {}   # { 1-based channel: 0.0-1.0 }
+_mute_states = {}    # { 1-based channel: True/False }
+_channel_names = {}  # { 1-based channel: str } (populated if SysEx names come back)
+
+# ZMQ PUB for forwarding feedback to Electron
+_zmq_pub = None
 
 # Callbacks for feeding data back to the rest of the system
 _meter_callback = None   # fn(channel, level_0_1)
@@ -64,15 +73,61 @@ def set_callbacks(meter_cb=None, fader_cb=None):
     _fader_callback = fader_cb
 
 
+def _start_zmq_pub(port=5556):
+    """Start ZMQ PUB socket for forwarding SQ feedback to Electron."""
+    global _zmq_pub
+    try:
+        import zmq
+        ctx = zmq.Context.instance()
+        _zmq_pub = ctx.socket(zmq.PUB)
+        _zmq_pub.bind(f"tcp://127.0.0.1:{port}")
+        print(f"  📡 SQ feedback publisher started on port {port}", flush=True)
+    except Exception as e:
+        print(f"  ⚠️  SQ: Could not start ZMQ PUB on port {port}: {e}", flush=True)
+        _zmq_pub = None
+
+
+def _stop_zmq_pub():
+    """Stop ZMQ PUB socket."""
+    global _zmq_pub
+    if _zmq_pub:
+        try:
+            _zmq_pub.close()
+        except Exception:
+            pass
+        _zmq_pub = None
+
+
+def _publish_feedback(msg_type, data):
+    """Publish a feedback message to ZMQ PUB (picked up by Electron's meter subscriber)."""
+    if _zmq_pub is None:
+        return
+    try:
+        msg = json.dumps({"type": msg_type, "data": data})
+        _zmq_pub.send_string(msg)
+    except Exception:
+        pass
+
+
 def initialize_sq_connection(ip, port=51325):
     """Connect to A&H SQ via MIDI TCP."""
     global _socket, _is_sim, _connected, _ip, _port, _reader_thread, _running
+    global _fader_values, _mute_states, _channel_names
+
+    # Reset cached state
+    _fader_values.clear()
+    _mute_states.clear()
+    _channel_names.clear()
 
     if _should_use_sim(ip):
         _is_sim = True
         _connected = True
         _ip = ip
         _port = port
+        # Pre-populate sim data
+        _fader_values.update(_SIM_FADERS)
+        _channel_names.update(_SIM_NAMES)
+        _start_zmq_pub()
         print(f"  ✅ A&H SQ Simulator connected")
         return True
 
@@ -90,9 +145,15 @@ def initialize_sq_connection(ip, port=51325):
             _port = port
             _running = True
 
+        # Start ZMQ PUB for feedback
+        _start_zmq_pub()
+
         # Start background reader
         _reader_thread = threading.Thread(target=_reader_loop, daemon=True)
         _reader_thread.start()
+
+        # Request initial state after a brief delay (let connection stabilize)
+        threading.Timer(0.5, request_initial_sync).start()
 
         print(f"  ✅ A&H SQ Connected via MIDI TCP to {ip}:{port}")
         return True
@@ -105,6 +166,36 @@ def initialize_sq_connection(ip, port=51325):
     except Exception as e:
         print(f"  ❌ A&H SQ Connection failed: {e}")
         return False
+
+
+def request_initial_sync():
+    """Request current fader positions from the SQ.
+
+    Sends NRPN parameter address (MSB + LSB) for each channel.
+    The SQ should echo back current values for any active channels.
+    Also tries a SysEx state dump request.
+    """
+    if not _connected or _is_sim:
+        return
+
+    print(f"  📡 SQ: Requesting initial fader sync for 48 channels...", flush=True)
+
+    # Method 1: Try SysEx dump request (A&H proprietary)
+    # Manufacturer ID 00 00 1A, SQ family 0x50
+    _send_bytes([0xF0, 0x00, 0x00, 0x1A, 0x50, 0x00, 0x10, 0x01, 0xF7])
+
+    # Method 2: Send NRPN address for each input channel
+    # Some MIDI devices respond with current value when they receive just the address
+    for ch in range(48):
+        _send_bytes([
+            _CC, _NRPN_MSB, 0x00,   # Parameter page: Level
+            _CC, _NRPN_LSB, ch,     # Channel index
+        ])
+        # Small delay to avoid flooding
+        if ch % 12 == 11:
+            time.sleep(0.02)
+
+    print(f"  📡 SQ: Initial sync requests sent", flush=True)
 
 
 def _send_bytes(data):
@@ -155,6 +246,9 @@ def send_fader(channel, value):
     ch_idx = channel - 1  # 0-based
     val_msb, val_lsb = _linear_to_14bit(value)
 
+    # Update local cache
+    _fader_values[channel] = value
+
     if _is_sim:
         print(f"  📻 SQ [SIM]: Ch {channel} fader -> {value:.2f}")
         return True
@@ -175,6 +269,8 @@ def send_mute(channel, muted):
     ch_idx = channel - 1
     velocity = 0x7F if muted else 0x3F
 
+    _mute_states[channel] = muted
+
     if _is_sim:
         state = "MUTED" if muted else "UNMUTED"
         print(f"  📻 SQ [SIM]: Ch {channel} -> {state}")
@@ -184,9 +280,10 @@ def send_mute(channel, muted):
 
 
 def query_channels(max_channels=48):
-    """Return channel info. In sim mode, return simulated data.
-    For real hardware, we return placeholder names
-    (full SysEx name queries can be added later).
+    """Return channel info with cached fader positions and names.
+
+    Returns whatever we know — fader values update in real-time as
+    the SQ sends NRPN feedback, names update if SysEx responses arrive.
     """
     channels = []
     for ch in range(1, max_channels + 1):
@@ -194,32 +291,32 @@ def query_channels(max_channels=48):
             channels.append({
                 'channel': ch,
                 'name': _SIM_NAMES.get(ch, f'Ch {ch:02d}'),
-                'fader': _SIM_FADERS.get(ch, 0.0)
+                'fader': _SIM_FADERS.get(ch, 0.0),
+                'muted': _mute_states.get(ch, False),
             })
         else:
             channels.append({
                 'channel': ch,
-                'name': f'Input {ch}',
-                'fader': None
+                'name': _channel_names.get(ch, f'Input {ch}'),
+                'fader': _fader_values.get(ch),
+                'muted': _mute_states.get(ch, False),
             })
 
-    if _is_sim:
-        print(f"  📡 [SIM] Returned {max_channels} simulated SQ channels")
-    else:
-        print(f"  📡 SQ: Returned {max_channels} channel placeholders (SysEx name query not yet implemented)")
-
+    known = sum(1 for ch in channels if ch['fader'] is not None)
+    print(f"  📡 SQ: Returned {max_channels} channels ({known} with known fader positions)", flush=True)
     return channels
+
+
+def get_cached_fader(channel):
+    """Return cached fader value or None."""
+    return _fader_values.get(channel)
 
 
 # ── Background reader ──────────────────────────────────────
 
 def _reader_loop():
-    """Read incoming MIDI bytes from SQ for feedback (meters, fader positions, mutes)."""
+    """Read incoming MIDI bytes from SQ for feedback (fader positions, mutes)."""
     global _running
-
-    # Parser state for NRPN tracking
-    nrpn_msb = None
-    nrpn_lsb = None
 
     while _running:
         with _lock:
@@ -285,26 +382,79 @@ def _parse_midi_stream(data):
             note = data[i + 1]
             velocity = data[i + 2]
             i += 3
-            # note = channel index, velocity 0x7F=muted, 0x3F=unmuted
+            _handle_mute(note, velocity)
 
-        # SysEx (F0 ... F7) — skip for now
+        # SysEx (F0 ... F7) — capture for name parsing
         elif b == 0xF0:
+            sysex_start = i
+            i += 1
             while i < len(data) and data[i] != 0xF7:
                 i += 1
-            i += 1  # skip F7
-
+            if i < len(data):
+                _handle_sysex(data[sysex_start:i + 1])
+                i += 1  # skip F7
         else:
             i += 1
 
 
 def _handle_nrpn(param_msb, param_lsb, val_msb, val_lsb):
-    """Handle a complete NRPN value."""
-    if param_msb == 0x00:
-        # Fader level feedback
+    """Handle a complete NRPN value — cache it and forward to Electron."""
+    if param_msb == 0x00 and param_lsb < 48:
+        # Input channel fader level
         channel = param_lsb + 1  # 1-based
         linear = _14bit_to_linear(val_msb, val_lsb)
-        if _fader_callback and channel <= 48:
+
+        _fader_values[channel] = linear
+
+        # Publish to ZMQ for Electron
+        _publish_feedback("FADER_POSITION", {
+            "channel": channel,
+            "position": round(linear, 4)
+        })
+
+        if _fader_callback:
             _fader_callback(channel, linear)
+
+
+def _handle_mute(note, velocity):
+    """Handle mute feedback — Note On with velocity."""
+    if note < 48:
+        channel = note + 1  # 1-based
+        muted = velocity >= 0x40  # 0x7F = muted, 0x3F = unmuted
+        _mute_states[channel] = muted
+
+
+def _handle_sysex(data):
+    """Handle SysEx message — try to extract channel names."""
+    # A&H SQ SysEx: F0 00 00 1A 50 ...
+    if len(data) < 7:
+        return
+
+    # Check for A&H manufacturer ID
+    if data[1:4] == bytes([0x00, 0x00, 0x1A]) and data[4] == 0x50:
+        # Try to parse channel name response
+        # Format varies — log for debugging
+        payload = data[5:-1]  # strip F0 header and F7 footer
+        if len(payload) > 3:
+            # Possible name response: command byte, group, channel, name...
+            try:
+                cmd = payload[0]
+                group = payload[1]
+                ch_idx = payload[2]
+                name_bytes = payload[3:]
+                if group == 0x00 and ch_idx < 48:  # Input channel
+                    name = bytes(name_bytes).decode('ascii', errors='ignore').strip('\x00').strip()
+                    if name:
+                        channel = ch_idx + 1
+                        _channel_names[channel] = name
+                        # Forward name to Electron
+                        _publish_feedback("CHANNEL_NAME", {
+                            "channel": channel,
+                            "name": name
+                        })
+                        print(f"  📡 SQ: Ch {channel} name = '{name}'", flush=True)
+            except Exception:
+                pass
 
 
 # ── Lifecycle ──────────────────────────────────────────────
@@ -316,6 +466,8 @@ def disconnect_sq():
     _running = False
     _connected = False
     _is_sim = False
+
+    _stop_zmq_pub()
 
     with _lock:
         if _socket:

@@ -141,6 +141,9 @@ function App() {
             setSelectedCamera(validCameras[0].id);
         }
 
+        const mixerType = churchData.mixer_type || 'behringer';
+        const maxCh = mixerType === 'allenheath' ? 48 : 32;
+
         // Demo mode: pre-populate everything for a virtual soundcheck
         if (churchData._demo || churchData.mixer_ip === 'SIM') {
             const demoNames = {
@@ -160,7 +163,7 @@ function App() {
 
             // Try to get live sim data from backend (non-blocking)
             handleCommand('QUERY_MIXER_CHANNELS', {
-                mixer_type: 'behringer', max_channels: 32
+                mixer_type: mixerType, max_channels: maxCh
             }).then((resp) => {
                 if (resp?.status === 'ok' && Array.isArray(resp.channels)) {
                     setConfiguredChannels(prev => ({
@@ -188,17 +191,28 @@ function App() {
         // Best-effort: request mixer channel metadata
         if (churchData.mixer_ip) {
             handleCommand('QUERY_MIXER_CHANNELS', {
-                mixer_type: churchData.mixer_type || 'behringer',
-                max_channels: 32
+                mixer_type: mixerType,
+                max_channels: maxCh
             }).then((resp) => {
                 if (resp && resp.status === 'ok' && Array.isArray(resp.channels)) {
+                    const newNames = resp.channels.reduce((acc, ch) => {
+                        acc[ch.channel] = ch.name;
+                        return acc;
+                    }, { ...(configuredChannels.channelNames || {}) });
+
+                    // Also seed fader values from cached mixer data
+                    const newFaders = {};
+                    resp.channels.forEach(ch => {
+                        if (ch.fader !== null && ch.fader !== undefined) {
+                            newFaders[ch.channel] = ch.fader;
+                        }
+                    });
+
                     setConfiguredChannels(prev => ({
                         ...prev,
-                        channelNames: resp.channels.reduce((acc, ch) => {
-                            acc[ch.channel] = ch.name;
-                            return acc;
-                        }, { ...(prev.channelNames || {}) })
+                        channelNames: { ...(prev.channelNames || {}), ...newNames }
                     }));
+                    setFaderValues(prev => ({ ...prev, ...newFaders }));
                 }
             }).catch(() => {});
         }
@@ -562,7 +576,11 @@ function App() {
                             </div>
 
                             {connectedChurch ? (
-                                <div className="knob-bank">
+                                <div className="knob-bank" style={
+                                    configuredChannels.selectedChannels.length > 8
+                                        ? { gridTemplateColumns: `repeat(${Math.min(configuredChannels.selectedChannels.length, 8)}, 1fr)` }
+                                        : undefined
+                                }>
                                     {configuredChannels.selectedChannels.map((ch) => {
                                         const meterData = meterLevels[ch];
                                         const channelName = configuredChannels.channelNames[ch] || `Ch ${ch}`;
