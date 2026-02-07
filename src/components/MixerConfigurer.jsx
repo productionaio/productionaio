@@ -107,11 +107,11 @@ function MixerConfigurer({ isOpen, onClose, mixerType, onChannelsConfigured }) {
     const handleSync = async () => {
         setSyncing(true);
         try {
-            // Ask backend to request fresh data from the mixer
+            // Ask backend to re-query faders from the physical mixer
             const maxCh = mixerType === 'allenheath' ? 48 : 32;
             const response = await ipcRenderer.invoke('send-command', {
                 type: 'QUERY_MIXER_CHANNELS',
-                data: { mixer_type: mixerType, max_channels: maxCh }
+                data: { mixer_type: mixerType, max_channels: maxCh, resync: true }
             });
 
             if (response.status === 'ok' && response.channels) {

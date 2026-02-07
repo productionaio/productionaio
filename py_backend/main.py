@@ -365,9 +365,10 @@ def dispatch_command(cmd_type, data):
     elif cmd_type == 'QUERY_MIXER_CHANNELS':
         mixer_type = data.get('mixer_type', _active_mixer_type)
         max_channels = data.get('max_channels', 32)
+        resync = data.get('resync', False)
 
         if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
-            channels = sq_query_channels(max_channels)
+            channels = sq_query_channels(max_channels, resync=resync)
         else:
             channels = query_all_channels(mixer_type, max_channels)
 

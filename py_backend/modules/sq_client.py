@@ -158,8 +158,8 @@ def initialize_sq_connection(ip, port=51325):
         _reader_thread = threading.Thread(target=_reader_loop, daemon=True)
         _reader_thread.start()
 
-        # Request initial state after a brief delay (let connection stabilize)
-        threading.Timer(0.5, request_initial_sync).start()
+        # Request initial state after connection stabilizes
+        threading.Timer(1.5, request_initial_sync).start()
 
         print(f"  ✅ A&H SQ Connected via MIDI TCP to {ip}:{port}")
         return True
@@ -177,31 +177,33 @@ def initialize_sq_connection(ip, port=51325):
 def request_initial_sync():
     """Request current fader positions from the SQ.
 
-    Sends NRPN parameter address (MSB + LSB) for each channel.
-    The SQ should echo back current values for any active channels.
-    Also tries a SysEx state dump request.
+    Per the A&H SQ MIDI spec: sending an NRPN address (CC99 + CC98)
+    without data bytes causes the SQ to respond with the current value.
+    We pace requests at ~30ms each so the mixer can keep up.
     """
     if not _connected or _is_sim:
         return
 
-    print(f"  📡 SQ: Requesting initial fader sync for 48 channels...", flush=True)
+    print(f"  📡 SQ: Requesting fader sync for 48 channels...", flush=True)
 
-    # Method 1: Try SysEx dump request (A&H proprietary)
-    # Manufacturer ID 00 00 1A, SQ family 0x50
+    # Method 1: SysEx scene dump request (A&H proprietary)
+    # Manufacturer ID 00 00 1A, SQ device family 0x50
     _send_bytes([0xF0, 0x00, 0x00, 0x1A, 0x50, 0x00, 0x10, 0x01, 0xF7])
+    time.sleep(0.1)
 
-    # Method 2: Send NRPN address for each input channel
-    # Some MIDI devices respond with current value when they receive just the address
+    # Method 2: Query each input channel level individually
+    # Send NRPN address only (no data bytes) — SQ echoes back current value
     for ch in range(48):
+        if not _connected:
+            break
         _send_bytes([
             _CC, _NRPN_MSB, _LEVEL_MSB,  # Parameter page: Level (0x40)
             _CC, _NRPN_LSB, ch,           # Channel index
         ])
-        # Small delay to avoid flooding
-        if ch % 12 == 11:
-            time.sleep(0.02)
+        time.sleep(0.03)  # 30ms per channel — gives mixer time to respond
 
-    print(f"  📡 SQ: Initial sync requests sent", flush=True)
+    known = len(_fader_values)
+    print(f"  📡 SQ: Sync requests sent — {known} faders cached so far", flush=True)
 
 
 def _send_bytes(data):
@@ -285,12 +287,17 @@ def send_mute(channel, muted):
     return _send_bytes([_NOTE_ON, ch_idx & 0x7F, velocity])
 
 
-def query_channels(max_channels=48):
+def query_channels(max_channels=48, resync=False):
     """Return channel info with cached fader positions and names.
 
-    Returns whatever we know — fader values update in real-time as
-    the SQ sends NRPN feedback, names update if SysEx responses arrive.
+    If resync=True, triggers a fresh NRPN query to the mixer first
+    (blocks for ~1.5s while the mixer responds).
     """
+    if resync and _connected and not _is_sim:
+        request_initial_sync()
+        # Wait for responses to arrive
+        time.sleep(1.5)
+
     channels = []
     for ch in range(1, max_channels + 1):
         if _is_sim:
@@ -320,9 +327,11 @@ def get_cached_fader(channel):
 
 # ── Background reader ──────────────────────────────────────
 
+_rx_byte_count = 0
+
 def _reader_loop():
     """Read incoming MIDI bytes from SQ for feedback (fader positions, mutes)."""
-    global _running
+    global _running, _rx_byte_count
 
     while _running:
         with _lock:
@@ -333,17 +342,18 @@ def _reader_loop():
         try:
             data = sock.recv(4096)
             if not data:
-                print("  ⚠️  SQ: Connection closed by mixer")
+                print("  ⚠️  SQ: Connection closed by mixer", flush=True)
                 break
+            _rx_byte_count += len(data)
             _parse_midi_stream(data)
         except socket.timeout:
             continue
         except OSError:
             if _running:
-                print("  ⚠️  SQ: Socket error in reader")
+                print("  ⚠️  SQ: Socket error in reader", flush=True)
             break
 
-    print("  📡 SQ reader thread stopped")
+    print(f"  📡 SQ reader thread stopped (received {_rx_byte_count} bytes total)", flush=True)
 
 
 # Persistent parser state across recv() calls

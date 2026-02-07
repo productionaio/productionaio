@@ -231,6 +231,11 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   margin-bottom: 8px;
 }
 
+.audio-header-controls { display: flex; align-items: center; gap: 6px; }
+
+.knob-pager { display: flex; gap: 3px; }
+.knob-pager button { min-width: 24px; padding: 4px 6px; }
+
 /* ────────────────────── Empty States ────────────────────── */
 
 .empty-state {

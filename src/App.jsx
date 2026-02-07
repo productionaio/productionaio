@@ -112,6 +112,8 @@ function App() {
         selectedChannels: [1, 2, 3, 4, 5, 6, 7, 8],
         channelNames: {} // { channel: name }
     });
+    const [knobPage, setKnobPage] = React.useState(0);
+    const KNOBS_PER_PAGE = 8;
 
     const handleCommand = async (type, data) => {
         try {
@@ -222,6 +224,7 @@ function App() {
 
     const handleChannelsConfigured = (config) => {
         setConfiguredChannels(config);
+        setKnobPage(0);
         // Save to profile
         if (connectedChurch) {
             const updatedChurch = {
@@ -563,52 +566,76 @@ function App() {
                         )}
 
                         <section className="audio-section">
-                            <div className="audio-section-header">
-                                <h2>Audio</h2>
-                                <button
-                                    className="btn-secondary btn-small"
-                                    onClick={() => setIsMixerConfigOpen(true)}
-                                    title="Configure mixer channels"
-                                    disabled={!connectedChurch}
-                                >
-                                    Configure
-                                </button>
-                            </div>
+                            {(() => {
+                                const allChs = configuredChannels.selectedChannels;
+                                const totalPages = Math.ceil(allChs.length / KNOBS_PER_PAGE);
+                                const safePage = Math.min(knobPage, totalPages - 1);
+                                const pageChs = allChs.slice(safePage * KNOBS_PER_PAGE, (safePage + 1) * KNOBS_PER_PAGE);
+                                const needsPaging = totalPages > 1;
 
-                            {connectedChurch ? (
-                                <div className="knob-bank" style={
-                                    configuredChannels.selectedChannels.length > 8
-                                        ? { gridTemplateColumns: `repeat(${Math.min(configuredChannels.selectedChannels.length, 8)}, 1fr)` }
-                                        : undefined
-                                }>
-                                    {configuredChannels.selectedChannels.map((ch) => {
-                                        const meterData = meterLevels[ch];
-                                        const channelName = configuredChannels.channelNames[ch] || `Ch ${ch}`;
-                                        return (
-                                            <AudioKnob
-                                                key={ch}
-                                                channelID={ch}
-                                                label={channelName}
-                                                value={faderValues[ch]}
-                                                meterLevel={meterData?.level}
-                                                onSlide={(val) => {
-                                                    setFaderValues(prev => ({ ...prev, [ch]: val }));
-                                                    handleCommand('AUDIO_FADER', {
-                                                        ch: ch,
-                                                        val: val,
-                                                        mixer_type: connectedChurch.mixer_type || 'behringer'
-                                                    });
-                                                }}
-                                            />
-                                        );
-                                    })}
-                                </div>
-                            ) : (
-                                <div className="empty-state">
-                                    <div className="empty-title">Not connected</div>
-                                    <div className="empty-subtitle">Connect to control audio.</div>
-                                </div>
-                            )}
+                                return (
+                                    <>
+                                        <div className="audio-section-header">
+                                            <h2>Audio{needsPaging ? ` (${safePage + 1}/${totalPages})` : ''}</h2>
+                                            <div className="audio-header-controls">
+                                                {needsPaging && (
+                                                    <div className="knob-pager">
+                                                        <button
+                                                            className="btn-secondary btn-small"
+                                                            onClick={() => setKnobPage(p => Math.max(0, p - 1))}
+                                                            disabled={safePage === 0}
+                                                        >&#9664;</button>
+                                                        <button
+                                                            className="btn-secondary btn-small"
+                                                            onClick={() => setKnobPage(p => Math.min(totalPages - 1, p + 1))}
+                                                            disabled={safePage >= totalPages - 1}
+                                                        >&#9654;</button>
+                                                    </div>
+                                                )}
+                                                <button
+                                                    className="btn-secondary btn-small"
+                                                    onClick={() => setIsMixerConfigOpen(true)}
+                                                    title="Configure mixer channels"
+                                                    disabled={!connectedChurch}
+                                                >
+                                                    Configure
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {connectedChurch ? (
+                                            <div className="knob-bank">
+                                                {pageChs.map((ch) => {
+                                                    const meterData = meterLevels[ch];
+                                                    const channelName = configuredChannels.channelNames[ch] || `Ch ${ch}`;
+                                                    return (
+                                                        <AudioKnob
+                                                            key={ch}
+                                                            channelID={ch}
+                                                            label={channelName}
+                                                            value={faderValues[ch]}
+                                                            meterLevel={meterData?.level}
+                                                            onSlide={(val) => {
+                                                                setFaderValues(prev => ({ ...prev, [ch]: val }));
+                                                                handleCommand('AUDIO_FADER', {
+                                                                    ch: ch,
+                                                                    val: val,
+                                                                    mixer_type: connectedChurch.mixer_type || 'behringer'
+                                                                });
+                                                            }}
+                                                        />
+                                                    );
+                                                })}
+                                            </div>
+                                        ) : (
+                                            <div className="empty-state">
+                                                <div className="empty-title">Not connected</div>
+                                                <div className="empty-subtitle">Connect to control audio.</div>
+                                            </div>
+                                        )}
+                                    </>
+                                );
+                            })()}
                         </section>
 
                         <section className="scene-section">
