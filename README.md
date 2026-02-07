@@ -131,7 +131,7 @@ The application receives real-time audio meter data from mixers via OSC. To enab
 
 - **Behringer X32/M32:** Configure the mixer to send meter data to your computer's IP on port 10000 (default). In X32-Edit, go to Setup > Remote and enable OSC meter output.
 - **Yamaha QL/CL/TF:** Enable OSC meter transmission in the mixer's network settings.
-- **Allen & Heath SQ:** Configure OSC meter output in the SQ's network settings.
+- **Allen & Heath SQ:** Not currently supported via OSC. SQ uses MIDI over TCP/IP (see Supported Hardware section).
 
 Meter data is automatically received and displayed on the audio faders in real-time.
 
@@ -184,7 +184,9 @@ Meter data is automatically received and displayed on the audio faders in real-t
 ### Audio Mixers (via OSC)
 - ✅ **Behringer X32/M32** - Port 9000
 - ✅ **Yamaha QL/CL/TF Series** - Port 10023
-- ✅ **Allen & Heath SQ Series** - Port 9000
+- ⚠️ **Allen & Heath SQ Series** - Does NOT support OSC natively (see note below)
+
+> **Allen & Heath SQ Note:** The SQ series uses **MIDI over TCP/IP** (port 51325) as its documented external control protocol — not OSC. The proprietary protocol used by SQ MixPad runs on port 51326 and is undocumented. [Mixing Station](https://mixingstation.app/) has reverse-engineered this protocol and can act as a bridge (OSC/REST API), but requires a paid A&H license. Native MIDI-TCP support is planned for a future release.
 
 ### PTZ Cameras (via VISCA-over-IP)
 - ✅ **Sony PTZ Cameras** - Port 52381 (default)
@@ -215,12 +217,31 @@ Meter data is automatically received and displayed on the audio faders in real-t
 - [x] Test environment with simulators
 
 ### 🔄 Future Enhancements
+
+**Immediate:**
+- [x] Real-time audio meter feedback from mixers
+- [x] Demo/simulation mode for all hardware
+- [ ] Allen & Heath SQ MIDI-TCP control module (replace OSC placeholder)
+- [ ] Fix A&H SQ meter data via MIDI SysEx or Mixing Station bridge
 - [ ] Full WebRTC signaling server integration
-- [ ] Real-time audio meter feedback from mixers
+
+**AI Agent Automation (Core Goal):**
+- [x] Headless/API mode — REST/SSE API on port 8080 (GET /api/state, POST /api/command, GET /api/events)
+- [ ] Multi-site session manager — connect to multiple production systems simultaneously
+- [ ] Audio analysis pipeline — real-time level monitoring, clipping detection, silence alerts
+- [ ] Automated mix adjustments — AI-driven gain staging based on meter analysis
+- [ ] Camera automation — AI-triggered preset recalls based on production cues
+- [ ] ATEM automation — programmatic scene switching on schedule or audio triggers
+- [ ] Event/cue system — time-based and trigger-based automation sequences
+- [ ] Agent dashboard — single overview for monitoring multiple live productions
+- [ ] Alerting — push notifications for audio issues, camera offline, switcher errors
+
+**Hardware & Protocol:**
 - [ ] Multi-ME (Mix Effect) support for ATEM
 - [ ] Advanced PTZ features (focus, iris control)
-- [ ] MIDI device support
-- [ ] Customizable layouts and themes
+- [ ] Allen & Heath dLive/Avantis support (also MIDI-TCP)
+- [ ] Dante/AES67 audio monitoring integration
+- [ ] NDI video source support
 
 ## 🐛 Troubleshooting
 

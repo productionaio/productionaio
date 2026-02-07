@@ -6,20 +6,73 @@ import threading
 _visca_clients = {}
 _visca_lock = threading.Lock()
 
+
+class ViscaSimulator:
+    """Stateful VISCA simulator for demo/testing without hardware."""
+
+    def __init__(self, camera_id):
+        self.camera_id = camera_id
+        self.pan = 0
+        self.tilt = 0
+        self.zoom = 0
+        self.presets = {}
+
+    def pantilt(self, pan_speed, tilt_speed):
+        self.pan = pan_speed
+        self.tilt = tilt_speed
+        if pan_speed == 0 and tilt_speed == 0:
+            print(f"  📹 VISCA [SIM]: Camera {self.camera_id} STOP")
+        else:
+            print(f"  📹 VISCA [SIM]: Camera {self.camera_id} pan={pan_speed} tilt={tilt_speed}")
+
+    def zoom(self, speed):
+        self.zoom = speed
+        direction = "IN" if speed > 0 else "OUT" if speed < 0 else "STOP"
+        print(f"  📹 VISCA [SIM]: Camera {self.camera_id} ZOOM {direction} speed={abs(speed)}")
+
+    def save_preset(self, preset_id):
+        self.presets[preset_id] = {'pan': self.pan, 'tilt': self.tilt, 'zoom': self.zoom}
+        print(f"  💾 VISCA [SIM]: Camera {self.camera_id} stored preset {preset_id}")
+
+    def recall_preset(self, preset_id):
+        if preset_id in self.presets:
+            p = self.presets[preset_id]
+            self.pan = p['pan']
+            self.tilt = p['tilt']
+            self.zoom = p['zoom']
+        print(f"  📍 VISCA [SIM]: Camera {self.camera_id} recalled preset {preset_id}")
+
+    def close_connection(self):
+        pass
+
+
+def _should_use_sim(camera_ip):
+    ip = (camera_ip or '').strip().lower()
+    return ip in {'sim', 'simulator', 'localhost'}
+
+
 def initialize_visca_connection(camera_id, camera_ip, camera_port=52381):
     """
-    Initialize VISCA connection to PTZ camera.
-    
+    Initialize VISCA connection to PTZ camera (or simulator).
+
+    Simulator is enabled when camera_ip is 'SIM', 'SIMULATOR', or 'localhost'.
+
     Args:
         camera_id (str): Unique identifier for this camera
         camera_ip (str): IP address of the PTZ camera
         camera_port (int): VISCA-over-IP port (default 52381)
-    
+
     Returns:
         bool: True if connection successful
     """
     global _visca_clients
-    
+
+    if _should_use_sim(camera_ip):
+        with _visca_lock:
+            _visca_clients[camera_id] = ViscaSimulator(camera_id)
+            print(f"  ✅ VISCA Simulator connected for camera {camera_id}")
+            return True
+
     try:
         with _visca_lock:
             client = Camera(camera_ip, camera_port)

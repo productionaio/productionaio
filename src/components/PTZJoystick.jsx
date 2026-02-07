@@ -167,14 +167,14 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
                     onMouseDown={() => onMove && onMove({ direction: 'zoom_in' })}
                     onMouseUp={() => onStop && onStop()}
                 >
-                    🔍+
+                    Zoom +
                 </button>
                 <button
                     className="ptz-btn"
                     onMouseDown={() => onMove && onMove({ direction: 'zoom_out' })}
                     onMouseUp={() => onStop && onStop()}
                 >
-                    🔍-
+                    Zoom -
                 </button>
             </div>
         </div>
@@ -227,7 +227,7 @@ function PTZPresets({ cameraId, onRecall, onStore }) {
                             onClick={() => handleStore(preset.id)}
                             title={`Store current position as ${preset.name}`}
                         >
-                            ⚡
+                            Store
                         </button>
                     </div>
                 ))}

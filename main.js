@@ -15,49 +15,47 @@ let maxRestartAttempts = 5;
 let restartDelay = 3000; // 3 seconds
 let connectionHealthCheckInterval = null;
 
+// Safe logging function that handles EPIPE errors (module-level so all functions can use it)
+const safeLog = (message, isError = false) => {
+    try {
+        if (isError) {
+            process.stderr.write(message + '\n');
+        } else {
+            process.stdout.write(message + '\n');
+        }
+    } catch (error) {
+        if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_DESTROYED') {
+            try {
+                process.stderr.write(`Logging error: ${error.message}\n`);
+            } catch (e) {
+                // Even error logging failed, ignore
+            }
+        }
+    }
+};
+
 // 1. Spawn Python Backend
 function startPythonBackend() {
     // In production builds, py_backend is in resources, otherwise it's in the project root
     const isPackaged = app.isPackaged;
-    const pyBackendDir = isPackaged 
+    const pyBackendDir = isPackaged
         ? path.join(process.resourcesPath, 'py_backend')
         : path.join(__dirname, 'py_backend');
-    
+
     // Use virtual environment Python if it exists, otherwise fall back to system Python
-    const venvPython = process.platform === 'win32' 
+    const venvPython = process.platform === 'win32'
         ? path.join(pyBackendDir, 'venv', 'Scripts', 'python.exe')
         : path.join(pyBackendDir, 'venv', 'bin', 'python3');
-    
+
     const systemPython = process.platform === 'win32' ? 'python' : 'python3';
     const pythonPath = fs.existsSync(venvPython) ? venvPython : systemPython;
-    
+
     const scriptPath = path.join(pyBackendDir, 'main.py');
-    
+
     pythonProcess = spawn(pythonPath, [scriptPath], {
         cwd: pyBackendDir,
         stdio: ['ignore', 'pipe', 'pipe']
     });
-
-    // Safe logging function that handles EPIPE errors
-    const safeLog = (message, isError = false) => {
-        try {
-            if (isError) {
-                process.stderr.write(message + '\n');
-            } else {
-                process.stdout.write(message + '\n');
-            }
-        } catch (error) {
-            // Ignore EPIPE errors - process streams may be closed
-            if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_DESTROYED') {
-                // Only log non-EPIPE errors
-                try {
-                    process.stderr.write(`Logging error: ${error.message}\n`);
-                } catch (e) {
-                    // Even error logging failed, ignore
-                }
-            }
-        }
-    };
 
     pythonProcess.stdout.on('data', (data) => {
         safeLog(`Python Output: ${data.toString()}`);
@@ -265,14 +263,6 @@ async function processQueue() {
             if (retries >= maxRetries) {
                 // All retries failed
                 request.reject({ status: 'error', message: error.message || 'Backend communication failed' });
-                
-                // Try to reconnect
-                if (error.code === 'ECONNREFUSED' || error.message.includes('socket')) {
-                    console.log('🔄 Attempting to reconnect ZMQ socket...');
-                    setTimeout(() => {
-                        setupZMQConnection();
-                    }, 1000);
-                }
             } else {
                 // Wait before retry (exponential backoff)
                 await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, retries - 1)));
@@ -287,42 +277,51 @@ async function processQueue() {
     }
 }
 
-// Connection health check
+// Connection health check — routes through the request queue to avoid
+// conflicting with in-flight requests on the shared REQ socket.
+let healthCheckConsecutiveFailures = 0;
+const HEALTH_CHECK_MAX_FAILURES = 3; // Only reconnect after 3 consecutive failures
+
 function startConnectionHealthCheck() {
     if (connectionHealthCheckInterval) {
         clearInterval(connectionHealthCheckInterval);
     }
-    
+
     connectionHealthCheckInterval = setInterval(async () => {
         if (!zmqSocket) {
             return;
         }
-        
+
+        // Skip health check if the queue is busy — no point piling on
+        if (isProcessing || requestQueue.length > 0) {
+            return;
+        }
+
         try {
-            // Send a ping to check if backend is alive
-            const testRequest = { type: 'PING', data: {} };
-            await zmqSocket.send(JSON.stringify(testRequest));
-            
-            // Use Promise.race for timeout
-            const receivePromise = zmqSocket.receive();
-            const timeoutPromise = new Promise((_, reject) => 
-                setTimeout(() => reject(new Error('Health check timeout')), 2000)
-            );
-            
-            const [result] = await Promise.race([receivePromise, timeoutPromise]);
-            const response = JSON.parse(result.toString());
-            
-            if (mainWindow && !mainWindow.isDestroyed()) {
-                mainWindow.webContents.send('backend-status', { status: 'connected' });
+            // Route PING through the normal queue so it waits its turn
+            const response = await sendToPython('PING', {});
+
+            if (response && response.status === 'ok') {
+                healthCheckConsecutiveFailures = 0;
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('backend-status', { status: 'connected' });
+                }
             }
         } catch (error) {
-            console.warn('⚠️  Backend health check failed:', error.message);
+            healthCheckConsecutiveFailures++;
+            console.warn(`⚠️  Backend health check failed (${healthCheckConsecutiveFailures}/${HEALTH_CHECK_MAX_FAILURES}):`, error.message);
+
             if (mainWindow && !mainWindow.isDestroyed()) {
                 mainWindow.webContents.send('backend-status', { status: 'disconnected', error: error.message });
             }
-            
-            // Try to reconnect
-            setupZMQConnection();
+
+            // Only attempt reconnect after multiple consecutive failures
+            // to avoid destroying the socket on transient issues
+            if (healthCheckConsecutiveFailures >= HEALTH_CHECK_MAX_FAILURES) {
+                console.warn('⚠️  Multiple health checks failed, reconnecting ZMQ socket...');
+                healthCheckConsecutiveFailures = 0;
+                setupZMQConnection();
+            }
         }
     }, 10000); // Check every 10 seconds
 }

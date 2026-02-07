@@ -1,25 +1,24 @@
 const { ipcRenderer } = require('electron');
 
-// AudioFader Component (inline version - will use separate component if available)
-function AudioFader({ channelID, label, onSlide, meterLevel, meterPeak }) {
-    const [value, setValue] = React.useState(0.75); // Default to 75%
+// AudioFader Component - controlled by parent so fader state is accessible for scenes
+function AudioFader({ channelID, label, value, onSlide, meterLevel, meterPeak }) {
+    const displayValue = value ?? 0.75;
 
     const handleChange = (e) => {
         const newValue = parseFloat(e.target.value);
-        setValue(newValue);
         if (onSlide) {
             onSlide(newValue);
         }
     };
 
     // Convert linear value (0-1) to dB for display
-    const dbValue = value > 0 ? (20 * Math.log10(value)).toFixed(1) : '-∞';
-    
+    const dbValue = displayValue > 0 ? (20 * Math.log10(displayValue)).toFixed(1) : '-∞';
+
     // Convert meter level (0-1 linear) to dB for AudioMeter
     // AudioMeter expects -60 to 0 dB range
-    const meterLevelDb = meterLevel !== undefined 
+    const meterLevelDb = meterLevel !== undefined
         ? (meterLevel > 0 ? 20 * Math.log10(meterLevel) : -60)
-        : (value > 0 ? 20 * Math.log10(value) : -60);
+        : (displayValue > 0 ? 20 * Math.log10(displayValue) : -60);
     const meterPeakDb = meterPeak !== undefined
         ? (meterPeak > 0 ? 20 * Math.log10(meterPeak) : -60)
         : meterLevelDb + 3;
@@ -42,7 +41,7 @@ function AudioFader({ channelID, label, onSlide, meterLevel, meterPeak }) {
                         min="0"
                         max="1"
                         step="0.01"
-                        value={value}
+                        value={displayValue}
                         onChange={handleChange}
                         className="fader-slider"
                         orient="vertical"
@@ -52,7 +51,7 @@ function AudioFader({ channelID, label, onSlide, meterLevel, meterPeak }) {
                 </div>
                 <div className="fader-value">
                     <div className="db-value">{dbValue} dB</div>
-                    <div className="percent-value">{(value * 100).toFixed(0)}%</div>
+                    <div className="percent-value">{(displayValue * 100).toFixed(0)}%</div>
                 </div>
             </div>
         </div>
@@ -68,6 +67,7 @@ function App() {
     const [cameras, setCameras] = React.useState([]);
     const [selectedCamera, setSelectedCamera] = React.useState(null);
     const [meterLevels, setMeterLevels] = React.useState({}); // { channel: level (0-1) }
+    const [faderValues, setFaderValues] = React.useState({}); // { channel: value (0-1) }
     const [configuredChannels, setConfiguredChannels] = React.useState({
         selectedChannels: [1, 2, 3, 4, 5, 6, 7, 8],
         channelNames: {} // { channel: name }
@@ -78,14 +78,14 @@ function App() {
             setStatus('Sending command...');
             const response = await ipcRenderer.invoke('send-command', { type, data });
             if (response.status === 'ok') {
-                setStatus(`✓ ${response.message || 'Command sent'}`);
+                setStatus(`OK: ${response.message || 'Command sent'}`);
                 return response;
             } else {
-                setStatus(`✗ Error: ${response.message}`);
+                setStatus(`Error: ${response.message}`);
                 return response;
             }
         } catch (error) {
-            setStatus(`✗ Error: ${error.message}`);
+            setStatus(`Error: ${error.message}`);
             return { status: 'error', message: error.message };
         }
     };
@@ -96,17 +96,70 @@ function App() {
         if (churchData.cameras && churchData.cameras.length > 0) {
             setSelectedCamera(churchData.cameras[0].id);
         }
-        // Load channel configuration from profile if available
+
+        // Demo mode: pre-populate everything for a virtual soundcheck
+        if (churchData._demo || churchData.mixer_ip === 'SIM') {
+            const demoNames = {
+                1: 'Pastor', 2: 'Worship', 3: 'Keys L', 4: 'Keys R',
+                5: 'Guitar', 6: 'Bass', 7: 'Drums L', 8: 'Drums R'
+            };
+            const demoFaders = {
+                1: 0.75, 2: 0.70, 3: 0.65, 4: 0.65,
+                5: 0.60, 6: 0.55, 7: 0.50, 8: 0.50
+            };
+            setConfiguredChannels({
+                selectedChannels: [1, 2, 3, 4, 5, 6, 7, 8],
+                channelNames: demoNames
+            });
+            setFaderValues(demoFaders);
+            setStatus('Demo Mode — Virtual Soundcheck');
+
+            // Try to get live sim data from backend (non-blocking)
+            handleCommand('QUERY_MIXER_CHANNELS', {
+                mixer_type: 'behringer', max_channels: 32
+            }).then((resp) => {
+                if (resp?.status === 'ok' && Array.isArray(resp.channels)) {
+                    setConfiguredChannels(prev => ({
+                        ...prev,
+                        channelNames: resp.channels.reduce((acc, ch) => {
+                            acc[ch.channel] = ch.name;
+                            return acc;
+                        }, { ...demoNames })
+                    }));
+                }
+            }).catch(() => {});
+            return;
+        }
+
+        // Normal connection path
         if (churchData.channel_config) {
             setConfiguredChannels(churchData.channel_config);
         } else {
-            // Default to first 8 channels
             setConfiguredChannels({
                 selectedChannels: [1, 2, 3, 4, 5, 6, 7, 8],
                 channelNames: {}
             });
         }
-        setStatus(`✓ Connected to ${churchData.name}`);
+
+        // Best-effort: request mixer channel metadata
+        if (churchData.mixer_ip) {
+            handleCommand('QUERY_MIXER_CHANNELS', {
+                mixer_type: churchData.mixer_type || 'behringer',
+                max_channels: 32
+            }).then((resp) => {
+                if (resp && resp.status === 'ok' && Array.isArray(resp.channels)) {
+                    setConfiguredChannels(prev => ({
+                        ...prev,
+                        channelNames: resp.channels.reduce((acc, ch) => {
+                            acc[ch.channel] = ch.name;
+                            return acc;
+                        }, { ...(prev.channelNames || {}) })
+                    }));
+                }
+            }).catch(() => {});
+        }
+
+        setStatus(`Connected to ${churchData.name}`);
     };
 
     const handleChannelsConfigured = (config) => {
@@ -126,6 +179,7 @@ function App() {
         setConnectedChurch(null);
         setCameras([]);
         setSelectedCamera(null);
+        setFaderValues({});
         setStatus('Disconnected');
     };
 
@@ -165,16 +219,36 @@ function App() {
     };
 
     const handleStoreScene = async (sceneId) => {
-        // Capture current state
+        // Capture current fader values from lifted state
+        const faders = {};
+        configuredChannels.selectedChannels.forEach(ch => {
+            if (faderValues[ch] !== undefined) {
+                faders[ch] = faderValues[ch];
+            }
+        });
+
+        // Capture current ATEM state from backend
+        let atemState = null;
+        if (connectedChurch?.atem_ip) {
+            const atemId = connectedChurch.atem_id || 'atem1';
+            const resp = await handleCommand('QUERY_ATEM_STATE', { atem_id: atemId });
+            if (resp?.status === 'ok' && resp.atem_state?.mes) {
+                const me0 = resp.atem_state.mes['0'];
+                atemState = {
+                    atem_id: atemId,
+                    program: me0?.program,
+                    preview: me0?.preview,
+                    me: 0
+                };
+            }
+        }
+
         const sceneData = {
-            faders: {}, // Would capture from fader components
+            faders,
             mixer_type: connectedChurch?.mixer_type || 'behringer',
-            atem: connectedChurch?.atem_ip ? {
-                atem_id: connectedChurch.atem_id || 'atem1',
-                // Would capture current ATEM state
-            } : null
+            atem: atemState
         };
-        
+
         await handleCommand('STORE_SCENE', {
             scene_id: sceneId,
             name: `Scene ${sceneId}`,
@@ -206,14 +280,11 @@ function App() {
         const handleFaderPosition = (event, faderData) => {
             // faderData: { channel, position (0-1) }
             if (faderData && faderData.channel !== undefined) {
-                // Update fader position in UI
-                const faderElement = document.querySelector(`[data-channel="${faderData.channel}"]`);
-                if (faderElement && faderElement.value !== faderData.position.toString()) {
-                    faderElement.value = faderData.position;
-                    // Trigger change event to update state
-                    const event = new Event('input', { bubbles: true });
-                    faderElement.dispatchEvent(event);
-                }
+                // Update lifted fader state (drives the controlled component)
+                setFaderValues(prev => ({
+                    ...prev,
+                    [faderData.channel]: faderData.position
+                }));
             }
         };
 
@@ -314,7 +385,7 @@ function App() {
     return (
         <div className="app">
             <header className="app-header">
-                <h1>🎛️ Production AIO</h1>
+                <h1>Production AIO</h1>
                 <div className="header-controls">
                     {connectedChurch ? (
                         <>
@@ -328,7 +399,7 @@ function App() {
                         </>
                     ) : (
                         <button className="btn-connect" onClick={() => setIsModalOpen(true)}>
-                            🔌 Connect to Church
+                            Connect
                         </button>
                     )}
                     <div className="status-indicator">
@@ -337,35 +408,32 @@ function App() {
                 </div>
             </header>
             <main className="dashboard">
-                {!connectedChurch ? (
-                    <div className="welcome-screen">
-                        <div className="welcome-content">
-                            <h2>Welcome to Production AIO</h2>
-                            <p>Connect to a church to start controlling production equipment</p>
-                            <button className="btn-primary btn-large" onClick={() => setIsModalOpen(true)}>
-                                🔌 Connect to Church
-                            </button>
-                        </div>
-                    </div>
-                ) : (
-                    <div className="main-control-panel">
-                        <div className="left-panel">
-                            <section className="video-section">
-                                <h2>Video Feeds</h2>
-                                <div className="video-grid-compact">
-                                    {cameras.map((camera, idx) => (
+                <div className="main-control-panel">
+                    <div className="left-panel">
+                        <section className="video-section">
+                            <h2>Video</h2>
+                            <div className="video-grid-compact">
+                                {connectedChurch ? (
+                                    cameras.map((camera, idx) => (
                                         <VideoPlayer
                                             key={idx}
                                             cameraId={camera.id}
                                             label={camera.id}
                                             streamUrl={camera.stream_url || `rtsp://${camera.ip}/stream`}
                                         />
-                                    ))}
-                                </div>
-                            </section>
+                                    ))
+                                ) : (
+                                    <>
+                                        <VideoPlayer cameraId="cam1" label="Camera 1" streamUrl="" />
+                                        <VideoPlayer cameraId="cam2" label="Camera 2" streamUrl="" />
+                                    </>
+                                )}
+                            </div>
+                        </section>
 
-                            <section className="ptz-section">
-                                <h2>PTZ Control</h2>
+                        <section className="ptz-section">
+                            <h2>PTZ</h2>
+                            {connectedChurch ? (
                                 <div className="ptz-controls-compact">
                                     {cameras.map((camera, idx) => (
                                         <div key={idx} className="ptz-control-group">
@@ -382,31 +450,40 @@ function App() {
                                         </div>
                                     ))}
                                 </div>
-                            </section>
-                        </div>
-
-                        <div className="right-panel">
-                            {connectedChurch.atem_ip && (
-                                <section className="atem-section">
-                                    <ATEMControl
-                                        atemId={connectedChurch.atem_id || 'atem1'}
-                                        connected={true}
-                                        onCommand={(cmd) => handleATEMCommand(connectedChurch.atem_id || 'atem1', cmd)}
-                                    />
-                                </section>
-                            )}
-                            
-                            <section className="audio-section">
-                                <div className="audio-section-header">
-                                    <h2>Audio Mixer</h2>
-                                    <button 
-                                        className="btn btn-small btn-secondary"
-                                        onClick={() => setIsMixerConfigOpen(true)}
-                                        title="Configure mixer channels"
-                                    >
-                                        ⚙️ Configure
-                                    </button>
+                            ) : (
+                                <div className="empty-state">
+                                    <div className="empty-title">Not connected</div>
+                                    <div className="empty-subtitle">Connect to enable PTZ control.</div>
                                 </div>
+                            )}
+                        </section>
+                    </div>
+
+                    <div className="right-panel">
+                        {connectedChurch && connectedChurch.atem_ip && (
+                            <section className="atem-section">
+                                <ATEMControl
+                                    atemId={connectedChurch.atem_id || 'atem1'}
+                                    connected={true}
+                                    onCommand={(cmd) => handleATEMCommand(connectedChurch.atem_id || 'atem1', cmd)}
+                                />
+                            </section>
+                        )}
+
+                        <section className="audio-section">
+                            <div className="audio-section-header">
+                                <h2>Audio</h2>
+                                <button
+                                    className="btn-secondary btn-small"
+                                    onClick={() => setIsMixerConfigOpen(true)}
+                                    title="Configure mixer channels"
+                                    disabled={!connectedChurch}
+                                >
+                                    Configure
+                                </button>
+                            </div>
+
+                            {connectedChurch ? (
                                 <div className="fader-bank-compact">
                                     {configuredChannels.selectedChannels.map((ch) => {
                                         const meterData = meterLevels[ch];
@@ -416,34 +493,48 @@ function App() {
                                                 key={ch}
                                                 channelID={ch}
                                                 label={channelName}
+                                                value={faderValues[ch]}
                                                 meterLevel={meterData?.level}
                                                 meterPeak={meterData?.peak}
-                                                onSlide={(value) => handleCommand('AUDIO_FADER', {
-                                                    ch: ch,
-                                                    val: value,
-                                                    mixer_type: connectedChurch.mixer_type || 'behringer'
-                                                })}
+                                                onSlide={(val) => {
+                                                    setFaderValues(prev => ({ ...prev, [ch]: val }));
+                                                    handleCommand('AUDIO_FADER', {
+                                                        ch: ch,
+                                                        val: val,
+                                                        mixer_type: connectedChurch.mixer_type || 'behringer'
+                                                    });
+                                                }}
                                             />
                                         );
                                     })}
                                 </div>
-                            </section>
+                            ) : (
+                                <div className="empty-state">
+                                    <div className="empty-title">Not connected</div>
+                                    <div className="empty-subtitle">Connect to control audio.</div>
+                                </div>
+                            )}
+                        </section>
 
-                            <section className="scene-section">
-                                <SceneRecall
-                                    onRecall={handleRecallScene}
-                                    onStore={handleStoreScene}
-                                />
-                            </section>
-                        </div>
+                        <section className="scene-section">
+                            {connectedChurch ? (
+                                <SceneRecall onRecall={handleRecallScene} onStore={handleStoreScene} />
+                            ) : (
+                                <div className="empty-state">
+                                    <div className="empty-title">Scenes unavailable</div>
+                                    <div className="empty-subtitle">Connect to store and recall scenes.</div>
+                                </div>
+                            )}
+                        </section>
                     </div>
-                )}
+                </div>
             </main>
 
-            <ConnectionModal
+            <SystemSetupDrawer
                 isOpen={isModalOpen}
                 onClose={() => setIsModalOpen(false)}
                 onConnect={handleConnect}
+                isConnected={!!connectedChurch}
             />
             {connectedChurch && (
                 <MixerConfigurer 

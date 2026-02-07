@@ -2,15 +2,33 @@
 from pythonosc import dispatcher
 from pythonosc import osc_server
 import threading
+import time
+import math
+import random
 import zmq
 import json
 
 # Global variables
 _osc_server = None
 _osc_server_thread = None
+_sim_meter_thread = None
+_sim_meter_running = False
 _meter_pub_socket = None
 _mixer_type = 'behringer'
 _listening_port = 10000  # Port to receive OSC meter data
+
+# Caches (best-effort) for mixer state we learn via OSC feedback.
+# Keys are 1-based channel numbers.
+_channel_names = {}
+_fader_positions = {}
+
+
+def get_cached_channel_name(channel: int):
+    return _channel_names.get(int(channel))
+
+
+def get_cached_fader_position(channel: int):
+    return _fader_positions.get(int(channel))
 
 def start_osc_meter_server(port=10000, mixer_type='behringer', zmq_pub_port=5556):
     """
@@ -25,6 +43,11 @@ def start_osc_meter_server(port=10000, mixer_type='behringer', zmq_pub_port=5556
     
     _mixer_type = mixer_type
     _listening_port = port
+
+    # Reset caches for new connection/session
+    global _channel_names, _fader_positions
+    _channel_names = {}
+    _fader_positions = {}
     
     # Setup ZMQ PUB socket to send meter data to Electron
     context = zmq.Context()
@@ -41,7 +64,13 @@ def start_osc_meter_server(port=10000, mixer_type='behringer', zmq_pub_port=5556
         for ch in range(1, 33):  # Support up to 32 channels
             osc_path = f"/ch/{ch:02d}/meter"
             disp.map(osc_path, handle_behringer_meter)
-        
+
+            # Best-effort state feedback (requires mixer configured to send feedback to our port)
+            # Fader feedback: /ch/01/mix/fader
+            disp.map(f"/ch/{ch:02d}/mix/fader", handle_behringer_fader_feedback)
+            # Channel name feedback: /ch/01/config/name
+            disp.map(f"/ch/{ch:02d}/config/name", handle_behringer_channel_name)
+
         # Also handle bus meters
         for bus in range(1, 9):
             osc_path = f"/bus/{bus:02d}/meter"
@@ -69,6 +98,16 @@ def start_osc_meter_server(port=10000, mixer_type='behringer', zmq_pub_port=5556
             name_path = f"/ch/{ch}/config/name"
             disp.map(name_path, handle_sq_channel_name)
     
+    # Check if we should run in sim mode
+    try:
+        from modules.osc_client import is_sim_mode
+        if is_sim_mode():
+            _start_sim_meter_generator()
+            print(f"  ✅ OSC Meter Simulator started (generating fake meter data)")
+            return True
+    except Exception:
+        pass
+
     # Create and start OSC server
     try:
         _osc_server = osc_server.ThreadingOSCUDPServer(("0.0.0.0", port), disp)
@@ -150,16 +189,18 @@ def handle_allenheath_meter(osc_path, *args):
 
 def handle_sq_fader_feedback(osc_path, *args):
     """Handle SQ fader position feedback."""
-    global _meter_pub_socket
-    
+    global _meter_pub_socket, _fader_positions
+
     if not _meter_pub_socket or not args:
         return
-    
+
     try:
         channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
         fader_value = float(args[0]) if len(args) > 0 and isinstance(args[0], (int, float)) else None
-        
+
         if channel and fader_value is not None:
+            _fader_positions[int(channel)] = fader_value
+
             # Send fader position update
             message = {
                 "type": "FADER_POSITION",
@@ -174,16 +215,18 @@ def handle_sq_fader_feedback(osc_path, *args):
 
 def handle_sq_channel_name(osc_path, *args):
     """Handle SQ channel name feedback."""
-    global _meter_pub_socket
-    
+    global _meter_pub_socket, _channel_names
+
     if not _meter_pub_socket or not args:
         return
-    
+
     try:
         channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
         channel_name = str(args[0]) if len(args) > 0 else None
-        
+
         if channel and channel_name:
+            _channel_names[int(channel)] = channel_name
+
             # Send channel name update
             message = {
                 "type": "CHANNEL_NAME",
@@ -196,43 +239,152 @@ def handle_sq_channel_name(osc_path, *args):
     except Exception as e:
         print(f"  ⚠️  Error handling SQ channel name: {e}")
 
+def handle_behringer_fader_feedback(osc_path, *args):
+    """Handle X32/M32 fader position feedback (best-effort)."""
+    global _meter_pub_socket, _fader_positions
+
+    if not _meter_pub_socket or not args:
+        return
+
+    try:
+        channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
+        fader_value = float(args[0]) if len(args) > 0 and isinstance(args[0], (int, float)) else None
+
+        if channel and fader_value is not None:
+            _fader_positions[int(channel)] = fader_value
+            message = {
+                "type": "FADER_POSITION",
+                "data": {"channel": channel, "position": fader_value}
+            }
+            _meter_pub_socket.send_string(json.dumps(message))
+    except Exception as e:
+        print(f"  ⚠️  Error handling Behringer fader feedback: {e}")
+
+
+def handle_behringer_channel_name(osc_path, *args):
+    """Handle X32/M32 channel name feedback (best-effort)."""
+    global _meter_pub_socket, _channel_names
+
+    if not _meter_pub_socket or not args:
+        return
+
+    try:
+        channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
+        channel_name = str(args[0]) if len(args) > 0 else None
+
+        if channel and channel_name:
+            _channel_names[int(channel)] = channel_name
+            message = {
+                "type": "CHANNEL_NAME",
+                "data": {"channel": channel, "name": channel_name}
+            }
+            _meter_pub_socket.send_string(json.dumps(message))
+    except Exception as e:
+        print(f"  ⚠️  Error handling Behringer channel name: {e}")
+
+
+# Throttled meter buffer for SSE (AI agents don't need 20fps)
+_sse_meter_buffer = {}
+_sse_meter_last_flush = 0.0
+
 def send_meter_update(channel, level):
     """Send meter update to Electron via ZMQ PUB socket."""
-    global _meter_pub_socket
-    
+    global _meter_pub_socket, _sse_meter_buffer, _sse_meter_last_flush
+
     if not _meter_pub_socket:
         return
-    
+
     try:
         # Normalize level to 0-1 range
         level = max(0.0, min(1.0, float(level)))
-        
+
         # Create message
         message = {
             "type": "AUDIO_METER",
             "data": {
                 "channel": channel,
                 "level": level,
-                "peak": level  # For now, use same as level. Could implement peak hold later
+                "peak": level
             }
         }
-        
-        # Send via ZMQ PUB
+
+        # Send via ZMQ PUB (full rate for Electron UI)
         _meter_pub_socket.send_string(json.dumps(message))
-        
+
+        # Buffer for SSE — flush at most once per second
+        _sse_meter_buffer[channel] = level
+        now = time.time()
+        if now - _sse_meter_last_flush >= 1.0:
+            try:
+                from modules.api_server import publish_event
+                publish_event("METERS", dict(_sse_meter_buffer))
+                _sse_meter_buffer.clear()
+                _sse_meter_last_flush = now
+            except Exception:
+                pass
+
     except Exception as e:
         print(f"  ⚠️  Error sending meter update: {e}")
 
+def _start_sim_meter_generator():
+    """Start a background thread that generates realistic simulated meter data."""
+    global _sim_meter_thread, _sim_meter_running
+
+    _sim_meter_running = True
+
+    def _generate_meters():
+        """Generate sine-wave-based meter levels with per-channel variation."""
+        t = 0.0
+        # Each channel gets a random phase offset, base level, and activity factor
+        ch_params = {}
+        for ch in range(1, 33):
+            ch_params[ch] = {
+                'phase': random.uniform(0, 2 * math.pi),
+                'base': random.uniform(0.15, 0.55),
+                'activity': random.uniform(0.3, 1.0),
+                'freq': random.uniform(0.3, 1.5),
+            }
+
+        while _sim_meter_running:
+            if not _meter_pub_socket:
+                time.sleep(0.1)
+                continue
+
+            try:
+                for ch in range(1, 9):  # Send meters for first 8 channels
+                    p = ch_params[ch]
+                    # Sine wave + noise for organic feel
+                    wave = math.sin(t * p['freq'] + p['phase'])
+                    noise = random.gauss(0, 0.05)
+                    level = p['base'] + (wave * 0.2 + noise) * p['activity']
+                    level = max(0.0, min(1.0, level))
+                    peak = min(1.0, level + random.uniform(0.02, 0.08))
+                    send_meter_update(ch, level)
+            except Exception:
+                pass
+
+            t += 0.05
+            time.sleep(0.05)  # ~20 fps meter updates
+
+    _sim_meter_thread = threading.Thread(target=_generate_meters, daemon=True)
+    _sim_meter_thread.start()
+
+
 def stop_osc_meter_server():
-    """Stop the OSC meter server."""
+    """Stop the OSC meter server (or sim generator)."""
     global _osc_server, _osc_server_thread, _meter_pub_socket
-    
+    global _sim_meter_running, _sim_meter_thread
+
+    _sim_meter_running = False
+    if _sim_meter_thread:
+        _sim_meter_thread = None
+
     if _osc_server:
         _osc_server.shutdown()
         _osc_server = None
-    
+
     if _meter_pub_socket:
         _meter_pub_socket.close()
         _meter_pub_socket = None
-    
+
     print("  🔌 OSC Meter Server stopped")

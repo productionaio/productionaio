@@ -1,27 +1,78 @@
 # Handles Behringer/Yamaha/Allen & Heath Audio Mixer communications via OSC
 from pythonosc import udp_client
 import json
+import math
 import os
+
+# Cache accessors (populated by osc_server feedback when enabled)
+try:
+    from modules.osc_server import get_cached_channel_name, get_cached_fader_position
+except Exception:
+    get_cached_channel_name = lambda ch: None
+    get_cached_fader_position = lambda ch: None
 
 # Global OSC client (initialized when connecting to a church)
 _osc_client = None
 _mixer_ip = None
 _mixer_port = 9000
+_is_sim = False
 
-def initialize_osc_connection(mixer_ip, mixer_port=9000):
-    """
-    Initialize OSC connection to audio mixer.
-    
+# Simulated channel names for demo mode
+_SIM_CHANNEL_NAMES = {
+    1: 'Pastor', 2: 'Worship', 3: 'Keys L', 4: 'Keys R',
+    5: 'Guitar', 6: 'Bass', 7: 'Drums L', 8: 'Drums R',
+    9: 'Choir L', 10: 'Choir R', 11: 'Lav 1', 12: 'Lav 2',
+    13: 'Handheld', 14: 'Podium', 15: 'Click', 16: 'Tracks L',
+    17: 'Tracks R', 18: 'Video L', 19: 'Video R', 20: 'Aux 1',
+    21: 'Aux 2', 22: 'FX Send', 23: 'FX Ret L', 24: 'FX Ret R',
+    25: 'Mon 1', 26: 'Mon 2', 27: 'Mon 3', 28: 'Mon 4',
+    29: 'Stream L', 30: 'Stream R', 31: 'Record L', 32: 'Record R',
+}
+
+_SIM_FADER_DEFAULTS = {
+    1: 0.75, 2: 0.70, 3: 0.65, 4: 0.65,
+    5: 0.60, 6: 0.55, 7: 0.50, 8: 0.50,
+}
+
+
+def _should_use_sim(mixer_ip):
+    ip = (mixer_ip or '').strip().lower()
+    return ip in {'sim', 'simulator', 'localhost'}
+
+
+def initialize_osc_connection(mixer_ip, mixer_port=9000, mixer_type='behringer'):
+    """Initialize OSC connection to audio mixer (or simulator).
+
+    Simulator is enabled when mixer_ip is 'SIM', 'SIMULATOR', or 'localhost'.
+
     Args:
         mixer_ip (str): IP address of the audio mixer
         mixer_port (int): OSC port (default 9000 for Behringer X32/M32, 10023 for Yamaha, 9000 for Allen & Heath SQ)
+        mixer_type (str): Type of mixer ('behringer', 'yamaha', or 'allenheath')
     """
-    global _osc_client, _mixer_ip, _mixer_port
-    
+    global _osc_client, _mixer_ip, _mixer_port, _is_sim
+
+    if _should_use_sim(mixer_ip):
+        _is_sim = True
+        _mixer_ip = mixer_ip
+        _mixer_port = mixer_port
+        _osc_client = True  # Truthy sentinel so "is connected" checks pass
+        print(f"  ✅ OSC Simulator connected ({mixer_type})")
+        return True
+
+    _is_sim = False
     try:
         _osc_client = udp_client.SimpleUDPClient(mixer_ip, mixer_port)
         _mixer_ip = mixer_ip
         _mixer_port = mixer_port
+
+        # Best-effort: enable Behringer X32/M32 "remote" updates.
+        try:
+            if (mixer_type or 'behringer').lower() == 'behringer':
+                _osc_client.send_message('/xremote', [])
+        except Exception:
+            pass
+
         print(f"  ✅ OSC Connected to {mixer_ip}:{mixer_port}")
         return True
     except Exception as e:
@@ -38,165 +89,177 @@ def send_osc_message(channel, value, mixer_type='behringer'):
         value (float): The volume value (0.0 to 1.0)
         mixer_type (str): Type of mixer ('behringer', 'yamaha', or 'allenheath')
     """
-    global _osc_client, _mixer_ip
-    
+    global _osc_client, _mixer_ip, _is_sim
+
     if _osc_client is None:
         print(f"  ⚠️  OSC: Not connected. Channel {channel} -> {value:.2f} (simulated)")
         return False
-    
+
+    # Convert linear value (0-1) to dB for display
+    if value > 0:
+        db_value = 20 * math.log10(value)
+    else:
+        db_value = -float('inf')
+
+    if _is_sim:
+        ch_name = _SIM_CHANNEL_NAMES.get(channel, f'Ch {channel}')
+        print(f"  📻 OSC [SIM]: {ch_name} (Ch {channel}) -> {value:.2f} ({db_value:.1f} dB)")
+        return True
+
     try:
-        # Convert linear value (0-1) to dB for display
-        if value > 0:
-            db_value = 20 * (value - 1)  # Rough approximation
-        else:
-            db_value = -float('inf')
-        
         # Behringer X32/M32 OSC paths
         if mixer_type.lower() == 'behringer':
-            # Format: /ch/01/mix/fader for channel 1
             osc_path = f"/ch/{channel:02d}/mix/fader"
             _osc_client.send_message(osc_path, value)
-        
+
         # Yamaha QL/CL/TF series OSC paths
         elif mixer_type.lower() == 'yamaha':
-            # Format: /ch/01/level/param for channel 1
             osc_path = f"/ch/{channel:02d}/level/param"
             _osc_client.send_message(osc_path, value)
-        
+
         # Allen & Heath SQ series OSC paths
         elif mixer_type.lower() in ['allenheath', 'allen_heath', 'sq']:
-            # Format: /ch/{channel}/mix/fader for channel 1
-            # SQ uses 1-based channel numbering
             osc_path = f"/ch/{channel}/mix/fader"
             _osc_client.send_message(osc_path, value)
-        
+
         else:
-            # Generic OSC path
             osc_path = f"/channel/{channel}/fader"
             _osc_client.send_message(osc_path, value)
-        
+
         print(f"  📻 OSC: {_mixer_ip} Channel {channel} -> {value:.2f} ({db_value:.1f} dB) [{osc_path}]")
         return True
-        
+
     except Exception as e:
         print(f"  ❌ OSC Error: {e}")
         return False
 
+def _send_osc_request(address: str):
+    """Send a best-effort OSC "query" (empty-args message).
+
+    Many mixers will respond by emitting feedback to the configured OSC feedback port.
+    This is not guaranteed across all devices/firmware.
+    """
+    global _osc_client
+    if _osc_client is None:
+        return False
+    try:
+        # python-osc does not have an explicit "no-args" helper; sending [] results in
+        # an OSC message with no arguments.
+        _osc_client.send_message(address, [])
+        return True
+    except Exception:
+        return False
+
+
 def get_channel_name(channel, mixer_type='behringer'):
+    """Best-effort channel name query.
+
+    Returns cached name if we have it; otherwise triggers a query request and returns None.
+    In sim mode, returns simulated names immediately.
     """
-    Query channel name from mixer via OSC.
-    
-    Args:
-        channel (int): The channel number (1-based)
-        mixer_type (str): Type of mixer ('behringer', 'yamaha', or 'allenheath')
-    
-    Returns:
-        str: Channel name or None if not available
-    """
-    global _osc_client, _mixer_ip
-    
+    global _osc_client, _is_sim
+
     if _osc_client is None:
         return None
-    
-    # Note: This requires the mixer to support OSC queries
-    # For now, we'll return a placeholder. Real implementation would need
-    # to set up an OSC server to receive the response
-    return None  # TODO: Implement OSC query for channel names
+
+    if _is_sim:
+        return _SIM_CHANNEL_NAMES.get(channel, f'Ch {channel:02d}')
+
+    cached = get_cached_channel_name(channel)
+    if cached:
+        return cached
+
+    mt = (mixer_type or 'behringer').lower()
+    if mt == 'behringer':
+        _send_osc_request(f"/ch/{int(channel):02d}/config/name")
+    elif mt in ['allenheath', 'allen_heath', 'sq']:
+        _send_osc_request(f"/ch/{int(channel)}/config/name")
+
+    return None
 
 def get_channel_fader(channel, mixer_type='behringer'):
+    """Best-effort fader position query.
+
+    Returns cached fader if we have it; otherwise triggers a query request and returns None.
+    In sim mode, returns default fader positions.
     """
-    Query current fader position from mixer via OSC.
-    
-    Args:
-        channel (int): The channel number (1-based)
-        mixer_type (str): Type of mixer ('behringer', 'yamaha', or 'allenheath')
-    
-    Returns:
-        float: Fader position (0.0 to 1.0) or None if not available
-    """
-    global _osc_client, _mixer_ip
-    
+    global _osc_client, _is_sim
+
     if _osc_client is None:
         return None
-    
-    # Note: This requires the mixer to support OSC queries
-    # For now, we'll return None. Real implementation would need
-    # to set up an OSC server to receive the response
-    return None  # TODO: Implement OSC query for fader positions
+
+    if _is_sim:
+        return _SIM_FADER_DEFAULTS.get(channel, 0.0)
+
+    cached = get_cached_fader_position(channel)
+    if cached is not None:
+        return cached
+
+    mt = (mixer_type or 'behringer').lower()
+    if mt == 'behringer':
+        _send_osc_request(f"/ch/{int(channel):02d}/mix/fader")
+    elif mt in ['allenheath', 'allen_heath', 'sq']:
+        _send_osc_request(f"/ch/{int(channel)}/mix/fader")
+
+    return None
 
 def query_all_channels(mixer_type='behringer', max_channels=32):
+    """Best-effort query of channel names + fader positions.
+
+    In sim mode, returns full simulated data immediately.
+    Otherwise returns cached data and sends query requests to prompt feedback.
     """
-    Query all channel names and fader positions from mixer.
-    For SQ mixers, this requests OSC feedback which the mixer will send.
-    
-    Args:
-        mixer_type (str): Type of mixer
-        max_channels (int): Maximum number of channels to query
-    
-    Returns:
-        list: List of dicts with channel info {channel: int, name: str, fader: float}
-    """
-    global _osc_client, _mixer_ip
-    
+    global _osc_client, _is_sim
+
     channels = []
-    
+
     if _osc_client is None:
-        # Return placeholder if not connected
         for ch in range(1, max_channels + 1):
-            channels.append({
-                'channel': ch,
-                'name': f'Ch {ch:02d}',
-                'fader': None
-            })
+            channels.append({'channel': ch, 'name': f'Ch {ch:02d}', 'fader': None})
         return channels
-    
-    # For Allen & Heath SQ, request OSC feedback
-    if mixer_type.lower() in ['allenheath', 'allen_heath', 'sq']:
-        try:
-            # SQ mixers can send OSC feedback when requested
-            # Request channel names and fader positions
-            # Note: SQ needs to be configured to send OSC feedback to our IP
-            for ch in range(1, max_channels + 1):
-                # Request channel name (if SQ supports it)
-                # SQ OSC paths for queries may vary - this is a common pattern
-                name_path = f"/ch/{ch}/config/name"
-                fader_path = f"/ch/{ch}/mix/fader"
-                
-                # Send request for feedback (some mixers respond to these)
-                # Note: OSC is typically one-way, so we request and hope mixer sends feedback
-                # The actual data will come via the OSC server we set up
-                channels.append({
-                    'channel': ch,
-                    'name': f'Ch {ch}',  # Will be updated when feedback arrives
-                    'fader': None  # Will be updated when feedback arrives
-                })
-            
-            print(f"  📡 Requested OSC feedback for {max_channels} channels from SQ mixer")
-            print(f"  ⚠️  Note: SQ mixer must be configured to send OSC feedback to receive channel names/fader positions")
-            
-        except Exception as e:
-            print(f"  ⚠️  Error requesting OSC feedback: {e}")
-            # Fall back to placeholder
-            for ch in range(1, max_channels + 1):
-                channels.append({
-                    'channel': ch,
-                    'name': f'Ch {ch:02d}',
-                    'fader': None
-                })
-    else:
-        # For other mixers, return placeholder
+
+    if _is_sim:
         for ch in range(1, max_channels + 1):
             channels.append({
                 'channel': ch,
-                'name': f'Ch {ch:02d}',
-                'fader': None
+                'name': _SIM_CHANNEL_NAMES.get(ch, f'Ch {ch:02d}'),
+                'fader': _SIM_FADER_DEFAULTS.get(ch, 0.0)
             })
-    
+        print(f"  📡 [SIM] Returned {max_channels} simulated channels")
+        return channels
+
+    mt = (mixer_type or 'behringer').lower()
+
+    for ch in range(1, max_channels + 1):
+        if mt == 'behringer':
+            _send_osc_request(f"/ch/{ch:02d}/config/name")
+            _send_osc_request(f"/ch/{ch:02d}/mix/fader")
+        elif mt in ['allenheath', 'allen_heath', 'sq']:
+            _send_osc_request(f"/ch/{ch}/config/name")
+            _send_osc_request(f"/ch/{ch}/mix/fader")
+
+        name = get_cached_channel_name(ch) or f"Ch {ch:02d}"
+        fader = get_cached_fader_position(ch)
+        channels.append({'channel': ch, 'name': name, 'fader': fader})
+
+    if mt in ['allenheath', 'allen_heath', 'sq']:
+        print(f"  📡 Requested OSC feedback (names + faders) for {max_channels} channels from SQ mixer")
+        print(f"  ⚠️  SQ requires OSC Feedback + Send Fader Positions enabled")
+    elif mt == 'behringer':
+        print(f"  📡 Requested OSC feedback (names + faders) for {max_channels} channels from Behringer mixer")
+        print(f"  ⚠️  X32/M32 must be configured to send OSC feedback to our listening port")
+
     return channels
 
 def disconnect_osc():
     """Disconnect from OSC mixer."""
-    global _osc_client, _mixer_ip
+    global _osc_client, _mixer_ip, _is_sim
     _osc_client = None
     _mixer_ip = None
+    _is_sim = False
     print("  🔌 OSC Disconnected")
+
+
+def is_sim_mode():
+    """Return True if OSC is running in simulation mode."""
+    return _is_sim
