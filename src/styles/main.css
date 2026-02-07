@@ -654,6 +654,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 
 .form-group { margin-bottom: 10px; }
 .form-group label { display: block; color: var(--text-muted); margin-bottom: 4px; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.form-hint-inline { font-weight: 400; color: var(--glow); text-transform: none; margin-left: 4px; font-size: 9px; }
 
 .form-group input,
 .form-group select,

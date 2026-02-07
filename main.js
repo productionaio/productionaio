@@ -229,8 +229,22 @@ async function sendToPython(type, data) {
     }
 
     return new Promise((resolve, reject) => {
-        // Add to queue
-        requestQueue.push({ type, data, resolve, reject });
+        // Timeout: reject if Python doesn't respond within 15 seconds
+        const timeout = setTimeout(() => {
+            // Remove from queue if still pending
+            const idx = requestQueue.findIndex(r => r._id === id);
+            if (idx !== -1) {
+                requestQueue.splice(idx, 1);
+            }
+            reject({ status: 'error', message: 'Backend request timed out (15s). Is the Python backend running?' });
+        }, 15000);
+
+        const id = Date.now() + Math.random();
+        requestQueue.push({
+            type, data, _id: id,
+            resolve: (val) => { clearTimeout(timeout); resolve(val); },
+            reject:  (val) => { clearTimeout(timeout); reject(val); }
+        });
         processQueue();
     });
 }

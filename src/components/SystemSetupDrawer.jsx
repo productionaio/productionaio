@@ -1,5 +1,12 @@
 const { ipcRenderer } = require('electron');
 
+// Default ports and protocol info per mixer type
+const MIXER_DEFAULTS = {
+    behringer:  { port: 10023, protocol: 'OSC (UDP)' },
+    yamaha:     { port: 49280, protocol: 'OSC (UDP)' },
+    allenheath: { port: 51325, protocol: 'MIDI (TCP)' }
+};
+
 // Console-style setup drawer (profiles + form) replacing the old full-screen modal vibe.
 function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const [profiles, setProfiles] = React.useState([]);
@@ -7,7 +14,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const [formData, setFormData] = React.useState({
         name: '',
         mixer_ip: '',
-        mixer_port: 9000,
+        mixer_port: 10023,
         mixer_type: 'behringer',
         cameras: [{ id: 'cam1', ip: '', port: 52381 }],
         atem_ip: '',
@@ -39,11 +46,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
 
     const handleProfileSelect = (profile) => {
         setSelectedProfile(profile);
+        const mtype = profile.mixer_type || 'behringer';
         setFormData({
             name: profile.name || '',
             mixer_ip: profile.mixer_ip || '',
-            mixer_port: profile.mixer_port || 9000,
-            mixer_type: profile.mixer_type || 'behringer',
+            mixer_port: profile.mixer_port || MIXER_DEFAULTS[mtype]?.port || 10023,
+            mixer_type: mtype,
             cameras: profile.cameras || [{ id: 'cam1', ip: '', port: 52381 }],
             atem_ip: profile.atem_ip || '',
             atem_id: profile.atem_id || 'atem1'
@@ -54,7 +62,17 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     };
 
     const handleInputChange = (field, value) => {
-        setFormData(prev => ({ ...prev, [field]: value }));
+        setFormData(prev => {
+            const next = { ...prev, [field]: value };
+            // Auto-set port when mixer type changes (only if current port is a known default)
+            if (field === 'mixer_type') {
+                const knownPorts = Object.values(MIXER_DEFAULTS).map(d => d.port);
+                if (knownPorts.includes(prev.mixer_port) || !prev.mixer_port) {
+                    next.mixer_port = MIXER_DEFAULTS[value]?.port || prev.mixer_port;
+                }
+            }
+            return next;
+        });
     };
 
     const handleCameraChange = (index, field, value) => {
@@ -114,13 +132,19 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                 data: connectionData
             });
             if (response.status === 'ok') {
+                // Check if mixer actually connected
+                if (response.mixer_connected === false) {
+                    const proto = MIXER_DEFAULTS[formData.mixer_type]?.protocol || 'unknown';
+                    alert(`Warning: Mixer did not respond at ${formData.mixer_ip}:${formData.mixer_port} (${proto}).\nThe app will connect anyway — check your mixer IP/port.`);
+                }
                 if (onConnect) onConnect(connectionData, response);
                 onClose();
             } else {
-                alert('Connection failed: ' + response.message);
+                alert('Connection failed: ' + (response.message || 'Unknown error'));
             }
         } catch (error) {
-            alert('Connection error: ' + error.message);
+            const msg = error?.message || (typeof error === 'string' ? error : JSON.stringify(error));
+            alert('Connection error: ' + msg);
         } finally {
             setLoading(false);
         }
@@ -260,7 +284,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                                 </div>
 
                                 <div className="form-group">
-                                    <label>Mixer Port</label>
+                                    <label>Mixer Port <span className="form-hint-inline">{MIXER_DEFAULTS[formData.mixer_type]?.protocol || ''}</span></label>
                                     <input
                                         type="number"
                                         value={formData.mixer_port}

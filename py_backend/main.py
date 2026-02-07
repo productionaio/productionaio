@@ -5,9 +5,13 @@ import os
 import time
 from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc, query_all_channels
 from modules.osc_server import start_osc_meter_server, stop_osc_meter_server
+from modules.sq_client import initialize_sq_connection, disconnect_sq, send_fader as sq_send_fader, query_channels as sq_query_channels
 from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset
 from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state
 from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
+
+# Track which mixer protocol is active so AUDIO_FADER routes correctly
+_active_mixer_type = 'behringer'
 
 # Setup ZeroMQ Context (Listening for Electron)
 context = zmq.Context()
@@ -51,9 +55,14 @@ def dispatch_command(cmd_type, data):
     if cmd_type == 'AUDIO_FADER':
         channel = data.get('ch')
         value = data.get('val')
-        mixer_type = data.get('mixer_type', 'behringer')
-        print(f"🎚️  Audio Fader: Channel {channel} -> {value}")
-        success = send_osc_message(channel, value, mixer_type)
+        mixer_type = data.get('mixer_type', _active_mixer_type)
+        print(f"🎚️  Audio Fader: Channel {channel} -> {value} ({mixer_type})")
+
+        if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
+            success = sq_send_fader(channel, value)
+        else:
+            success = send_osc_message(channel, value, mixer_type)
+
         response["message"] = f"Channel {channel} set to {value}"
         response["success"] = success
         publish_event("FADER_CHANGE", {"ch": channel, "val": value})
@@ -86,48 +95,50 @@ def dispatch_command(cmd_type, data):
         response["success"] = success
 
     elif cmd_type == 'CONNECT_CHURCH':
+        global _active_mixer_type
         church_name = data.get('name', 'Unknown')
         mixer_ip = data.get('mixer_ip')
-        mixer_port = data.get('mixer_port', 9000)
+        mixer_port = data.get('mixer_port', 10023)
         cameras = data.get('cameras', [])
 
         print(f"🏛️  Connecting to church: {church_name}")
 
         mixer_type = data.get('mixer_type', 'behringer')
-        osc_success = False
+        _active_mixer_type = mixer_type
+        mixer_success = False
+
         if mixer_ip:
-            osc_success = initialize_osc_connection(mixer_ip, mixer_port, mixer_type=mixer_type)
-            meter_port = data.get('meter_port', 10000)
+            if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
+                # A&H SQ: MIDI over TCP
+                sq_port = mixer_port if mixer_port else 51325
+                mixer_success = initialize_sq_connection(mixer_ip, sq_port)
+                if mixer_success:
+                    print(f"  📡 SQ connected via MIDI TCP on port {sq_port}")
+            else:
+                # Behringer / Yamaha: OSC over UDP
+                mixer_success = initialize_osc_connection(mixer_ip, mixer_port, mixer_type=mixer_type)
+                meter_port = data.get('meter_port', 10000)
 
-            import socket as pysocket
-            local_ip = None
-            try:
-                ni = data.get('network_interface') or {}
-                addrs = ni.get('addresses') or []
-                if addrs and isinstance(addrs, list):
-                    local_ip = addrs[0].get('address')
-            except Exception:
+                import socket as pysocket
                 local_ip = None
-
-            if not local_ip:
                 try:
-                    s = pysocket.socket(pysocket.AF_INET, pysocket.SOCK_DGRAM)
-                    s.connect((mixer_ip, 80))
-                    local_ip = s.getsockname()[0]
-                    s.close()
+                    ni = data.get('network_interface') or {}
+                    addrs = ni.get('addresses') or []
+                    if addrs and isinstance(addrs, list):
+                        local_ip = addrs[0].get('address')
                 except Exception:
-                    local_ip = "127.0.0.1"
+                    local_ip = None
 
-            start_osc_meter_server(port=meter_port, mixer_type=mixer_type, zmq_pub_port=5556)
+                if not local_ip:
+                    try:
+                        s = pysocket.socket(pysocket.AF_INET, pysocket.SOCK_DGRAM)
+                        s.connect((mixer_ip, 80))
+                        local_ip = s.getsockname()[0]
+                        s.close()
+                    except Exception:
+                        local_ip = "127.0.0.1"
 
-            if mixer_type.lower() in ['allenheath', 'allen_heath', 'sq']:
-                print(f"  📋 SQ Mixer Configuration Required:")
-                print(f"     1. On SQ mixer, go to: Setup > OSC")
-                print(f"     2. Enable 'OSC Feedback'")
-                print(f"     3. Set 'OSC Feedback IP' to: {local_ip}")
-                print(f"     4. Set 'OSC Feedback Port' to: {meter_port}")
-                print(f"     5. Enable 'Send Meters' for real-time meter data")
-                print(f"     6. Enable 'Send Fader Positions' for fader sync")
+                start_osc_meter_server(port=meter_port, mixer_type=mixer_type, zmq_pub_port=5556)
 
         visca_successes = {}
         for camera in cameras:
@@ -146,14 +157,15 @@ def dispatch_command(cmd_type, data):
             atem_success = initialize_atem_connection(atem_id, atem_ip)
 
         response["message"] = f"Connected to {church_name}"
-        response["osc_connected"] = osc_success
+        response["osc_connected"] = mixer_success
+        response["mixer_connected"] = mixer_success
         response["cameras"] = visca_successes
         response["atem_connected"] = atem_success
 
         # Update API state cache
         update_state("connected", True)
         update_state("church_name", church_name)
-        update_state("mixer", {"type": mixer_type, "ip": mixer_ip, "connected": osc_success})
+        update_state("mixer", {"type": mixer_type, "ip": mixer_ip, "connected": mixer_success})
         update_state("cameras", visca_successes)
         update_state("atem", {"id": atem_id, "ip": atem_ip, "connected": atem_success})
         publish_event("CONNECTED", {"church": church_name})
@@ -170,6 +182,7 @@ def dispatch_command(cmd_type, data):
         print("🔌 Disconnecting from church...")
         disconnect_osc()
         stop_osc_meter_server()
+        disconnect_sq()
         disconnect_visca()
         disconnect_atem()
         response["message"] = "Disconnected"
@@ -323,9 +336,14 @@ def dispatch_command(cmd_type, data):
         response["timestamp"] = time.time()
 
     elif cmd_type == 'QUERY_MIXER_CHANNELS':
-        mixer_type = data.get('mixer_type', 'behringer')
+        mixer_type = data.get('mixer_type', _active_mixer_type)
         max_channels = data.get('max_channels', 32)
-        channels = query_all_channels(mixer_type, max_channels)
+
+        if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
+            channels = sq_query_channels(max_channels)
+        else:
+            channels = query_all_channels(mixer_type, max_channels)
+
         response["channels"] = channels
         response["message"] = f"Queried {len(channels)} channels"
 
