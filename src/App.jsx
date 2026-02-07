@@ -1,59 +1,99 @@
 const { ipcRenderer } = require('electron');
 
-// AudioFader Component - controlled by parent so fader state is accessible for scenes
-function AudioFader({ channelID, label, value, onSlide, meterLevel, meterPeak }) {
+// AudioKnob Component - rotary knob for compact channel control
+function AudioKnob({ channelID, label, value, onSlide, meterLevel }) {
     const displayValue = value ?? 0.75;
+    const knobRef = React.useRef(null);
+    const dragRef = React.useRef({ active: false, startY: 0, startVal: 0 });
 
-    const handleChange = (e) => {
-        const newValue = parseFloat(e.target.value);
-        if (onSlide) {
-            onSlide(newValue);
-        }
+    const dbValue = displayValue > 0 ? (20 * Math.log10(displayValue)).toFixed(1) : '-inf';
+
+    // Knob rotation: 0 = -135deg, 1 = +135deg (270 degree sweep)
+    const rotation = -135 + displayValue * 270;
+
+    // Meter color
+    const meterPct = (meterLevel !== undefined ? meterLevel : displayValue) * 100;
+    const meterColor = meterPct < 60 ? '#0088ff' : meterPct < 85 ? '#ffaa00' : '#ff4444';
+
+    const handleMouseDown = (e) => {
+        e.preventDefault();
+        dragRef.current = { active: true, startY: e.clientY, startVal: displayValue };
+        window.addEventListener('mousemove', handleMouseMove);
+        window.addEventListener('mouseup', handleMouseUp);
     };
 
-    // Convert linear value (0-1) to dB for display
-    const dbValue = displayValue > 0 ? (20 * Math.log10(displayValue)).toFixed(1) : '-∞';
+    const handleMouseMove = (e) => {
+        if (!dragRef.current.active) return;
+        const dy = dragRef.current.startY - e.clientY;
+        const newVal = Math.max(0, Math.min(1, dragRef.current.startVal + dy / 150));
+        if (onSlide) onSlide(newVal);
+    };
 
-    // Convert meter level (0-1 linear) to dB for AudioMeter
-    // AudioMeter expects -60 to 0 dB range
-    const meterLevelDb = meterLevel !== undefined
-        ? (meterLevel > 0 ? 20 * Math.log10(meterLevel) : -60)
-        : (displayValue > 0 ? 20 * Math.log10(displayValue) : -60);
-    const meterPeakDb = meterPeak !== undefined
-        ? (meterPeak > 0 ? 20 * Math.log10(meterPeak) : -60)
-        : meterLevelDb + 3;
+    const handleMouseUp = () => {
+        dragRef.current.active = false;
+        window.removeEventListener('mousemove', handleMouseMove);
+        window.removeEventListener('mouseup', handleMouseUp);
+    };
+
+    // Scroll wheel support
+    const handleWheel = (e) => {
+        e.preventDefault();
+        const delta = e.deltaY > 0 ? -0.02 : 0.02;
+        const newVal = Math.max(0, Math.min(1, displayValue + delta));
+        if (onSlide) onSlide(newVal);
+    };
+
+    // SVG arc for meter ring
+    const arcRadius = 28;
+    const arcStart = -135;
+    const arcSweep = meterPct * 2.7; // 270 degrees total
+    const startRad = (arcStart * Math.PI) / 180;
+    const endRad = ((arcStart + arcSweep) * Math.PI) / 180;
+    const cx = 32, cy = 32;
+    const x1 = cx + arcRadius * Math.cos(startRad);
+    const y1 = cy + arcRadius * Math.sin(startRad);
+    const x2 = cx + arcRadius * Math.cos(endRad);
+    const y2 = cy + arcRadius * Math.sin(endRad);
+    const largeArc = arcSweep > 180 ? 1 : 0;
+    const meterArc = arcSweep > 0
+        ? `M ${x1} ${y1} A ${arcRadius} ${arcRadius} 0 ${largeArc} 1 ${x2} ${y2}`
+        : '';
 
     return (
-        <div className="audio-fader">
-            <div className="fader-label">{label}</div>
-            <div className="fader-container">
-                <div className="fader-with-meter">
-                    {typeof AudioMeter !== 'undefined' ? (
-                        <AudioMeter
-                            channelID={channelID}
-                            label=""
-                            level={meterLevelDb}
-                            peak={meterPeakDb}
-                        />
-                    ) : null}
-                    <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.01"
-                        value={displayValue}
-                        onChange={handleChange}
-                        className="fader-slider"
-                        orient="vertical"
-                        data-channel={channelID}
-                        tabIndex={0}
+        <div className="audio-knob" data-channel={channelID}>
+            <div className="knob-label">{label}</div>
+            <div
+                className="knob-container"
+                ref={knobRef}
+                onMouseDown={handleMouseDown}
+                onWheel={handleWheel}
+            >
+                <svg width="64" height="64" viewBox="0 0 64 64">
+                    {/* Track ring */}
+                    <circle cx="32" cy="32" r="28" fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="3"
+                        strokeDasharray="212" strokeDashoffset="53"
+                        transform="rotate(135 32 32)" />
+                    {/* Meter arc */}
+                    {meterArc && (
+                        <path d={meterArc} fill="none" stroke={meterColor} strokeWidth="3" strokeLinecap="round" />
+                    )}
+                    {/* Knob body */}
+                    <circle cx="32" cy="32" r="20" fill="url(#knobGrad)" stroke="rgba(255,255,255,0.1)" strokeWidth="1" />
+                    {/* Indicator line */}
+                    <line
+                        x1="32" y1="32" x2="32" y2="16"
+                        stroke="#fff" strokeWidth="2" strokeLinecap="round"
+                        transform={`rotate(${rotation} 32 32)`}
                     />
-                </div>
-                <div className="fader-value">
-                    <div className="db-value">{dbValue} dB</div>
-                    <div className="percent-value">{(displayValue * 100).toFixed(0)}%</div>
-                </div>
+                    <defs>
+                        <radialGradient id="knobGrad" cx="40%" cy="35%">
+                            <stop offset="0%" stopColor="#3a3a40" />
+                            <stop offset="100%" stopColor="#1a1a1e" />
+                        </radialGradient>
+                    </defs>
+                </svg>
             </div>
+            <div className="knob-value">{dbValue}</div>
         </div>
     );
 }
@@ -411,23 +451,57 @@ function App() {
                 <div className="main-control-panel">
                     <div className="left-panel">
                         <section className="video-section">
-                            <h2>Video</h2>
-                            <div className="video-grid-compact">
-                                {connectedChurch ? (
-                                    cameras.map((camera, idx) => (
-                                        <VideoPlayer
-                                            key={idx}
-                                            cameraId={camera.id}
-                                            label={camera.id}
-                                            streamUrl={camera.stream_url || `rtsp://${camera.ip}/stream`}
-                                        />
-                                    ))
-                                ) : (
-                                    <>
-                                        <VideoPlayer cameraId="cam1" label="Camera 1" streamUrl="" />
-                                        <VideoPlayer cameraId="cam2" label="Camera 2" streamUrl="" />
-                                    </>
-                                )}
+                            <h2>Multiview</h2>
+                            <div className="multiview-grid">
+                                <div className="multiview-program">
+                                    <div className="mv-label pgm">PGM</div>
+                                    <div className="mv-feed mv-feed-large">
+                                        {connectedChurch ? (
+                                            <div className="mv-placeholder">
+                                                <div className="mv-icon">PROGRAM</div>
+                                                <div className="mv-sub">ATEM Output</div>
+                                            </div>
+                                        ) : (
+                                            <div className="mv-placeholder">
+                                                <div className="mv-icon">NO SIGNAL</div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                                <div className="multiview-sources">
+                                    {connectedChurch ? (
+                                        cameras.map((camera, idx) => (
+                                            <div key={idx} className={`mv-source ${selectedCamera === camera.id ? 'selected' : ''}`}
+                                                onClick={() => setSelectedCamera(camera.id)}>
+                                                <div className="mv-label src">{camera.id.toUpperCase()}</div>
+                                                <div className="mv-feed">
+                                                    <div className="mv-placeholder">
+                                                        <div className="mv-icon">CAM {idx + 1}</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))
+                                    ) : (
+                                        <>
+                                            <div className="mv-source">
+                                                <div className="mv-label src">CAM 1</div>
+                                                <div className="mv-feed"><div className="mv-placeholder"><div className="mv-icon">--</div></div></div>
+                                            </div>
+                                            <div className="mv-source">
+                                                <div className="mv-label src">CAM 2</div>
+                                                <div className="mv-feed"><div className="mv-placeholder"><div className="mv-icon">--</div></div></div>
+                                            </div>
+                                        </>
+                                    )}
+                                    <div className="mv-source">
+                                        <div className="mv-label pvw">PVW</div>
+                                        <div className="mv-feed">
+                                            <div className="mv-placeholder">
+                                                <div className="mv-icon">PREVIEW</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
                         </section>
 
@@ -484,18 +558,17 @@ function App() {
                             </div>
 
                             {connectedChurch ? (
-                                <div className="fader-bank-compact">
+                                <div className="knob-bank">
                                     {configuredChannels.selectedChannels.map((ch) => {
                                         const meterData = meterLevels[ch];
                                         const channelName = configuredChannels.channelNames[ch] || `Ch ${ch}`;
                                         return (
-                                            <AudioFader
+                                            <AudioKnob
                                                 key={ch}
                                                 channelID={ch}
                                                 label={channelName}
                                                 value={faderValues[ch]}
                                                 meterLevel={meterData?.level}
-                                                meterPeak={meterData?.peak}
                                                 onSlide={(val) => {
                                                     setFaderValues(prev => ({ ...prev, [ch]: val }));
                                                     handleCommand('AUDIO_FADER', {
