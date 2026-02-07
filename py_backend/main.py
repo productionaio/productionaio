@@ -45,11 +45,20 @@ print("🐍 Python Backend Service Started...")
 print("📡 Listening on tcp://127.0.0.1:5555")
 
 
+def _is_valid_ip(ip):
+    """Return True if ip is a real address worth connecting to."""
+    if not ip or not isinstance(ip, str):
+        return False
+    ip = ip.strip()
+    return ip != '' and ip != '0.0.0.0' and ip != '0' and ip.upper() != 'NONE'
+
+
 def dispatch_command(cmd_type, data):
     """Process a single command and return the response dict.
 
     Used by both the ZMQ loop and the REST API server.
     """
+    global _active_mixer_type
     response = {"status": "ok"}
 
     if cmd_type == 'AUDIO_FADER':
@@ -95,7 +104,6 @@ def dispatch_command(cmd_type, data):
         response["success"] = success
 
     elif cmd_type == 'CONNECT_CHURCH':
-        global _active_mixer_type
         church_name = data.get('name', 'Unknown')
         mixer_ip = data.get('mixer_ip')
         mixer_port = data.get('mixer_port', 10023)
@@ -107,7 +115,7 @@ def dispatch_command(cmd_type, data):
         _active_mixer_type = mixer_type
         mixer_success = False
 
-        if mixer_ip:
+        if _is_valid_ip(mixer_ip):
             if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
                 # A&H SQ: MIDI over TCP
                 sq_port = mixer_port if mixer_port else 51325
@@ -139,22 +147,27 @@ def dispatch_command(cmd_type, data):
                         local_ip = "127.0.0.1"
 
                 start_osc_meter_server(port=meter_port, mixer_type=mixer_type, zmq_pub_port=5556)
+        else:
+            print(f"  ⏭️  Mixer IP blank or invalid — skipping mixer connection")
 
         visca_successes = {}
         for camera in cameras:
             cam_id = camera.get('id', f"camera_{len(visca_successes)}")
-            cam_ip = camera.get('ip')
+            cam_ip = camera.get('ip', '').strip()
             cam_port = camera.get('port', 52381)
-            if cam_ip:
+            if _is_valid_ip(cam_ip):
                 visca_successes[cam_id] = initialize_visca_connection(cam_id, cam_ip, cam_port)
             else:
-                visca_successes[cam_id] = False
+                visca_successes[cam_id] = None  # null = not configured (vs False = failed)
+                print(f"  ⏭️  Camera {cam_id}: IP blank — skipping")
 
-        atem_ip = data.get('atem_ip')
+        atem_ip = data.get('atem_ip', '').strip()
         atem_id = data.get('atem_id', 'atem1')
         atem_success = False
-        if atem_ip:
+        if _is_valid_ip(atem_ip):
             atem_success = initialize_atem_connection(atem_id, atem_ip)
+        else:
+            print(f"  ⏭️  ATEM IP blank or invalid — skipping ATEM connection")
 
         response["message"] = f"Connected to {church_name}"
         response["osc_connected"] = mixer_success

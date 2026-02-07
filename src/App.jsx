@@ -132,9 +132,13 @@ function App() {
 
     const handleConnect = (churchData, response) => {
         setConnectedChurch(churchData);
-        setCameras(churchData.cameras || []);
-        if (churchData.cameras && churchData.cameras.length > 0) {
-            setSelectedCamera(churchData.cameras[0].id);
+        // Only include cameras that have a real IP configured
+        const validCameras = (churchData.cameras || []).filter(c =>
+            c.ip && c.ip.trim() !== '' && c.ip.trim() !== '0.0.0.0'
+        );
+        setCameras(validCameras);
+        if (validCameras.length > 0) {
+            setSelectedCamera(validCameras[0].id);
         }
 
         // Demo mode: pre-populate everything for a virtual soundcheck
