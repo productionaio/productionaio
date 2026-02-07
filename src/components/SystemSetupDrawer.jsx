@@ -26,6 +26,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
 
     React.useEffect(() => {
         if (isOpen) {
+            setLoading(false); // Reset loading state so buttons aren't stuck grey
             loadProfiles();
         }
     }, [isOpen]);
@@ -111,9 +112,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
             });
             if (response.status === 'ok') {
                 await loadProfiles();
+            } else {
+                alert('Failed to save: ' + (response.message || 'Unknown error'));
             }
         } catch (error) {
-            alert('Failed to save: ' + error.message);
+            const msg = error?.message || (typeof error === 'string' ? error : JSON.stringify(error));
+            alert('Failed to save: ' + msg);
         } finally {
             setLoading(false);
         }

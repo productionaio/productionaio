@@ -32,33 +32,31 @@ _active_mixer_type = 'behringer'
 # Setup ZeroMQ Context (Listening for Electron)
 context = zmq.Context()
 socket = context.socket(zmq.REP)
+_zmq_port = 5555
 
 # Handle port already in use
 try:
     socket.bind("tcp://127.0.0.1:5555")
 except zmq.error.ZMQError as e:
     if "Address already in use" in str(e):
-        print("⚠️  Port 5555 already in use.")
-        print("   This usually means another instance of the Python backend is running.")
-        print("   Please close any other instances or restart the app.")
-        print("   Attempting to use fallback port 5557...")
-        # Try to use a different port as fallback (5557, since 5556 is for meters)
+        print("⚠️  Port 5555 already in use.", flush=True)
+        print("   Attempting to use fallback port 5557...", flush=True)
         try:
             socket.close()
             socket = context.socket(zmq.REP)
             socket.bind("tcp://127.0.0.1:5557")
-            print("   ✅ Using fallback port 5557 for ZMQ communication")
-            print("   ⚠️  Note: Electron will need to connect to port 5557")
+            _zmq_port = 5557
+            print("   ✅ Using fallback port 5557", flush=True)
         except Exception as e2:
-            print(f"   ❌ Could not bind to fallback port either: {e2}")
-            print("   Please close any other instances and try again.")
-            import sys
+            print(f"   ❌ Could not bind to fallback port either: {e2}", file=sys.stderr)
             sys.exit(1)
     else:
         raise
 
-print("🐍 Python Backend Service Started...", flush=True)
-print("📡 Listening on tcp://127.0.0.1:5555", flush=True)
+# Machine-readable port signal — Electron parses this to connect to the right port
+print(f"__ZMQ_PORT__:{_zmq_port}", flush=True)
+print(f"🐍 Python Backend Service Started...", flush=True)
+print(f"📡 Listening on tcp://127.0.0.1:{_zmq_port}", flush=True)
 
 
 def _is_valid_ip(ip):
