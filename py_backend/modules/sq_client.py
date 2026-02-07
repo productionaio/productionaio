@@ -16,6 +16,7 @@ _connected = False
 _ip = None
 _port = 51325
 _reader_thread = None
+_meter_thread = None
 _running = False
 _lock = threading.Lock()
 
@@ -128,12 +129,16 @@ def initialize_sq_connection(ip, port=51325):
     if _should_use_sim(ip):
         _is_sim = True
         _connected = True
+        _running = True
         _ip = ip
         _port = port
         # Pre-populate sim data
         _fader_values.update(_SIM_FADERS)
         _channel_names.update(_SIM_NAMES)
         _start_zmq_pub()
+        # Start meter polling for sim (animated levels)
+        _meter_thread = threading.Thread(target=_meter_poll_loop, daemon=True)
+        _meter_thread.start()
         print(f"  ✅ A&H SQ Simulator connected")
         return True
 
@@ -157,6 +162,10 @@ def initialize_sq_connection(ip, port=51325):
         # Start background reader
         _reader_thread = threading.Thread(target=_reader_loop, daemon=True)
         _reader_thread.start()
+
+        # Start meter polling thread
+        _meter_thread = threading.Thread(target=_meter_poll_loop, daemon=True)
+        _meter_thread.start()
 
         # Request initial state after connection stabilizes
         threading.Timer(1.5, request_initial_sync).start()
@@ -413,6 +422,8 @@ def _parse_midi_stream(data):
             i += 1
 
 
+_sysex_meters_supported = False  # Set True once we receive a valid meter SysEx
+
 def _handle_nrpn(param_msb, param_lsb, val_msb, val_lsb):
     """Handle a complete NRPN value — cache it and forward to Electron."""
     if param_msb == _LEVEL_MSB and param_lsb < 48:
@@ -441,47 +452,120 @@ def _handle_mute(note, velocity):
 
 
 def _handle_sysex(data):
-    """Handle SysEx message — try to extract channel names."""
+    """Handle SysEx message — meter data, channel names, etc."""
+    global _sysex_meters_supported
+
     # A&H SQ SysEx: F0 00 00 1A 50 ...
     if len(data) < 7:
         return
 
-    # Check for A&H manufacturer ID
-    if data[1:4] == bytes([0x00, 0x00, 0x1A]) and data[4] == 0x50:
-        # Try to parse channel name response
-        # Format varies — log for debugging
-        payload = data[5:-1]  # strip F0 header and F7 footer
-        if len(payload) > 3:
-            # Possible name response: command byte, group, channel, name...
-            try:
-                cmd = payload[0]
-                group = payload[1]
-                ch_idx = payload[2]
-                name_bytes = payload[3:]
-                if group == 0x00 and ch_idx < 48:  # Input channel
-                    name = bytes(name_bytes).decode('ascii', errors='ignore').strip('\x00').strip()
-                    if name:
-                        channel = ch_idx + 1
-                        _channel_names[channel] = name
-                        # Forward name to Electron
-                        _publish_feedback("CHANNEL_NAME", {
-                            "channel": channel,
-                            "name": name
-                        })
-                        print(f"  📡 SQ: Ch {channel} name = '{name}'", flush=True)
-            except Exception:
-                pass
+    # Check for A&H manufacturer ID + SQ family
+    if data[1:4] != bytes([0x00, 0x00, 0x1A]) or data[4] != 0x50:
+        return
+
+    # payload: [device_id] [command] [data...] (between header and F7)
+    payload = data[5:-1]
+    if len(payload) < 2:
+        return
+
+    device_id = payload[0]
+    cmd = payload[1]
+
+    # Meter data response (command 0x17)
+    if cmd == 0x17 and len(payload) > 3:
+        _sysex_meters_supported = True
+        meter_type = payload[2]  # 0x00 = input meters
+        levels = payload[3:]
+        if meter_type == 0x00:
+            # Input channel meters — each byte is a 7-bit level (0-127)
+            for ch_idx, level_byte in enumerate(levels):
+                if ch_idx >= 48:
+                    break
+                channel = ch_idx + 1
+                level = (level_byte & 0x7F) / 127.0
+                _publish_feedback("AUDIO_METER", {
+                    "channel": channel,
+                    "level": round(level, 3),
+                    "peak": round(level, 3)
+                })
+        return
+
+    # Channel name response (try to parse)
+    if len(payload) > 4:
+        try:
+            group = payload[1]
+            ch_idx = payload[2]
+            name_bytes = payload[3:]
+            if group == 0x00 and ch_idx < 48:
+                name = bytes(name_bytes).decode('ascii', errors='ignore').strip('\x00').strip()
+                if name:
+                    channel = ch_idx + 1
+                    _channel_names[channel] = name
+                    _publish_feedback("CHANNEL_NAME", {
+                        "channel": channel,
+                        "name": name
+                    })
+                    print(f"  📡 SQ: Ch {channel} name = '{name}'", flush=True)
+        except Exception:
+            pass
+
+
+# ── Meter polling ─────────────────────────────────────────
+
+def _meter_poll_loop():
+    """Request and publish meter data at ~10 Hz.
+
+    Tries SysEx meter requests first. If the SQ doesn't respond with
+    SysEx meters after a few tries, falls back to publishing the cached
+    fader positions as meter levels so the UI arcs always show something.
+    """
+    global _sysex_meters_supported
+    _sysex_tries = 0
+    _sysex_max_tries = 30  # Try SysEx for ~3 seconds before fallback
+
+    while _running and _connected:
+        if _is_sim:
+            # Sim mode: publish fader values as meter levels with small random variation
+            import random
+            for ch, fader in _SIM_FADERS.items():
+                jitter = random.uniform(-0.05, 0.05)
+                level = max(0.0, min(1.0, fader + jitter))
+                _publish_feedback("AUDIO_METER", {
+                    "channel": ch,
+                    "level": round(level, 3),
+                    "peak": round(min(1.0, level + 0.03), 3)
+                })
+            time.sleep(0.1)
+            continue
+
+        # Real mixer: try SysEx meter request
+        if _sysex_meters_supported or _sysex_tries < _sysex_max_tries:
+            # Request input meters: F0 00 00 1A 50 00 17 00 F7
+            _send_bytes([0xF0, 0x00, 0x00, 0x1A, 0x50, 0x00, 0x17, 0x00, 0xF7])
+            _sysex_tries += 1
+
+        # Fallback: publish fader positions as meter levels
+        if not _sysex_meters_supported and _sysex_tries >= _sysex_max_tries:
+            for ch, fader in _fader_values.items():
+                _publish_feedback("AUDIO_METER", {
+                    "channel": ch,
+                    "level": round(fader, 3),
+                    "peak": round(fader, 3)
+                })
+
+        time.sleep(0.1)  # 10 Hz
 
 
 # ── Lifecycle ──────────────────────────────────────────────
 
 def disconnect_sq():
     """Disconnect from SQ."""
-    global _socket, _connected, _running, _is_sim
+    global _socket, _connected, _running, _is_sim, _sysex_meters_supported
 
     _running = False
     _connected = False
     _is_sim = False
+    _sysex_meters_supported = False
 
     _stop_zmq_pub()
 
