@@ -1,14 +1,30 @@
 import sys
 import json
-import zmq
 import os
 import time
-from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc, query_all_channels
-from modules.osc_server import start_osc_meter_server, stop_osc_meter_server
-from modules.sq_client import initialize_sq_connection, disconnect_sq, send_fader as sq_send_fader, query_channels as sq_query_channels
-from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset
-from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state
-from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
+import traceback
+
+print("🐍 Python backend starting — loading modules...", flush=True)
+
+try:
+    import zmq
+except ImportError as e:
+    print(f"❌ FATAL: Failed to import zmq: {e}", file=sys.stderr)
+    print("   Run: pip install pyzmq", file=sys.stderr)
+    sys.exit(1)
+
+try:
+    from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc, query_all_channels
+    from modules.osc_server import start_osc_meter_server, stop_osc_meter_server
+    from modules.sq_client import initialize_sq_connection, disconnect_sq, send_fader as sq_send_fader, query_channels as sq_query_channels
+    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset
+    from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state
+    from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
+    print("  ✅ All modules loaded", flush=True)
+except ImportError as e:
+    print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
+    traceback.print_exc()
+    sys.exit(1)
 
 # Track which mixer protocol is active so AUDIO_FADER routes correctly
 _active_mixer_type = 'behringer'
@@ -41,8 +57,8 @@ except zmq.error.ZMQError as e:
     else:
         raise
 
-print("🐍 Python Backend Service Started...")
-print("📡 Listening on tcp://127.0.0.1:5555")
+print("🐍 Python Backend Service Started...", flush=True)
+print("📡 Listening on tcp://127.0.0.1:5555", flush=True)
 
 
 def _is_valid_ip(ip):
@@ -378,7 +394,13 @@ def dispatch_command(cmd_type, data):
 
 # Register dispatch function with the API server and start it
 set_dispatch_fn(dispatch_command)
-start_api_server(port=8080)
+try:
+    start_api_server(port=8080)
+    print("  ✅ API server started on port 8080", flush=True)
+except Exception as e:
+    print(f"  ⚠️  API server failed to start: {e} (non-fatal)", flush=True)
+
+print("📡 Ready — waiting for commands...", flush=True)
 
 # Main ZMQ request loop
 while True:
@@ -395,6 +417,6 @@ while True:
         response = {"status": "error", "message": f"Invalid JSON: {str(e)}"}
     except Exception as e:
         response = {"status": "error", "message": str(e)}
-        print(f"❌ Error processing command: {e}")
+        print(f"❌ Error processing command: {e}", flush=True)
 
     socket.send_string(json.dumps(response))

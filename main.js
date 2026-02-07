@@ -52,7 +52,7 @@ function startPythonBackend() {
 
     const scriptPath = path.join(pyBackendDir, 'main.py');
 
-    pythonProcess = spawn(pythonPath, [scriptPath], {
+    pythonProcess = spawn(pythonPath, ['-u', scriptPath], {
         cwd: pyBackendDir,
         stdio: ['ignore', 'pipe', 'pipe']
     });
@@ -364,8 +364,18 @@ function createWindow() {
 ipcMain.handle('send-command', async (event, args) => {
     // args example: { type: 'AUDIO_FADER', data: {...} }
     console.log('📨 Received command from UI:', args);
-    const response = await sendToPython(args.type, args.data);
-    return response;
+    try {
+        const response = await sendToPython(args.type, args.data);
+        return response;
+    } catch (error) {
+        // sendToPython rejects with { status, message } on timeout.
+        // We must return it as a normal value — if we let it throw,
+        // Electron serializes it as "[object Object]" across IPC.
+        if (error && error.status === 'error') {
+            return error;
+        }
+        return { status: 'error', message: error?.message || String(error) };
+    }
 });
 
 // Get network interfaces
