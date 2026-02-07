@@ -226,7 +226,7 @@ Meter data is automatically received and displayed on the audio faders in real-t
 - [ ] Full WebRTC signaling server integration
 
 **AI Agent Automation (Core Goal):**
-- [ ] Headless/API mode — expose all controls via REST/WebSocket API (no Electron UI required)
+- [x] Headless/API mode — REST/SSE API on port 8080 (GET /api/state, POST /api/command, GET /api/events)
 - [ ] Multi-site session manager — connect to multiple production systems simultaneously
 - [ ] Audio analysis pipeline — real-time level monitoring, clipping detection, silence alerts
 - [ ] Automated mix adjustments — AI-driven gain staging based on meter analysis
