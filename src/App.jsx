@@ -96,18 +96,52 @@ function App() {
         if (churchData.cameras && churchData.cameras.length > 0) {
             setSelectedCamera(churchData.cameras[0].id);
         }
-        // Load channel configuration from profile if available
+
+        // Demo mode: pre-populate everything for a virtual soundcheck
+        if (churchData._demo || churchData.mixer_ip === 'SIM') {
+            const demoNames = {
+                1: 'Pastor', 2: 'Worship', 3: 'Keys L', 4: 'Keys R',
+                5: 'Guitar', 6: 'Bass', 7: 'Drums L', 8: 'Drums R'
+            };
+            const demoFaders = {
+                1: 0.75, 2: 0.70, 3: 0.65, 4: 0.65,
+                5: 0.60, 6: 0.55, 7: 0.50, 8: 0.50
+            };
+            setConfiguredChannels({
+                selectedChannels: [1, 2, 3, 4, 5, 6, 7, 8],
+                channelNames: demoNames
+            });
+            setFaderValues(demoFaders);
+            setStatus('Demo Mode — Virtual Soundcheck');
+
+            // Try to get live sim data from backend (non-blocking)
+            handleCommand('QUERY_MIXER_CHANNELS', {
+                mixer_type: 'behringer', max_channels: 32
+            }).then((resp) => {
+                if (resp?.status === 'ok' && Array.isArray(resp.channels)) {
+                    setConfiguredChannels(prev => ({
+                        ...prev,
+                        channelNames: resp.channels.reduce((acc, ch) => {
+                            acc[ch.channel] = ch.name;
+                            return acc;
+                        }, { ...demoNames })
+                    }));
+                }
+            }).catch(() => {});
+            return;
+        }
+
+        // Normal connection path
         if (churchData.channel_config) {
             setConfiguredChannels(churchData.channel_config);
         } else {
-            // Default to first 8 channels
             setConfiguredChannels({
                 selectedChannels: [1, 2, 3, 4, 5, 6, 7, 8],
                 channelNames: {}
             });
         }
 
-        // Best-effort: immediately request mixer channel metadata so names/faders can populate.
+        // Best-effort: request mixer channel metadata
         if (churchData.mixer_ip) {
             handleCommand('QUERY_MIXER_CHANNELS', {
                 mixer_type: churchData.mixer_type || 'behringer',

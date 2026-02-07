@@ -128,35 +128,34 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
 
     const handleDemoMode = async () => {
         setLoading(true);
-        try {
-            const demoData = {
-                name: 'Demo System',
-                mixer_ip: 'SIM',
-                mixer_port: 9000,
-                mixer_type: 'behringer',
-                cameras: [
-                    { id: 'cam1', ip: 'SIM', port: 52381 },
-                    { id: 'cam2', ip: 'SIM', port: 52381 }
-                ],
-                atem_ip: 'SIM',
-                atem_id: 'atem1'
-            };
+        const demoData = {
+            name: 'Demo System',
+            mixer_ip: 'SIM',
+            mixer_port: 9000,
+            mixer_type: 'behringer',
+            cameras: [
+                { id: 'cam1', ip: 'SIM', port: 52381 },
+                { id: 'cam2', ip: 'SIM', port: 52381 }
+            ],
+            atem_ip: 'SIM',
+            atem_id: 'atem1',
+            _demo: true
+        };
 
-            const response = await ipcRenderer.invoke('send-command', {
+        // Fire backend connect, but don't block on it — enter demo regardless
+        try {
+            ipcRenderer.invoke('send-command', {
                 type: 'CONNECT_CHURCH',
                 data: demoData
-            });
-            if (response.status === 'ok') {
-                if (onConnect) onConnect(demoData, response);
-                onClose();
-            } else {
-                alert('Demo mode failed: ' + response.message);
-            }
-        } catch (error) {
-            alert('Demo mode error: ' + error.message);
-        } finally {
-            setLoading(false);
+            }).catch(() => {});
+        } catch (e) {
+            // Backend may not be ready — that's fine for demo
         }
+
+        // Always enter connected state immediately
+        if (onConnect) onConnect(demoData, { status: 'ok' });
+        onClose();
+        setLoading(false);
     };
 
     if (!isOpen) return null;
