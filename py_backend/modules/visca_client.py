@@ -165,6 +165,16 @@ def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed
         
     except Exception as e:
         print(f"  ❌ VISCA Error for {camera_id}: {e}")
+        # Mark camera as disconnected on socket/connection errors
+        if 'onnect' in str(e).lower() or 'broken pipe' in str(e).lower() or 'reset' in str(e).lower():
+            with _visca_lock:
+                if camera_id in _visca_clients and not isinstance(_visca_clients[camera_id], ViscaSimulator):
+                    try:
+                        _visca_clients[camera_id].close_connection()
+                    except Exception:
+                        pass
+                    del _visca_clients[camera_id]
+                    print(f"  ⚠️  VISCA: Camera {camera_id} removed due to connection error", flush=True)
         return False
 
 def store_preset(camera_id, preset_id):
@@ -212,6 +222,19 @@ def recall_preset(camera_id, preset_id):
     except Exception as e:
         print(f"  ❌ VISCA Error recalling preset for {camera_id}: {e}")
         return False
+
+def get_status():
+    """Return connection status for all cameras."""
+    statuses = {}
+    with _visca_lock:
+        for cam_id, client in _visca_clients.items():
+            is_sim = isinstance(client, ViscaSimulator)
+            statuses[cam_id] = {
+                "status": "connected",
+                "sim": is_sim,
+            }
+    return statuses
+
 
 def disconnect_visca(camera_id=None):
     """

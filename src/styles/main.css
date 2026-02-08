@@ -94,6 +94,48 @@ body {
 
 .church-name { color: var(--text-muted); font-size: 11px; }
 
+.device-status-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 4px;
+}
+
+.device-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--metal-border);
+  background: var(--card);
+  white-space: nowrap;
+  transition: all 0.3s ease;
+}
+
+.device-connected {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.2);
+}
+
+.device-reconnecting {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.2);
+  animation: pulse-status 1.5s ease-in-out infinite;
+}
+
+.device-disconnected {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.2);
+}
+
+@keyframes pulse-status {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
 .status-indicator {
   padding: 6px 10px;
   background: var(--card);

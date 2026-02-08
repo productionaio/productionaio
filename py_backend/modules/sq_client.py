@@ -17,7 +17,9 @@ _ip = None
 _port = 51325
 _reader_thread = None
 _meter_thread = None
+_reconnect_thread = None
 _running = False
+_auto_reconnect = False
 _lock = threading.Lock()
 
 # Cached state from the mixer
@@ -119,19 +121,21 @@ def _publish_feedback(msg_type, data):
 def initialize_sq_connection(ip, port=51325):
     """Connect to A&H SQ via MIDI TCP."""
     global _socket, _is_sim, _connected, _ip, _port, _reader_thread, _running
-    global _fader_values, _mute_states, _channel_names
+    global _fader_values, _mute_states, _channel_names, _auto_reconnect
 
     # Reset cached state
     _fader_values.clear()
     _mute_states.clear()
     _channel_names.clear()
 
+    _ip = ip
+    _port = port
+
     if _should_use_sim(ip):
         _is_sim = True
         _connected = True
         _running = True
-        _ip = ip
-        _port = port
+        _auto_reconnect = False
         # Pre-populate sim data
         _fader_values.update(_SIM_FADERS)
         _channel_names.update(_SIM_NAMES)
@@ -139,6 +143,10 @@ def initialize_sq_connection(ip, port=51325):
         # Start meter polling for sim (animated levels)
         _meter_thread = threading.Thread(target=_meter_poll_loop, daemon=True)
         _meter_thread.start()
+        _publish_feedback("DEVICE_STATUS", {
+            "device": "mixer", "status": "connected",
+            "ip": ip, "sim": True
+        })
         print(f"  ✅ A&H SQ Simulator connected")
         return True
 
@@ -152,23 +160,29 @@ def initialize_sq_connection(ip, port=51325):
         with _lock:
             _socket = sock
             _connected = True
-            _ip = ip
-            _port = port
             _running = True
+            _auto_reconnect = True
 
-        # Start ZMQ PUB for feedback
-        _start_zmq_pub()
+        # Start ZMQ PUB for feedback (only if not already running)
+        if _zmq_pub is None:
+            _start_zmq_pub()
 
         # Start background reader
         _reader_thread = threading.Thread(target=_reader_loop, daemon=True)
         _reader_thread.start()
 
-        # Start meter polling thread
-        _meter_thread = threading.Thread(target=_meter_poll_loop, daemon=True)
-        _meter_thread.start()
+        # Start meter polling thread (only if not already running)
+        if _meter_thread is None or not _meter_thread.is_alive():
+            _meter_thread = threading.Thread(target=_meter_poll_loop, daemon=True)
+            _meter_thread.start()
 
         # Request initial state after connection stabilizes
         threading.Timer(1.5, request_initial_sync).start()
+
+        _publish_feedback("DEVICE_STATUS", {
+            "device": "mixer", "status": "connected",
+            "ip": ip, "sim": False
+        })
 
         print(f"  ✅ A&H SQ Connected via MIDI TCP to {ip}:{port}")
         return True
@@ -347,7 +361,7 @@ _rx_byte_count = 0
 
 def _reader_loop():
     """Read incoming MIDI bytes from SQ for feedback (fader positions, mutes)."""
-    global _running, _rx_byte_count
+    global _running, _rx_byte_count, _connected
 
     while _running:
         with _lock:
@@ -370,6 +384,16 @@ def _reader_loop():
             break
 
     print(f"  📡 SQ reader thread stopped (received {_rx_byte_count} bytes total)", flush=True)
+
+    # If still running (not manual disconnect), attempt auto-reconnect
+    if _running and _auto_reconnect:
+        _connected = False
+        _publish_feedback("DEVICE_STATUS", {
+            "device": "mixer", "status": "reconnecting",
+            "ip": _ip, "sim": False,
+            "message": "Connection lost, reconnecting..."
+        })
+        _start_reconnect()
 
 
 # Persistent parser state across recv() calls
@@ -523,6 +547,77 @@ def _handle_sysex(data):
             pass
 
 
+# ── Auto-reconnection ─────────────────────────────────────
+
+def _start_reconnect():
+    """Start the reconnection loop in a background thread."""
+    global _reconnect_thread
+    if _reconnect_thread and _reconnect_thread.is_alive():
+        return  # Already reconnecting
+    _reconnect_thread = threading.Thread(target=_reconnect_loop, daemon=True)
+    _reconnect_thread.start()
+
+
+def _reconnect_loop():
+    """Try to reconnect to the SQ with exponential backoff."""
+    global _socket, _connected, _reader_thread
+
+    attempt = 0
+    max_delay = 30
+
+    while _running and _auto_reconnect and not _connected:
+        attempt += 1
+        delay = min(2 ** attempt, max_delay)
+        print(f"  🔄 SQ: Reconnect attempt {attempt} in {delay}s to {_ip}:{_port}...", flush=True)
+        time.sleep(delay)
+
+        if not _running or not _auto_reconnect:
+            break
+
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(5)
+            sock.connect((_ip, _port))
+            sock.settimeout(0.5)
+
+            with _lock:
+                if _socket:
+                    try:
+                        _socket.close()
+                    except Exception:
+                        pass
+                _socket = sock
+                _connected = True
+
+            print(f"  ✅ SQ: Reconnected to {_ip}:{_port} (attempt {attempt})", flush=True)
+
+            _publish_feedback("DEVICE_STATUS", {
+                "device": "mixer", "status": "connected",
+                "ip": _ip, "sim": False,
+                "message": f"Reconnected after {attempt} attempts"
+            })
+
+            # Restart reader thread
+            _reader_thread = threading.Thread(target=_reader_loop, daemon=True)
+            _reader_thread.start()
+
+            # Re-sync fader positions
+            threading.Timer(1.5, request_initial_sync).start()
+            return
+
+        except Exception as e:
+            next_delay = min(2 ** (attempt + 1), max_delay)
+            print(f"  ❌ SQ: Reconnect attempt {attempt} failed: {e}", flush=True)
+            _publish_feedback("DEVICE_STATUS", {
+                "device": "mixer", "status": "reconnecting",
+                "ip": _ip, "sim": False,
+                "message": f"Attempt {attempt} failed, retrying in {next_delay}s"
+            })
+
+    if not _connected:
+        print(f"  ❌ SQ: Auto-reconnect stopped", flush=True)
+
+
 # ── Meter polling ─────────────────────────────────────────
 
 def _meter_poll_loop():
@@ -538,7 +633,15 @@ def _meter_poll_loop():
     _sysex_max_tries = 30  # Try SysEx for ~3 seconds before fallback
     _logged_fallback = False
 
-    while _running and _connected:
+    while _running:
+        # Wait during reconnection — don't exit the thread
+        if not _connected:
+            time.sleep(0.5)
+            _sysex_tries = 0
+            _sysex_meters_supported = False
+            _logged_fallback = False
+            continue
+
         if _is_sim:
             # Sim mode: publish fader values as meter levels with small random variation
             for ch, fader in _SIM_FADERS.items():
@@ -583,12 +686,18 @@ def _meter_poll_loop():
 
 def disconnect_sq():
     """Disconnect from SQ."""
-    global _socket, _connected, _running, _is_sim, _sysex_meters_supported
+    global _socket, _connected, _running, _is_sim, _sysex_meters_supported, _auto_reconnect
 
+    _auto_reconnect = False  # Prevent reconnection on manual disconnect
     _running = False
     _connected = False
     _is_sim = False
     _sysex_meters_supported = False
+
+    _publish_feedback("DEVICE_STATUS", {
+        "device": "mixer", "status": "disconnected",
+        "ip": _ip, "sim": False
+    })
 
     _stop_zmq_pub()
 
@@ -609,3 +718,14 @@ def is_connected():
 
 def is_sim_mode():
     return _is_sim
+
+
+def get_status():
+    """Return current connection status for the UI."""
+    if _is_sim:
+        return {"status": "connected", "ip": _ip, "port": _port, "sim": True}
+    if _connected:
+        return {"status": "connected", "ip": _ip, "port": _port, "sim": False}
+    if _auto_reconnect and _running:
+        return {"status": "reconnecting", "ip": _ip, "port": _port, "sim": False}
+    return {"status": "disconnected", "ip": _ip, "port": _port, "sim": False}

@@ -16,9 +16,9 @@ except ImportError as e:
 try:
     from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc, query_all_channels
     from modules.osc_server import start_osc_meter_server, stop_osc_meter_server
-    from modules.sq_client import initialize_sq_connection, disconnect_sq, send_fader as sq_send_fader, query_channels as sq_query_channels
-    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset
-    from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state
+    from modules.sq_client import initialize_sq_connection, disconnect_sq, send_fader as sq_send_fader, query_channels as sq_query_channels, get_status as sq_get_status
+    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status
+    from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
@@ -374,6 +374,15 @@ def dispatch_command(cmd_type, data):
 
         response["channels"] = channels
         response["message"] = f"Queried {len(channels)} channels"
+
+    elif cmd_type == 'QUERY_DEVICE_STATUS':
+        mixer_status = sq_get_status() if _active_mixer_type.lower() in ('allenheath', 'allen_heath', 'sq') else {"status": "connected" if _active_mixer_type else "disconnected"}
+        response["devices"] = {
+            "mixer": mixer_status,
+            "atem": atem_get_status(),
+            "cameras": visca_get_status(),
+        }
+        response["message"] = "Device status"
 
     elif cmd_type == 'QUERY_ATEM_STATE':
         atem_id = data.get('atem_id', 'atem1')

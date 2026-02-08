@@ -238,6 +238,9 @@ async function setupMeterSubscription() {
                             } else if (data.type === 'CHANNEL_NAME') {
                                 // Forward channel name update
                                 mainWindow.webContents.send('channel-name-update', data.data);
+                            } else if (data.type === 'DEVICE_STATUS') {
+                                // Forward device status update (connection state changes)
+                                mainWindow.webContents.send('device-status-update', data.data);
                             }
                         }
                     } catch (error) {
@@ -356,6 +359,16 @@ function startConnectionHealthCheck() {
                 healthCheckConsecutiveFailures = 0;
                 if (mainWindow && !mainWindow.isDestroyed()) {
                     mainWindow.webContents.send('backend-status', { status: 'connected' });
+                }
+
+                // Also poll device statuses (non-blocking, best effort)
+                try {
+                    const statusResp = await sendToPython('QUERY_DEVICE_STATUS', {});
+                    if (statusResp && statusResp.devices && mainWindow && !mainWindow.isDestroyed()) {
+                        mainWindow.webContents.send('device-status-update-all', statusResp.devices);
+                    }
+                } catch (e) {
+                    // Non-critical — device status is also pushed via ZMQ PUB
                 }
             }
         } catch (error) {

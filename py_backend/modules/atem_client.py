@@ -236,6 +236,19 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
         return False
 
 
+def get_status() -> Dict[str, Any]:
+    """Return connection status for all ATEMs."""
+    statuses = {}
+    with _atem_lock:
+        for atem_id, switcher in _atem_clients.items():
+            is_sim = isinstance(switcher, AtemSimulator)
+            statuses[atem_id] = {
+                "status": "connected",
+                "sim": is_sim,
+            }
+    return statuses
+
+
 def disconnect_atem(atem_id: Optional[str] = None):
     """Disconnect ATEM switcher(s)."""
     global _atem_clients

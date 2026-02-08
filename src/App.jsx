@@ -113,6 +113,11 @@ function App() {
         channelNames: {} // { channel: name }
     });
     const [knobPage, setKnobPage] = React.useState(0);
+    const [deviceStatus, setDeviceStatus] = React.useState({
+        mixer: null,   // { status: 'connected'|'reconnecting'|'disconnected', ip, sim, message }
+        atem: {},      // { atem_id: { status, sim } }
+        cameras: {},   // { cam_id: { status, sim } }
+    });
     const KNOBS_PER_PAGE = 8;
 
     const handleCommand = async (type, data) => {
@@ -219,6 +224,23 @@ function App() {
             }).catch(() => {});
         }
 
+        // Seed device status from connection response
+        const mixerIp = churchData.mixer_ip || '';
+        const isSim = churchData._demo || mixerIp.toUpperCase() === 'SIM';
+        setDeviceStatus({
+            mixer: mixerIp ? {
+                device: 'mixer', status: 'connected',
+                ip: mixerIp, sim: isSim
+            } : null,
+            atem: churchData.atem_ip ? {
+                [churchData.atem_id || 'atem1']: { status: 'connected', sim: isSim }
+            } : {},
+            cameras: cameras.reduce((acc, cam) => {
+                acc[cam.id] = { status: 'connected', sim: isSim };
+                return acc;
+            }, {}),
+        });
+
         setStatus(`Connected to ${churchData.name}`);
     };
 
@@ -241,6 +263,7 @@ function App() {
         setCameras([]);
         setSelectedCamera(null);
         setFaderValues({});
+        setDeviceStatus({ mixer: null, atem: {}, cameras: {} });
         setStatus('Disconnected');
     };
 
@@ -363,11 +386,38 @@ function App() {
             }
         };
 
+        const handleDeviceStatus = (event, statusData) => {
+            // Single device status update from ZMQ PUB (e.g. mixer reconnecting)
+            if (statusData && statusData.device) {
+                if (statusData.device === 'mixer') {
+                    setDeviceStatus(prev => ({ ...prev, mixer: statusData }));
+                    if (statusData.status === 'reconnecting') {
+                        setStatus(`Mixer reconnecting: ${statusData.message || '...'}`);
+                    } else if (statusData.status === 'connected' && statusData.message) {
+                        setStatus(statusData.message);
+                    }
+                }
+            }
+        };
+
+        const handleDeviceStatusAll = (event, devices) => {
+            // Full status snapshot from health check polling
+            if (devices) {
+                setDeviceStatus(prev => ({
+                    mixer: devices.mixer || prev.mixer,
+                    atem: devices.atem || prev.atem,
+                    cameras: devices.cameras || prev.cameras,
+                }));
+            }
+        };
+
         // Listen for updates from main process
         if (ipcRenderer) {
             ipcRenderer.on('audio-meter-update', handleMeterUpdate);
             ipcRenderer.on('fader-position-update', handleFaderPosition);
             ipcRenderer.on('channel-name-update', handleChannelName);
+            ipcRenderer.on('device-status-update', handleDeviceStatus);
+            ipcRenderer.on('device-status-update-all', handleDeviceStatusAll);
         }
 
         return () => {
@@ -375,6 +425,8 @@ function App() {
                 ipcRenderer.removeListener('audio-meter-update', handleMeterUpdate);
                 ipcRenderer.removeListener('fader-position-update', handleFaderPosition);
                 ipcRenderer.removeListener('channel-name-update', handleChannelName);
+                ipcRenderer.removeListener('device-status-update', handleDeviceStatus);
+                ipcRenderer.removeListener('device-status-update-all', handleDeviceStatusAll);
             }
         };
     }, []);
@@ -462,6 +514,28 @@ function App() {
                         <button className="btn-connect" onClick={() => setIsModalOpen(true)}>
                             Connect
                         </button>
+                    )}
+                    {connectedChurch && (
+                        <div className="device-status-bar">
+                            {deviceStatus.mixer && (
+                                <span className={`device-badge device-${deviceStatus.mixer.status}`}
+                                    title={deviceStatus.mixer.message || deviceStatus.mixer.ip || ''}>
+                                    {deviceStatus.mixer.status === 'connected' ? '\u25CF' :
+                                     deviceStatus.mixer.status === 'reconnecting' ? '\u25CB' : '\u25CB'}
+                                    {' '}Mixer
+                                </span>
+                            )}
+                            {Object.entries(deviceStatus.atem || {}).map(([id, s]) => (
+                                <span key={id} className={`device-badge device-${s.status}`}>
+                                    {s.status === 'connected' ? '\u25CF' : '\u25CB'} ATEM
+                                </span>
+                            ))}
+                            {Object.entries(deviceStatus.cameras || {}).map(([id, s]) => (
+                                <span key={id} className={`device-badge device-${s.status}`}>
+                                    {s.status === 'connected' ? '\u25CF' : '\u25CB'} {id}
+                                </span>
+                            ))}
+                        </div>
                     )}
                     <div className="status-indicator">
                         <span>Status: {status}</span>
