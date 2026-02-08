@@ -140,10 +140,13 @@ def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
                 return True
 
             if ATEMMax is None:
-                raise RuntimeError("PyATEMMax is not available")
+                raise RuntimeError("PyATEMMax is not available — pip install PyATEMMax")
 
-            switcher = ATEMMax(atem_ip)
-            switcher.connect()
+            switcher = ATEMMax()
+            switcher.connect(atem_ip)
+            # Wait up to 5 seconds for the connection handshake
+            if not switcher.waitForConnection(infinite=False):
+                raise RuntimeError(f"ATEM at {atem_ip} did not respond within timeout")
             _atem_clients[atem_id] = switcher
             print(f"  ✅ ATEM Connected to {atem_id} at {atem_ip}")
             return True
@@ -169,11 +172,14 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
     # Real PyATEMMax hardware — read live state
     try:
         out: Dict[str, Any] = {"name": atem_id, "mes": {}}
-        # PyATEMMax exposes programInput and previewInput per ME
+        # PyATEMMax: switcher.programInput[me].videoSource.value
         for me in range(4):  # ATEMs have up to 4 MEs
             try:
-                program = int(switcher.programInput[me].videoSource)
-                preview = int(switcher.previewInput[me].videoSource)
+                pgm_src = switcher.programInput[me].videoSource
+                pvw_src = switcher.previewInput[me].videoSource
+                # .value gives the int, but the object itself may also work
+                program = int(pgm_src.value if hasattr(pgm_src, 'value') else pgm_src)
+                preview = int(pvw_src.value if hasattr(pvw_src, 'value') else pvw_src)
                 out["mes"][str(me)] = {
                     "connected": True,
                     "program": program,
@@ -181,7 +187,7 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
                     "last_transition": "unknown",
                     "transition_rate": 25,
                 }
-            except (IndexError, AttributeError, TypeError):
+            except (IndexError, AttributeError, TypeError, KeyError):
                 # This ME doesn't exist on this ATEM model
                 break
         return out
