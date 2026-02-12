@@ -116,6 +116,7 @@ class AtemSimulator:
 # -------------------------
 
 _atem_clients: Dict[str, Any] = {}
+_atem_connecting: Dict[str, bool] = {}  # Track pending background connections
 _atem_lock = threading.Lock()
 
 
@@ -127,7 +128,13 @@ def _should_use_sim(atem_ip: str) -> bool:
 
 
 def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
-    """Initialize connection to ATEM video switcher (or simulator)."""
+    """Initialize connection to ATEM video switcher (or simulator).
+
+    For real hardware, starts the connection in a background thread so the
+    CONNECT_CHURCH response isn't blocked.  Commands sent before the handshake
+    completes will silently fail (the existing try/except in send_atem_command
+    handles this).
+    """
     global _atem_clients
 
     try:
@@ -143,14 +150,31 @@ def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
             raise RuntimeError("PyATEMMax is not available — pip install PyATEMMax")
 
         switcher = ATEMMax()
-        print(f"  📡 ATEM: Connecting to {atem_id} at {atem_ip} (15s timeout)...", flush=True)
-        switcher.connect(atem_ip, connTimeout=15)
-        # Wait outside the lock so other operations aren't blocked
-        if not switcher.waitForConnection(infinite=False):
-            raise RuntimeError(f"ATEM at {atem_ip} did not respond within 15s")
+        print(f"  📡 ATEM: Connecting to {atem_id} at {atem_ip} (background)...", flush=True)
+        switcher.connect(atem_ip, connTimeout=60)
+
+        # Register the client immediately so get_status reports "connecting"
         with _atem_lock:
             _atem_clients[atem_id] = switcher
-        print(f"  ✅ ATEM Connected to {atem_id} at {atem_ip}")
+            _atem_connecting[atem_id] = True
+
+        # Wait for handshake in a background daemon thread
+        def _wait_for_connection():
+            connected = switcher.waitForConnection(infinite=False)
+            with _atem_lock:
+                _atem_connecting.pop(atem_id, None)
+            if connected:
+                print(f"  ✅ ATEM Connected to {atem_id} at {atem_ip}", flush=True)
+            else:
+                print(f"  ❌ ATEM: {atem_id} at {atem_ip} did not connect within 60s", flush=True)
+                with _atem_lock:
+                    _atem_clients.pop(atem_id, None)
+
+        t = threading.Thread(target=_wait_for_connection, daemon=True,
+                             name=f"atem-connect-{atem_id}")
+        t.start()
+
+        # Return True optimistically — status will show "connecting"
         return True
     except Exception as e:
         print(f"  ❌ ATEM Connection failed for {atem_id}: {e}")
@@ -250,8 +274,9 @@ def get_status() -> Dict[str, Any]:
     with _atem_lock:
         for atem_id, switcher in _atem_clients.items():
             is_sim = isinstance(switcher, AtemSimulator)
+            is_connecting = _atem_connecting.get(atem_id, False)
             statuses[atem_id] = {
-                "status": "connected",
+                "status": "connecting" if is_connecting else "connected",
                 "sim": is_sim,
             }
     return statuses

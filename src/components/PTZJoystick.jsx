@@ -3,8 +3,9 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
     const [position, setPosition] = React.useState({ x: 0, y: 0 });
     const joystickRef = React.useRef(null);
     const containerRef = React.useRef(null);
-    const moveTimeoutRef = React.useRef(null);
     const lastCommandRef = React.useRef(null);
+    const stopTimeoutRef = React.useRef(null);
+    const isMovingRef = React.useRef(false);
 
     const getDirection = (x, y) => {
         const threshold = 0.15;
@@ -26,8 +27,20 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
         return { panDir, tiltDir, panSpeed, tiltSpeed };
     };
 
+    const sendStop = () => {
+        if (isMovingRef.current) {
+            isMovingRef.current = false;
+            lastCommandRef.current = null;
+            if (onStop) onStop();
+        }
+    };
+
     const handleStart = (clientX, clientY) => {
         setIsActive(true);
+        if (stopTimeoutRef.current) {
+            clearTimeout(stopTimeoutRef.current);
+            stopTimeoutRef.current = null;
+        }
         updatePosition(clientX, clientY);
     };
 
@@ -40,10 +53,14 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
         setIsActive(false);
         setPosition({ x: 0, y: 0 });
         lastCommandRef.current = null;
-        if (moveTimeoutRef.current) {
-            clearTimeout(moveTimeoutRef.current);
+        // Debounce stop — small delay so it doesn't race with in-flight moves
+        if (stopTimeoutRef.current) {
+            clearTimeout(stopTimeoutRef.current);
         }
-        if (onStop) onStop();
+        stopTimeoutRef.current = setTimeout(() => {
+            sendStop();
+            stopTimeoutRef.current = null;
+        }, 50);
     };
 
     const updatePosition = (clientX, clientY) => {
@@ -66,46 +83,40 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
         setPosition({ x, y });
 
         const { panDir, tiltDir, panSpeed, tiltSpeed } = getDirection(x, y);
-        
-        // Clear any pending timeout
-        if (moveTimeoutRef.current) {
-            clearTimeout(moveTimeoutRef.current);
-        }
-        
+
         if (panDir || tiltDir) {
             // Create command key to avoid duplicate sends
             const commandKey = `${panDir || ''}_${tiltDir || ''}_${panSpeed}_${tiltSpeed}`;
-            
-            // Only send if command changed
+
+            // Only send if command changed — fire immediately, no throttle
             if (lastCommandRef.current !== commandKey) {
                 lastCommandRef.current = commandKey;
-                
-                // Throttle commands to avoid overwhelming the backend
-                moveTimeoutRef.current = setTimeout(() => {
-                    if (onMove) {
-                        // Send a single command with both pan and tilt speeds
-                        const moveData = {};
-                        if (panDir) {
-                            moveData.direction = panDir;
-                            moveData.pan_speed = panSpeed;
-                        }
-                        if (tiltDir) {
-                            moveData.direction = tiltDir;
-                            moveData.tilt_speed = tiltSpeed;
-                        }
-                        // For diagonal: send as combined pantilt
-                        if (panDir && tiltDir) {
-                            moveData.direction = 'pantilt';
-                            moveData.pan_direction = panDir;
-                            moveData.tilt_direction = tiltDir;
-                        }
-                        onMove(moveData);
+                isMovingRef.current = true;
+
+                if (onMove) {
+                    const moveData = {};
+                    if (panDir) {
+                        moveData.direction = panDir;
+                        moveData.pan_speed = panSpeed;
                     }
-                }, 100); // Throttle to 100ms
+                    if (tiltDir) {
+                        moveData.direction = tiltDir;
+                        moveData.tilt_speed = tiltSpeed;
+                    }
+                    // For diagonal: send as combined pantilt
+                    if (panDir && tiltDir) {
+                        moveData.direction = 'pantilt';
+                        moveData.pan_direction = panDir;
+                        moveData.tilt_direction = tiltDir;
+                    }
+                    onMove(moveData);
+                }
             }
         } else {
+            // In dead zone while finger still on joystick — just clear command key
+            // so next movement outside dead zone will trigger a fresh command.
+            // Do NOT send stop here (finger is still down).
             lastCommandRef.current = null;
-            if (onStop) onStop();
         }
     };
 
@@ -134,6 +145,12 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
             window.removeEventListener('touchend', handleTouchEnd);
         };
     }, [isActive]);
+
+    React.useEffect(() => {
+        return () => {
+            if (stopTimeoutRef.current) clearTimeout(stopTimeoutRef.current);
+        };
+    }, []);
 
     const joystickX = position.x * 40;
     const joystickY = position.y * 40;
