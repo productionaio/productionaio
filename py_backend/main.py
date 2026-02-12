@@ -96,8 +96,11 @@ def dispatch_command(cmd_type, data):
         speed = data.get('speed', 5)
         pan_speed = data.get('pan_speed')
         tilt_speed = data.get('tilt_speed')
+        pan_direction = data.get('pan_direction')
+        tilt_direction = data.get('tilt_direction')
         print(f"📹 PTZ Move: Camera {camera_id} -> {direction} at speed {speed}")
-        success = send_visca_command(camera_id, direction, speed, pan_speed, tilt_speed)
+        success = send_visca_command(camera_id, direction, speed, pan_speed, tilt_speed,
+                                     pan_direction=pan_direction, tilt_direction=tilt_direction)
         response["message"] = f"PTZ moved {direction}"
         response["success"] = success
 

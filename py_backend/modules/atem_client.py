@@ -131,25 +131,27 @@ def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
     global _atem_clients
 
     try:
-        with _atem_lock:
-            if _should_use_sim(atem_ip):
+        if _should_use_sim(atem_ip):
+            with _atem_lock:
                 switcher = AtemSimulator(name=f"{atem_id}-sim")
                 switcher.connect()
                 _atem_clients[atem_id] = switcher
-                print(f"  ✅ ATEM Simulator connected for {atem_id} ({atem_ip})")
-                return True
-
-            if ATEMMax is None:
-                raise RuntimeError("PyATEMMax is not available — pip install PyATEMMax")
-
-            switcher = ATEMMax()
-            switcher.connect(atem_ip)
-            # Wait up to 5 seconds for the connection handshake
-            if not switcher.waitForConnection(infinite=False):
-                raise RuntimeError(f"ATEM at {atem_ip} did not respond within timeout")
-            _atem_clients[atem_id] = switcher
-            print(f"  ✅ ATEM Connected to {atem_id} at {atem_ip}")
+            print(f"  ✅ ATEM Simulator connected for {atem_id} ({atem_ip})")
             return True
+
+        if ATEMMax is None:
+            raise RuntimeError("PyATEMMax is not available — pip install PyATEMMax")
+
+        switcher = ATEMMax()
+        print(f"  📡 ATEM: Connecting to {atem_id} at {atem_ip} (15s timeout)...", flush=True)
+        switcher.connect(atem_ip, connTimeout=15)
+        # Wait outside the lock so other operations aren't blocked
+        if not switcher.waitForConnection(infinite=False):
+            raise RuntimeError(f"ATEM at {atem_ip} did not respond within 15s")
+        with _atem_lock:
+            _atem_clients[atem_id] = switcher
+        print(f"  ✅ ATEM Connected to {atem_id} at {atem_ip}")
+        return True
     except Exception as e:
         print(f"  ❌ ATEM Connection failed for {atem_id}: {e}")
         return False

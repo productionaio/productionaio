@@ -82,20 +82,24 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
                 
                 // Throttle commands to avoid overwhelming the backend
                 moveTimeoutRef.current = setTimeout(() => {
-                    if (panDir && tiltDir) {
-                        // Send both pan and tilt simultaneously
-                        if (onMove) {
-                            // Send pan command
-                            onMove({ direction: panDir, pan_speed: panSpeed });
-                            // Send tilt command shortly after
-                            setTimeout(() => {
-                                if (onMove) onMove({ direction: tiltDir, tilt_speed: tiltSpeed });
-                            }, 50);
+                    if (onMove) {
+                        // Send a single command with both pan and tilt speeds
+                        const moveData = {};
+                        if (panDir) {
+                            moveData.direction = panDir;
+                            moveData.pan_speed = panSpeed;
                         }
-                    } else if (panDir) {
-                        if (onMove) onMove({ direction: panDir, pan_speed: panSpeed });
-                    } else if (tiltDir) {
-                        if (onMove) onMove({ direction: tiltDir, tilt_speed: tiltSpeed });
+                        if (tiltDir) {
+                            moveData.direction = tiltDir;
+                            moveData.tilt_speed = tiltSpeed;
+                        }
+                        // For diagonal: send as combined pantilt
+                        if (panDir && tiltDir) {
+                            moveData.direction = 'pantilt';
+                            moveData.pan_direction = panDir;
+                            moveData.tilt_direction = tiltDir;
+                        }
+                        onMove(moveData);
                     }
                 }, 100); // Throttle to 100ms
             }
