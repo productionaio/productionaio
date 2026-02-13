@@ -16,7 +16,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
         mixer_ip: '',
         mixer_port: 10023,
         mixer_type: 'behringer',
-        cameras: [{ id: 'cam1', ip: '', port: 52381 }],
+        cameras: [{ id: 'cam1', ip: '', port: 52381, rtsp_url: '', atem_input: '' }],
         atem_ip: '',
         atem_id: 'atem1'
     });
@@ -53,7 +53,11 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
             mixer_ip: profile.mixer_ip || '',
             mixer_port: profile.mixer_port || MIXER_DEFAULTS[mtype]?.port || 10023,
             mixer_type: mtype,
-            cameras: profile.cameras || [{ id: 'cam1', ip: '', port: 52381 }],
+            cameras: (profile.cameras || [{ id: 'cam1', ip: '', port: 52381 }]).map(c => ({
+                ...c,
+                rtsp_url: c.rtsp_url || '',
+                atem_input: c.atem_input || ''
+            })),
             atem_ip: profile.atem_ip || '',
             atem_id: profile.atem_id || 'atem1'
         });
@@ -87,7 +91,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const addCamera = () => {
         setFormData(prev => ({
             ...prev,
-            cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381 }]
+            cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381, rtsp_url: '', atem_input: '' }]
         }));
     };
 
@@ -162,8 +166,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
             mixer_port: 9000,
             mixer_type: 'behringer',
             cameras: [
-                { id: 'cam1', ip: 'SIM', port: 52381 },
-                { id: 'cam2', ip: 'SIM', port: 52381 }
+                { id: 'cam1', ip: 'SIM', port: 52381, rtsp_url: '', atem_input: 1 },
+                { id: 'cam2', ip: 'SIM', port: 52381, rtsp_url: '', atem_input: 2 }
             ],
             atem_ip: 'SIM',
             atem_id: 'atem1',
@@ -313,28 +317,50 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                                     <button className="btn-add" onClick={addCamera} type="button">Add</button>
                                 </div>
                                 {formData.cameras.map((camera, idx) => (
-                                    <div key={idx} className="camera-input-group">
-                                        <input
-                                            type="text"
-                                            placeholder="ID"
-                                            value={camera.id}
-                                            onChange={(e) => handleCameraChange(idx, 'id', e.target.value)}
-                                        />
-                                        <input
-                                            type="text"
-                                            placeholder="IP"
-                                            value={camera.ip}
-                                            onChange={(e) => handleCameraChange(idx, 'ip', e.target.value)}
-                                        />
-                                        <input
-                                            type="number"
-                                            placeholder="Port"
-                                            value={camera.port}
-                                            onChange={(e) => handleCameraChange(idx, 'port', parseInt(e.target.value))}
-                                        />
-                                        {formData.cameras.length > 1 && (
-                                            <button className="btn-remove" onClick={() => removeCamera(idx)} type="button">×</button>
-                                        )}
+                                    <div key={idx} className="camera-entry">
+                                        <div className="camera-input-group">
+                                            <input
+                                                type="text"
+                                                placeholder="ID"
+                                                value={camera.id}
+                                                onChange={(e) => handleCameraChange(idx, 'id', e.target.value)}
+                                            />
+                                            <input
+                                                type="text"
+                                                placeholder="VISCA IP"
+                                                value={camera.ip}
+                                                onChange={(e) => handleCameraChange(idx, 'ip', e.target.value)}
+                                            />
+                                            <input
+                                                type="number"
+                                                placeholder="Port"
+                                                value={camera.port}
+                                                onChange={(e) => handleCameraChange(idx, 'port', parseInt(e.target.value))}
+                                                className="camera-port-input"
+                                            />
+                                            <input
+                                                type="number"
+                                                placeholder="ATEM In"
+                                                value={camera.atem_input}
+                                                onChange={(e) => handleCameraChange(idx, 'atem_input', e.target.value ? parseInt(e.target.value) : '')}
+                                                min="1"
+                                                max="8"
+                                                className="camera-atem-input"
+                                                title="ATEM input number (1-8) this camera is connected to"
+                                            />
+                                            {formData.cameras.length > 1 && (
+                                                <button className="btn-remove" onClick={() => removeCamera(idx)} type="button">×</button>
+                                            )}
+                                        </div>
+                                        <div className="camera-stream-row">
+                                            <input
+                                                type="text"
+                                                placeholder={camera.ip ? `rtsp://${camera.ip}:554/stream1` : 'RTSP URL'}
+                                                value={camera.rtsp_url}
+                                                onChange={(e) => handleCameraChange(idx, 'rtsp_url', e.target.value)}
+                                                className="camera-rtsp-input"
+                                            />
+                                        </div>
                                     </div>
                                 ))}
                             </div>

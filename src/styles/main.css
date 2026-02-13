@@ -386,6 +386,28 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   border-color: var(--water);
 }
 
+/* Tally borders */
+.mv-tally-pgm .mv-feed,
+.mv-tally-pgm.mv-feed { border-color: rgba(255, 40, 40, 0.6) !important; box-shadow: 0 0 8px rgba(255, 40, 40, 0.15); }
+.mv-tally-pvw .mv-feed,
+.mv-tally-pvw.mv-feed { border-color: rgba(0, 200, 0, 0.5) !important; box-shadow: 0 0 8px rgba(0, 200, 0, 0.1); }
+.mv-tally-pgm .mv-label { color: #ff4444 !important; }
+.mv-tally-pvw .mv-label.src { color: #00cc44 !important; }
+
+.mv-input-num {
+  margin-left: 4px; font-size: 8px; opacity: 0.5;
+  background: rgba(255,255,255,0.06); padding: 1px 3px;
+  border-radius: 2px;
+}
+
+/* VideoPlayer inside multiview tiles */
+.mv-feed .video-player { width: 100%; height: 100%; }
+.mv-feed .video-container { width: 100%; height: 100%; }
+.mv-feed .video-element { width: 100%; height: 100%; object-fit: cover; }
+.mv-feed .video-label { display: none; }
+.mv-feed .video-status { display: none; }
+.mv-feed .video-placeholder { position: absolute; inset: 0; }
+
 .mv-placeholder { text-align: center; padding: 8px; }
 .mv-icon {
   font-size: 9px; font-weight: 700;
@@ -891,10 +913,12 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .section-header { display: flex; justify-content: space-between; align-items: center; margin: 10px 0 8px; }
 .section-header h4 { color: var(--text-muted); font-size: 9px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
 
+.camera-entry { margin-bottom: 8px; }
+
 .camera-input-group {
   display: grid;
-  grid-template-columns: 1fr 2fr 1fr auto;
-  gap: 6px; margin-bottom: 6px; align-items: center;
+  grid-template-columns: 60px 1fr 60px 50px auto;
+  gap: 6px; align-items: center;
 }
 
 .camera-input-group input {
@@ -902,6 +926,21 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   border-radius: var(--radius); color: var(--text);
   background: var(--void); font-size: 12px;
 }
+
+.camera-atem-input { text-align: center; }
+
+.camera-stream-row {
+  margin-top: 4px;
+}
+
+.camera-rtsp-input {
+  width: 100%;
+  padding: 6px 8px; border: 1px solid var(--metal-border);
+  border-radius: var(--radius); color: var(--text);
+  background: var(--void); font-size: 11px;
+}
+
+.camera-rtsp-input::placeholder { color: var(--text-dim); font-style: italic; }
 
 .btn-remove {
   width: 30px; height: 30px;
@@ -985,7 +1024,8 @@ select option { background: var(--void); color: var(--text); }
   box-shadow: 0 0 8px rgba(0, 200, 0, 0.1);
 }
 
-.atem-transitions { display: flex; flex-direction: column; gap: 8px; }
+.atem-transitions { display: flex; gap: 10px; align-items: stretch; }
+.atem-transition-left { flex: 1; display: flex; flex-direction: column; gap: 8px; }
 .atem-transition-controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 
 .atem-btn-cut,
@@ -1036,6 +1076,77 @@ select option { background: var(--void); color: var(--text); }
 }
 
 .atem-rate-value { font-size: 11px; color: var(--text-muted); font-weight: 700; width: 36px; text-align: right; font-family: 'SF Mono', 'Fira Code', monospace; }
+
+/* ATEM T-bar */
+.atem-tbar-container {
+  display: flex; flex-direction: column; align-items: center;
+  gap: 4px; width: 32px;
+}
+
+.atem-tbar-label {
+  font-size: 8px; font-weight: 700; color: var(--text-dim);
+  letter-spacing: 0.1em;
+}
+
+.atem-tbar {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  -webkit-appearance: none;
+  width: 100%; height: 80px;
+  background: var(--raised);
+  border-radius: 999px;
+  outline: none;
+}
+
+.atem-tbar::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 28px; height: 10px;
+  border-radius: 3px;
+  background: var(--text-dim);
+  cursor: grab;
+  border: 1px solid var(--metal-border);
+}
+
+.atem-tbar.active::-webkit-slider-thumb {
+  background: var(--water);
+  box-shadow: 0 0 8px rgba(0, 170, 255, 0.3);
+}
+
+.atem-tbar::-moz-range-thumb {
+  width: 28px; height: 10px;
+  border-radius: 3px;
+  background: var(--text-dim);
+  cursor: grab; border: 1px solid var(--metal-border);
+}
+
+.atem-tbar.active::-moz-range-thumb {
+  background: var(--water);
+  box-shadow: 0 0 8px rgba(0, 170, 255, 0.3);
+}
+
+/* ATEM header controls */
+.atem-header-controls { display: flex; align-items: center; gap: 10px; }
+
+.atem-toggle {
+  display: flex; align-items: center; gap: 4px;
+  cursor: pointer; font-size: 10px; color: var(--text-muted);
+}
+
+.atem-toggle input[type="checkbox"] {
+  width: 12px; height: 12px; accent-color: var(--water);
+}
+
+.atem-toggle-label { font-weight: 600; letter-spacing: 0.05em; }
+
+/* ATEM button source labels */
+.atem-input-btn { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.atem-btn-num { font-size: 12px; font-weight: 700; }
+.atem-btn-label {
+  font-size: 7px; font-weight: 600; letter-spacing: 0.05em;
+  text-transform: uppercase; opacity: 0.7;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 100%;
+}
 
 /* ────────────────────── Scenes ────────────────────── */
 

@@ -112,6 +112,7 @@ function App() {
         selectedChannels: [1, 2, 3, 4, 5, 6, 7, 8],
         channelNames: {} // { channel: name }
     });
+    const [atemState, setAtemState] = React.useState(null); // { mes: { "0": { program, preview } } }
     const [knobPage, setKnobPage] = React.useState(0);
     const [deviceStatus, setDeviceStatus] = React.useState({
         mixer: null,   // { status: 'connected'|'reconnecting'|'disconnected', ip, sim, message }
@@ -431,6 +432,43 @@ function App() {
         };
     }, []);
 
+    // Build source map from camera configs: [{ atem_input, id, label }, ...]
+    const sourceMap = React.useMemo(() => {
+        return cameras.map(c => ({
+            atem_input: c.atem_input || null,
+            id: c.id,
+            label: c.id,
+            rtsp_url: c.rtsp_url || ''
+        })).filter(s => s.atem_input);
+    }, [cameras]);
+
+    // Poll ATEM state when connected
+    React.useEffect(() => {
+        if (!connectedChurch?.atem_ip) return;
+        const atemId = connectedChurch.atem_id || 'atem1';
+
+        const poll = () => {
+            handleCommand('QUERY_ATEM_STATE', { atem_id: atemId }).then(resp => {
+                if (resp?.status === 'ok' && resp.atem_state) {
+                    setAtemState(resp.atem_state);
+                }
+            }).catch(() => {});
+        };
+
+        poll(); // initial
+        const interval = setInterval(poll, 2000);
+        return () => clearInterval(interval);
+    }, [connectedChurch?.atem_ip, connectedChurch?.atem_id]);
+
+    // Helper: find which camera is on a given ATEM input
+    const cameraForInput = (inputNum) => {
+        const mapping = sourceMap.find(s => s.atem_input === inputNum);
+        return mapping ? cameras.find(c => c.id === mapping.id) : null;
+    };
+
+    const currentProgram = atemState?.mes?.['0']?.program;
+    const currentPreview = atemState?.mes?.['0']?.preview;
+
     // Keyboard Shortcuts
     React.useEffect(() => {
         const handleKeyDown = (e) => {
@@ -455,18 +493,47 @@ function App() {
                 setIsModalOpen(false);
             }
             
-            // Number keys 1-8: Quick fader control (when connected)
+            // Skip shortcuts when typing in an input/select/textarea
+            const tag = document.activeElement?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+            // Number keys 1-8: ATEM preview (or fader focus if no ATEM)
             if (connectedChurch && e.key >= '1' && e.key <= '8' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-                const channel = parseInt(e.key);
-                // Focus the fader (could be enhanced to actually control it)
-                const faderElement = document.querySelector(`[data-channel="${channel}"]`);
-                if (faderElement) {
-                    faderElement.focus();
+                const num = parseInt(e.key);
+                if (connectedChurch.atem_ip) {
+                    e.preventDefault();
+                    if (e.shiftKey) {
+                        // Shift+1-8: direct program (rarely used, but available)
+                        handleATEMCommand(connectedChurch.atem_id || 'atem1', {
+                            command: 'program', input: num, me: 0, flip_flop: false
+                        });
+                    } else {
+                        // 1-8: set preview
+                        handleATEMCommand(connectedChurch.atem_id || 'atem1', {
+                            command: 'preview', input: num, me: 0
+                        });
+                    }
                 }
             }
-            
+
+            // Space: CUT
+            if (e.key === ' ' && connectedChurch?.atem_ip && !e.metaKey && !e.ctrlKey) {
+                e.preventDefault();
+                handleATEMCommand(connectedChurch.atem_id || 'atem1', {
+                    command: 'cut', me: 0, flip_flop: true
+                });
+            }
+
+            // Enter: AUTO
+            if (e.key === 'Enter' && connectedChurch?.atem_ip && !e.metaKey && !e.ctrlKey) {
+                e.preventDefault();
+                handleATEMCommand(connectedChurch.atem_id || 'atem1', {
+                    command: 'auto', me: 0, flip_flop: true
+                });
+            }
+
             // Arrow keys for PTZ control (when connected and camera selected)
-            if (connectedChurch && selectedCamera && !e.metaKey && !e.ctrlKey && !e.altKey) {
+            if (connectedChurch && selectedCamera && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
                 let direction = null;
                 if (e.key === 'ArrowLeft') {
                     direction = 'left';
@@ -477,11 +544,10 @@ function App() {
                 } else if (e.key === 'ArrowDown') {
                     direction = 'down';
                 }
-                
+
                 if (direction) {
                     e.preventDefault();
                     handlePTZMove(selectedCamera, { direction, speed: 5 });
-                    // Stop after a short delay
                     setTimeout(() => {
                         handlePTZStop(selectedCamera);
                     }, 200);
@@ -549,14 +615,20 @@ function App() {
                             <h2>Multiview</h2>
                             <div className="multiview-grid">
                                 <div className="multiview-program">
-                                    <div className="mv-label pgm">PGM</div>
-                                    <div className="mv-feed mv-feed-large">
-                                        {connectedChurch ? (
-                                            <div className="mv-placeholder">
-                                                <div className="mv-icon">PROGRAM</div>
-                                                <div className="mv-sub">ATEM Output</div>
-                                            </div>
-                                        ) : (
+                                    <div className="mv-label pgm">PGM{currentProgram ? ` — ${currentProgram}` : ''}</div>
+                                    <div className="mv-feed mv-feed-large mv-tally-pgm">
+                                        {connectedChurch ? (() => {
+                                            const pgmCam = currentProgram ? cameraForInput(currentProgram) : null;
+                                            const pgmUrl = pgmCam?.rtsp_url;
+                                            return pgmUrl ? (
+                                                <VideoPlayer streamUrl={pgmUrl} label="Program" cameraId={pgmCam.id} />
+                                            ) : (
+                                                <div className="mv-placeholder">
+                                                    <div className="mv-icon">{currentProgram ? `INPUT ${currentProgram}` : 'PROGRAM'}</div>
+                                                    <div className="mv-sub">{pgmCam ? pgmCam.id : 'ATEM Output'}</div>
+                                                </div>
+                                            );
+                                        })() : (
                                             <div className="mv-placeholder">
                                                 <div className="mv-icon">NO SIGNAL</div>
                                             </div>
@@ -565,17 +637,38 @@ function App() {
                                 </div>
                                 <div className="multiview-sources">
                                     {connectedChurch ? (
-                                        cameras.map((camera, idx) => (
-                                            <div key={idx} className={`mv-source ${selectedCamera === camera.id ? 'selected' : ''}`}
-                                                onClick={() => setSelectedCamera(camera.id)}>
-                                                <div className="mv-label src">{camera.id.toUpperCase()}</div>
-                                                <div className="mv-feed">
-                                                    <div className="mv-placeholder">
-                                                        <div className="mv-icon">CAM {idx + 1}</div>
+                                        cameras.map((camera, idx) => {
+                                            const isOnProgram = camera.atem_input && camera.atem_input === currentProgram;
+                                            const isOnPreview = camera.atem_input && camera.atem_input === currentPreview;
+                                            const tallyClass = isOnProgram ? 'mv-tally-pgm' : isOnPreview ? 'mv-tally-pvw' : '';
+                                            return (
+                                                <div key={idx}
+                                                    className={`mv-source ${selectedCamera === camera.id ? 'selected' : ''} ${tallyClass}`}
+                                                    onClick={() => {
+                                                        setSelectedCamera(camera.id);
+                                                        // Click camera tile → set ATEM preview
+                                                        if (camera.atem_input && connectedChurch?.atem_ip) {
+                                                            handleATEMCommand(connectedChurch.atem_id || 'atem1', {
+                                                                command: 'preview', input: camera.atem_input, me: 0
+                                                            });
+                                                        }
+                                                    }}>
+                                                    <div className="mv-label src">
+                                                        {camera.id.toUpperCase()}
+                                                        {camera.atem_input ? <span className="mv-input-num">{camera.atem_input}</span> : null}
+                                                    </div>
+                                                    <div className="mv-feed">
+                                                        {camera.rtsp_url ? (
+                                                            <VideoPlayer streamUrl={camera.rtsp_url} label={camera.id} cameraId={camera.id} />
+                                                        ) : (
+                                                            <div className="mv-placeholder">
+                                                                <div className="mv-icon">CAM {idx + 1}</div>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </div>
-                                            </div>
-                                        ))
+                                            );
+                                        })
                                     ) : (
                                         <>
                                             <div className="mv-source">
@@ -588,12 +681,24 @@ function App() {
                                             </div>
                                         </>
                                     )}
-                                    <div className="mv-source">
-                                        <div className="mv-label pvw">PVW</div>
+                                    <div className={`mv-source ${currentPreview ? 'mv-tally-pvw' : ''}`}>
+                                        <div className="mv-label pvw">PVW{currentPreview ? ` — ${currentPreview}` : ''}</div>
                                         <div className="mv-feed">
-                                            <div className="mv-placeholder">
-                                                <div className="mv-icon">PREVIEW</div>
-                                            </div>
+                                            {connectedChurch ? (() => {
+                                                const pvwCam = currentPreview ? cameraForInput(currentPreview) : null;
+                                                const pvwUrl = pvwCam?.rtsp_url;
+                                                return pvwUrl ? (
+                                                    <VideoPlayer streamUrl={pvwUrl} label="Preview" cameraId={pvwCam.id} />
+                                                ) : (
+                                                    <div className="mv-placeholder">
+                                                        <div className="mv-icon">{currentPreview ? `INPUT ${currentPreview}` : 'PREVIEW'}</div>
+                                                    </div>
+                                                );
+                                            })() : (
+                                                <div className="mv-placeholder">
+                                                    <div className="mv-icon">PREVIEW</div>
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
                                 </div>
@@ -635,6 +740,8 @@ function App() {
                                     atemId={connectedChurch.atem_id || 'atem1'}
                                     connected={true}
                                     onCommand={(cmd) => handleATEMCommand(connectedChurch.atem_id || 'atem1', cmd)}
+                                    sourceMap={sourceMap}
+                                    atemState={atemState}
                                 />
                             </section>
                         )}

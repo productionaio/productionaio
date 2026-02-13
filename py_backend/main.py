@@ -20,6 +20,7 @@ try:
     from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
+    from modules.stream_server import start_stream_server, stop_stream_server, add_stream, is_running as stream_server_running
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -178,6 +179,23 @@ def dispatch_command(cmd_type, data):
                 visca_successes[cam_id] = None  # null = not configured (vs False = failed)
                 print(f"  ⏭️  Camera {cam_id}: IP blank — skipping")
 
+        # Register camera RTSP streams with go2rtc
+        any_streams = False
+        for camera in cameras:
+            rtsp_url = (camera.get('rtsp_url') or '').strip()
+            if rtsp_url:
+                any_streams = True
+
+        if any_streams:
+            if not stream_server_running():
+                start_stream_server()
+            for camera in cameras:
+                cam_id = camera.get('id', '')
+                rtsp_url = (camera.get('rtsp_url') or '').strip()
+                if rtsp_url and cam_id:
+                    add_stream(cam_id, rtsp_url)
+                    print(f"  📹 Stream registered: {cam_id} -> {rtsp_url}")
+
         atem_ip = data.get('atem_ip', '').strip()
         atem_id = data.get('atem_id', 'atem1')
         atem_success = False
@@ -215,6 +233,7 @@ def dispatch_command(cmd_type, data):
         disconnect_sq()
         disconnect_visca()
         disconnect_atem()
+        stop_stream_server()
         response["message"] = "Disconnected"
         update_state("connected", False)
         update_state("church_name", None)

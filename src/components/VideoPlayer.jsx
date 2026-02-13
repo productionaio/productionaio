@@ -1,103 +1,147 @@
-function VideoPlayer({ streamUrl, label, cameraId }) {
+function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
     const videoRef = React.useRef(null);
     const peerConnectionRef = React.useRef(null);
     const [isConnected, setIsConnected] = React.useState(false);
     const [error, setError] = React.useState(null);
     const [connectionStatus, setConnectionStatus] = React.useState('disconnected');
+    const retryTimerRef = React.useRef(null);
+    const mountedRef = React.useRef(true);
+
+    const port = go2rtcPort || 1984;
 
     React.useEffect(() => {
+        mountedRef.current = true;
         if (!streamUrl || !videoRef.current) return;
 
         const video = videoRef.current;
-        let pc = null;
 
-        const setupWebRTC = async () => {
-            try {
-                setConnectionStatus('connecting');
-                setError(null);
-
-                // Check if streamUrl is a WebRTC URL (starts with webrtc:// or ws://)
-                if (streamUrl.startsWith('webrtc://') || streamUrl.startsWith('ws://') || streamUrl.startsWith('wss://')) {
-                    // WebRTC connection via signaling server
-                    pc = new RTCPeerConnection({
-                        iceServers: [
-                            { urls: 'stun:stun.l.google.com:19302' },
-                            { urls: 'stun:stun1.l.google.com:19302' }
-                        ]
-                    });
-
-                    pc.ontrack = (event) => {
-                        if (videoRef.current) {
-                            videoRef.current.srcObject = event.streams[0];
-                            setIsConnected(true);
-                            setConnectionStatus('connected');
-                        }
-                    };
-
-                    pc.oniceconnectionstatechange = () => {
-                        const state = pc.iceConnectionState;
-                        setConnectionStatus(state);
-                        if (state === 'connected' || state === 'completed') {
-                            setIsConnected(true);
-                        } else if (state === 'failed' || state === 'disconnected') {
-                            setIsConnected(false);
-                            setError('Connection lost');
-                        }
-                    };
-
-                    // Create offer and connect (simplified - would need signaling server in production)
-                    const offer = await pc.createOffer();
-                    await pc.setLocalDescription(offer);
-                    
-                    // In production, send offer to signaling server and receive answer
-                    // For now, we'll show a placeholder
-                    console.log('WebRTC offer created, signaling required');
-                    setError('WebRTC signaling not implemented - requires signaling server');
-                } else if (streamUrl.startsWith('rtsp://')) {
-                    // RTSP streams need to be converted to WebRTC or HLS by a gateway
-                    // For now, show placeholder
-                    setError('RTSP streams require a gateway (WebRTC or HLS conversion)');
-                } else if (streamUrl.startsWith('http://') || streamUrl.startsWith('https://')) {
-                    // Direct HTTP/HTTPS video stream (HLS, DASH, etc.)
-                    video.src = streamUrl;
-                    video.addEventListener('loadedmetadata', () => {
-                        setIsConnected(true);
-                        setConnectionStatus('connected');
-                    });
-                    video.addEventListener('error', () => {
-                        setError('Failed to load video stream');
-                        setConnectionStatus('failed');
-                    });
-                } else {
-                    // Placeholder for other protocols
-                    video.style.backgroundColor = '#1a1a1a';
-                    setError('Unsupported stream protocol');
-                }
-
-                peerConnectionRef.current = pc;
-            } catch (err) {
-                console.error('WebRTC setup error:', err);
-                setError(err.message);
-                setConnectionStatus('failed');
-                setIsConnected(false);
+        const cleanup = () => {
+            if (retryTimerRef.current) {
+                clearTimeout(retryTimerRef.current);
+                retryTimerRef.current = null;
             }
-        };
-
-        setupWebRTC();
-
-        return () => {
             if (peerConnectionRef.current) {
                 peerConnectionRef.current.close();
                 peerConnectionRef.current = null;
             }
-            if (videoRef.current && videoRef.current.srcObject) {
-                videoRef.current.srcObject.getTracks().forEach(track => track.stop());
-                videoRef.current.srcObject = null;
+            if (video.srcObject) {
+                video.srcObject.getTracks().forEach(track => track.stop());
+                video.srcObject = null;
             }
+        };
+
+        const connectWebRTC = async (srcId) => {
+            cleanup();
+            if (!mountedRef.current) return;
+
+            try {
+                setConnectionStatus('connecting');
+                setError(null);
+
+                const pc = new RTCPeerConnection({
+                    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+                });
+                peerConnectionRef.current = pc;
+
+                pc.addTransceiver('video', { direction: 'recvonly' });
+                pc.addTransceiver('audio', { direction: 'recvonly' });
+
+                pc.ontrack = (event) => {
+                    if (mountedRef.current && videoRef.current && event.streams[0]) {
+                        videoRef.current.srcObject = event.streams[0];
+                        setIsConnected(true);
+                        setConnectionStatus('connected');
+                    }
+                };
+
+                pc.oniceconnectionstatechange = () => {
+                    if (!mountedRef.current) return;
+                    const state = pc.iceConnectionState;
+                    setConnectionStatus(state);
+                    if (state === 'connected' || state === 'completed') {
+                        setIsConnected(true);
+                    } else if (state === 'failed' || state === 'disconnected') {
+                        setIsConnected(false);
+                        // Auto-retry after 3s
+                        retryTimerRef.current = setTimeout(() => {
+                            if (mountedRef.current) connectWebRTC(srcId);
+                        }, 3000);
+                    }
+                };
+
+                const offer = await pc.createOffer();
+                await pc.setLocalDescription(offer);
+
+                // go2rtc WebRTC signaling: POST SDP offer, get SDP answer
+                const signalingUrl = `http://localhost:${port}/api/webrtc?src=${encodeURIComponent(srcId)}`;
+                const resp = await fetch(signalingUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/sdp' },
+                    body: pc.localDescription.sdp
+                });
+
+                if (!resp.ok) {
+                    throw new Error(`go2rtc signaling failed: ${resp.status}`);
+                }
+
+                const answerSdp = await resp.text();
+                await pc.setRemoteDescription(new RTCSessionDescription({
+                    type: 'answer',
+                    sdp: answerSdp
+                }));
+
+            } catch (err) {
+                if (!mountedRef.current) return;
+                console.error('WebRTC connect error:', err);
+                setError(err.message);
+                setConnectionStatus('failed');
+                setIsConnected(false);
+                // Retry after 5s on signaling failure (go2rtc might not be ready yet)
+                retryTimerRef.current = setTimeout(() => {
+                    if (mountedRef.current) connectWebRTC(srcId);
+                }, 5000);
+            }
+        };
+
+        const connectDirect = (url) => {
+            // Direct HTTP/HTTPS video stream (HLS, DASH)
+            video.src = url;
+            video.addEventListener('loadedmetadata', () => {
+                if (mountedRef.current) {
+                    setIsConnected(true);
+                    setConnectionStatus('connected');
+                }
+            });
+            video.addEventListener('error', () => {
+                if (mountedRef.current) {
+                    setError('Failed to load video stream');
+                    setConnectionStatus('failed');
+                }
+            });
+        };
+
+        // Determine stream type
+        if (streamUrl.startsWith('rtsp://') || streamUrl.startsWith('rtmp://')) {
+            // RTSP/RTMP: use go2rtc as WebRTC gateway.
+            // The camera_id (used as go2rtc source ID) should match what was
+            // registered via stream_server.add_stream(). If the streamUrl IS the
+            // camera ID (no protocol), use it directly as srcId.
+            const srcId = cameraId || streamUrl;
+            connectWebRTC(srcId);
+        } else if (streamUrl.startsWith('http://') || streamUrl.startsWith('https://')) {
+            connectDirect(streamUrl);
+        } else {
+            // Treat as a go2rtc source ID directly
+            connectWebRTC(streamUrl);
+        }
+
+        return () => {
+            mountedRef.current = false;
+            cleanup();
             setIsConnected(false);
             setConnectionStatus('disconnected');
         };
-    }, [streamUrl]);
+    }, [streamUrl, cameraId, port]);
 
     return (
         <div className="video-player">
@@ -113,9 +157,8 @@ function VideoPlayer({ streamUrl, label, cameraId }) {
                 {!isConnected && (
                     <div className="video-placeholder">
                         <div className="placeholder-content">
-                            <div className="placeholder-icon">NO VIDEO</div>
-                            <div className="placeholder-text">
-                                {streamUrl ? `Connecting to ${streamUrl}...` : 'No stream URL'}
+                            <div className="placeholder-icon">
+                                {connectionStatus === 'connecting' ? 'CONNECTING' : 'NO VIDEO'}
                             </div>
                             {error && <div className="placeholder-error">{error}</div>}
                         </div>
@@ -124,7 +167,7 @@ function VideoPlayer({ streamUrl, label, cameraId }) {
             </div>
             <div className="video-status">
                 <span className={`status-indicator ${isConnected ? 'connected' : 'disconnected'}`}>
-                    {isConnected ? '●' : '○'}
+                    {isConnected ? '\u25CF' : '\u25CB'}
                 </span>
                 <span className="status-text">
                     {isConnected ? 'Live' : connectionStatus === 'connecting' ? 'Connecting...' : 'Offline'}
