@@ -4,6 +4,7 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState }) {
     const [flipFlop, setFlipFlop] = React.useState(true);
     const [tBarPosition, setTBarPosition] = React.useState(0);
     const [tBarActive, setTBarActive] = React.useState(false);
+    const [tBarReversed, setTBarReversed] = React.useState(false);
     const fps = 30;
 
     // Derive program/preview from live ATEM state, fall back to local tracking
@@ -46,41 +47,36 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState }) {
         }
     };
 
-    const handleFade = () => {
+    const handleRateChange = (seconds) => {
+        const frames = Math.round(seconds * fps);
+        const clamped = Math.max(1, Math.min(250, frames));
+        setTransitionRate(clamped);
         if (onCommand) {
-            onCommand({ command: 'fade', me, rate: transitionRate, flip_flop: flipFlop });
+            onCommand({ command: 'set_rate', me, rate: clamped });
         }
     };
 
-    const handleRateChange = (newRate) => {
-        setTransitionRate(newRate);
-        if (onCommand) {
-            onCommand({ command: 'set_rate', me, rate: newRate });
-        }
-    };
-
-    // T-bar handlers
+    // T-bar handlers — flip-flop: drag 0→10000, then next time 10000→0
     const handleTBarChange = (e) => {
-        const pos = parseInt(e.target.value);
-        setTBarPosition(pos);
+        const raw = parseInt(e.target.value);
+        setTBarPosition(raw);
         setTBarActive(true);
+        // Map slider value to ATEM position based on direction
+        const atemPos = tBarReversed ? (10000 - raw) : raw;
         if (onCommand) {
-            onCommand({ command: 'transition_position', me, position: pos });
+            onCommand({ command: 'transition_position', me, position: atemPos });
         }
     };
 
     const handleTBarRelease = () => {
-        if (tBarPosition < 9500) {
-            // Snap back — abort transition
-            setTBarPosition(0);
-            if (onCommand) {
-                onCommand({ command: 'transition_position', me, position: 0 });
-            }
-        } else {
-            // Complete transition
-            setTBarPosition(0);
-        }
         setTBarActive(false);
+        const atemPos = tBarReversed ? (10000 - tBarPosition) : tBarPosition;
+        if (atemPos >= 9500) {
+            // Transition complete — flip direction, stay at end
+            setTBarPosition(tBarReversed ? 0 : 10000);
+            setTBarReversed(!tBarReversed);
+        }
+        // Otherwise stay where user left it (no snap-back)
     };
 
     const rateInSeconds = (transitionRate / fps).toFixed(1);
@@ -161,20 +157,19 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState }) {
                     <div className="atem-transition-controls">
                         <button className="atem-btn-cut" onClick={handleCut}>CUT</button>
                         <button className="atem-btn-auto" onClick={handleAuto}>AUTO</button>
-                        <button className="atem-btn-fade" onClick={handleFade}>FADE</button>
                     </div>
                     <div className="atem-rate-control">
                         <label>Rate:</label>
                         <input
-                            type="range"
-                            min="15"
-                            max="240"
-                            step="3"
-                            value={transitionRate}
-                            onChange={(e) => handleRateChange(parseInt(e.target.value))}
-                            className="atem-rate-slider"
+                            type="number"
+                            min="0.1"
+                            max="8"
+                            step="0.1"
+                            value={rateInSeconds}
+                            onChange={(e) => handleRateChange(parseFloat(e.target.value) || 1)}
+                            className="atem-rate-input"
                         />
-                        <span className="atem-rate-value">{rateInSeconds}s</span>
+                        <span className="atem-rate-unit">sec</span>
                     </div>
                 </div>
                 <div className="atem-tbar-container">

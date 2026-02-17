@@ -437,8 +437,7 @@ function App() {
         return cameras.map(c => ({
             atem_input: c.atem_input || null,
             id: c.id,
-            label: c.id,
-            rtsp_url: c.rtsp_url || ''
+            label: c.id
         })).filter(s => s.atem_input);
     }, [cameras]);
 
@@ -460,14 +459,6 @@ function App() {
         return () => clearInterval(interval);
     }, [connectedChurch?.atem_ip, connectedChurch?.atem_id]);
 
-    // Helper: find which camera is on a given ATEM input
-    const cameraForInput = (inputNum) => {
-        const mapping = sourceMap.find(s => s.atem_input === inputNum);
-        return mapping ? cameras.find(c => c.id === mapping.id) : null;
-    };
-
-    const currentProgram = atemState?.mes?.['0']?.program;
-    const currentPreview = atemState?.mes?.['0']?.preview;
 
     // Keyboard Shortcuts
     React.useEffect(() => {
@@ -613,78 +604,51 @@ function App() {
                     <div className="left-panel">
                         <section className="video-section">
                             <h2>Multiview</h2>
-                            <div className="multiview-grid-sdi">
-                                {/* Main: ATEM Multiview (largest tile) */}
-                                <div className="mv-tile mv-tile-multiview">
-                                    <div className="mv-label mvw">MULTIVIEW</div>
-                                    <div className="mv-feed mv-feed-multiview">
-                                        {connectedChurch ? (
-                                            <VideoPlayer streamUrl={`decklink://multiview`} label="ATEM Multiview" cameraId="decklink-multiview" />
-                                        ) : (
-                                            <div className="mv-placeholder"><div className="mv-icon">NO SIGNAL</div></div>
-                                        )}
-                                    </div>
+                            <div className="multiview-single">
+                                <div className="mv-feed mv-feed-full">
+                                    {connectedChurch ? (
+                                        <VideoPlayer streamUrl={`decklink://multiview`} label="ATEM Multiview" cameraId="decklink-multiview" />
+                                    ) : (
+                                        <div className="mv-placeholder"><div className="mv-icon">NO SIGNAL</div></div>
+                                    )}
                                 </div>
-
-                                {/* Program output */}
-                                <div className="mv-tile mv-tile-program">
-                                    <div className="mv-label pgm">PGM{currentProgram ? ` — ${currentProgram}` : ''}</div>
-                                    <div className="mv-feed mv-tally-pgm">
-                                        {connectedChurch ? (
-                                            <VideoPlayer streamUrl={`decklink://program`} label="Program" cameraId="decklink-program" />
-                                        ) : (
-                                            <div className="mv-placeholder"><div className="mv-icon">PROGRAM</div></div>
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* Camera ISOs from DeckLink */}
-                                {connectedChurch && cameras.map((camera, idx) => {
-                                    const isOnProgram = camera.atem_input && camera.atem_input === currentProgram;
-                                    const isOnPreview = camera.atem_input && camera.atem_input === currentPreview;
-                                    const tallyClass = isOnProgram ? 'mv-tally-pgm' : isOnPreview ? 'mv-tally-pvw' : '';
-                                    return (
-                                        <div key={idx}
-                                            className={`mv-tile mv-tile-iso ${selectedCamera === camera.id ? 'selected' : ''} ${tallyClass}`}
-                                            onClick={() => {
-                                                setSelectedCamera(camera.id);
-                                                if (camera.atem_input && connectedChurch?.atem_ip) {
-                                                    handleATEMCommand(connectedChurch.atem_id || 'atem1', {
-                                                        command: 'preview', input: camera.atem_input, me: 0
-                                                    });
-                                                }
-                                            }}>
-                                            <div className="mv-label src">
-                                                {camera.id.toUpperCase()}
-                                                {camera.atem_input ? <span className="mv-input-num">{camera.atem_input}</span> : null}
-                                            </div>
-                                            <div className="mv-feed">
-                                                <VideoPlayer streamUrl={`decklink://iso-${idx}`} label={camera.id} cameraId={`decklink-iso-${idx}`} />
-                                            </div>
-                                        </div>
-                                    );
-                                })}
                             </div>
                         </section>
 
                         <section className="ptz-section">
                             <h2>PTZ</h2>
-                            {connectedChurch ? (
-                                <div className="ptz-controls-compact">
-                                    {cameras.map((camera, idx) => (
-                                        <div key={idx} className="ptz-control-group">
-                                            <PTZJoystick
-                                                cameraId={camera.id}
-                                                onMove={(moveData) => handlePTZMove(camera.id, moveData)}
-                                                onStop={() => handlePTZStop(camera.id)}
-                                            />
-                                            <PTZPresets
-                                                cameraId={camera.id}
-                                                onRecall={handlePTZRecallPreset}
-                                                onStore={handlePTZStorePreset}
-                                            />
-                                        </div>
-                                    ))}
+                            {connectedChurch && cameras.length > 0 ? (
+                                <div className="ptz-tabbed">
+                                    <div className="ptz-tabs">
+                                        {cameras.map((camera) => (
+                                            <button
+                                                key={camera.id}
+                                                className={`ptz-tab ${selectedCamera === camera.id ? 'active' : ''}`}
+                                                onClick={() => setSelectedCamera(camera.id)}
+                                                type="button"
+                                            >
+                                                {camera.id}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    {(() => {
+                                        const cam = cameras.find(c => c.id === selectedCamera);
+                                        if (!cam) return null;
+                                        return (
+                                            <div className="ptz-active-control">
+                                                <PTZJoystick
+                                                    cameraId={cam.id}
+                                                    onMove={(moveData) => handlePTZMove(cam.id, moveData)}
+                                                    onStop={() => handlePTZStop(cam.id)}
+                                                />
+                                                <PTZPresets
+                                                    cameraId={cam.id}
+                                                    onRecall={handlePTZRecallPreset}
+                                                    onStore={handlePTZStorePreset}
+                                                />
+                                            </div>
+                                        );
+                                    })()}
                                 </div>
                             ) : (
                                 <div className="empty-state">

@@ -330,40 +330,18 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   gap: 4px;
 }
 
-/* SDI DeckLink multiview grid */
-.multiview-grid-sdi {
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  grid-template-rows: auto auto;
-  gap: 6px;
-  flex: 1;
-  min-height: 0;
+/* Single multiview (full DeckLink ATEM multiview) */
+.multiview-single { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.mv-feed-full {
+  flex: 1; min-height: 200px;
+  background: var(--void);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
-
-.mv-tile { display: flex; flex-direction: column; }
-
-.mv-tile-multiview {
-  grid-column: 1 / 2;
-  grid-row: 1 / 3;
-}
-.mv-tile-multiview .mv-feed { min-height: 180px; flex: 1; }
-
-.mv-tile-program .mv-feed { min-height: 70px; }
-
-.mv-tile-iso { cursor: pointer; transition: all 0.12s; }
-.mv-tile-iso:hover .mv-feed { border-color: var(--water-mid); }
-.mv-tile-iso.selected .mv-feed { border-color: var(--water); box-shadow: 0 0 8px rgba(0,170,255,0.1); }
-.mv-tile-iso.selected .mv-label.src { background: var(--water-faint); color: var(--glow); border-color: var(--water); }
-
-.mv-label.mvw {
-  background: rgba(0, 170, 255, 0.08);
-  color: var(--glow);
-  border: 1px solid rgba(0, 170, 255, 0.2);
-  border-bottom: none;
-  border-radius: var(--radius) var(--radius) 0 0;
-}
-
-.mv-feed-multiview { min-height: 180px; flex: 1; }
 
 .mv-label {
   padding: 3px 8px;
@@ -437,12 +415,12 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 }
 
 /* VideoPlayer inside multiview tiles */
-.mv-feed .video-player { width: 100%; height: 100%; }
-.mv-feed .video-container { width: 100%; height: 100%; }
-.mv-feed .video-element { width: 100%; height: 100%; object-fit: cover; }
-.mv-feed .video-label { display: none; }
-.mv-feed .video-status { display: none; }
-.mv-feed .video-placeholder { position: absolute; inset: 0; }
+.mv-feed .video-player, .mv-feed-full .video-player { width: 100%; height: 100%; }
+.mv-feed .video-container, .mv-feed-full .video-container { width: 100%; height: 100%; }
+.mv-feed .video-element, .mv-feed-full .video-element { width: 100%; height: 100%; object-fit: cover; }
+.mv-feed .video-label, .mv-feed-full .video-label { display: none; }
+.mv-feed .video-status, .mv-feed-full .video-status { display: none; }
+.mv-feed .video-placeholder, .mv-feed-full .video-placeholder { position: absolute; inset: 0; }
 
 .mv-placeholder { text-align: center; padding: 8px; }
 .mv-icon {
@@ -474,8 +452,38 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 
 /* ────────────────────── PTZ ────────────────────── */
 
-.ptz-controls-compact { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-.ptz-control-group { display: flex; flex-direction: column; gap: 6px; }
+.ptz-tabbed { display: flex; flex-direction: column; gap: 8px; }
+
+.ptz-tabs {
+  display: flex; gap: 4px;
+}
+
+.ptz-tab {
+  padding: 6px 14px;
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--text-muted);
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.12s;
+  background-image: var(--metal);
+}
+
+.ptz-tab:hover { border-color: var(--water-mid); color: var(--text); }
+
+.ptz-tab.active {
+  border-color: var(--water);
+  background: var(--water-faint);
+  color: var(--glow);
+  box-shadow: 0 0 6px rgba(0, 170, 255, 0.1);
+}
+
+.ptz-active-control {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+}
 
 .ptz-joystick-container {
   background: var(--surface);
@@ -1081,11 +1089,10 @@ select option { background: var(--void); color: var(--text); }
 
 .atem-transitions { display: flex; gap: 10px; align-items: stretch; }
 .atem-transition-left { flex: 1; display: flex; flex-direction: column; gap: 8px; }
-.atem-transition-controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.atem-transition-controls { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 
 .atem-btn-cut,
-.atem-btn-auto,
-.atem-btn-fade {
+.atem-btn-auto {
   padding: 8px;
   border-radius: var(--radius);
   border: 1px solid var(--metal-border);
@@ -1100,37 +1107,23 @@ select option { background: var(--void); color: var(--text); }
 
 .atem-btn-cut:hover { border-color: rgba(255, 40, 40, 0.4); color: #ff4444; background: rgba(255, 40, 40, 0.06); }
 .atem-btn-auto:hover { border-color: var(--water-mid); color: var(--glow); background: var(--water-faint); }
-.atem-btn-fade:hover { border-color: var(--water-mid); color: var(--glow); background: var(--water-faint); }
 
-.atem-rate-control { display: flex; align-items: center; gap: 8px; }
+.atem-rate-control { display: flex; align-items: center; gap: 6px; }
 .atem-rate-control label { font-size: 10px; color: var(--text-dim); font-weight: 700; }
 
-.atem-rate-slider {
-  flex: 1; height: 3px;
-  background: var(--raised);
-  border-radius: 999px;
-  outline: none;
-  -webkit-appearance: none;
+.atem-rate-input {
+  width: 52px; padding: 5px 6px;
+  background: var(--void);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  color: var(--text); font-size: 11px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  text-align: center;
 }
 
-.atem-rate-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 12px; height: 12px;
-  border-radius: 999px;
-  background: var(--water);
-  cursor: pointer;
-  box-shadow: 0 0 6px rgba(0, 170, 255, 0.3);
-}
+.atem-rate-input:focus { outline: none; border-color: var(--water-mid); box-shadow: var(--focus); }
 
-.atem-rate-slider::-moz-range-thumb {
-  width: 12px; height: 12px;
-  border-radius: 999px;
-  background: var(--water);
-  cursor: pointer; border: none;
-  box-shadow: 0 0 6px rgba(0, 170, 255, 0.3);
-}
-
-.atem-rate-value { font-size: 11px; color: var(--text-muted); font-weight: 700; width: 36px; text-align: right; font-family: 'SF Mono', 'Fira Code', monospace; }
+.atem-rate-unit { font-size: 10px; color: var(--text-dim); font-weight: 600; }
 
 /* ATEM T-bar */
 .atem-tbar-container {
