@@ -16,9 +16,19 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
         mixer_ip: '',
         mixer_port: 10023,
         mixer_type: 'behringer',
-        cameras: [{ id: 'cam1', ip: '', port: 52381, rtsp_url: '', atem_input: '' }],
+        cameras: [{ id: 'cam1', ip: '', port: 52381, atem_input: '' }],
         atem_ip: '',
-        atem_id: 'atem1'
+        atem_id: 'atem1',
+        decklink: {
+            enabled: false,
+            device: 'DeckLink Duo 2',
+            inputs: [
+                { index: 0, label: 'PTZ 1', type: 'camera_iso' },
+                { index: 1, label: 'PTZ 2', type: 'camera_iso' },
+                { index: 2, label: 'Multiview', type: 'multiview' },
+                { index: 3, label: 'Program', type: 'program' }
+            ]
+        }
     });
     const [loading, setLoading] = React.useState(false);
     const [showNetworkSelector, setShowNetworkSelector] = React.useState(false);
@@ -55,11 +65,20 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
             mixer_type: mtype,
             cameras: (profile.cameras || [{ id: 'cam1', ip: '', port: 52381 }]).map(c => ({
                 ...c,
-                rtsp_url: c.rtsp_url || '',
                 atem_input: c.atem_input || ''
             })),
             atem_ip: profile.atem_ip || '',
-            atem_id: profile.atem_id || 'atem1'
+            atem_id: profile.atem_id || 'atem1',
+            decklink: profile.decklink || {
+                enabled: false,
+                device: 'DeckLink Duo 2',
+                inputs: [
+                    { index: 0, label: 'PTZ 1', type: 'camera_iso' },
+                    { index: 1, label: 'PTZ 2', type: 'camera_iso' },
+                    { index: 2, label: 'Multiview', type: 'multiview' },
+                    { index: 3, label: 'Program', type: 'program' }
+                ]
+            }
         });
         if (profile.network_interface) {
             setSelectedNetworkInterface(profile.network_interface);
@@ -91,7 +110,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const addCamera = () => {
         setFormData(prev => ({
             ...prev,
-            cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381, rtsp_url: '', atem_input: '' }]
+            cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381, atem_input: '' }]
         }));
     };
 
@@ -166,8 +185,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
             mixer_port: 9000,
             mixer_type: 'behringer',
             cameras: [
-                { id: 'cam1', ip: 'SIM', port: 52381, rtsp_url: '', atem_input: 1 },
-                { id: 'cam2', ip: 'SIM', port: 52381, rtsp_url: '', atem_input: 2 }
+                { id: 'cam1', ip: 'SIM', port: 52381, atem_input: 1 },
+                { id: 'cam2', ip: 'SIM', port: 52381, atem_input: 2 }
             ],
             atem_ip: 'SIM',
             atem_id: 'atem1',
@@ -317,52 +336,115 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                                     <button className="btn-add" onClick={addCamera} type="button">Add</button>
                                 </div>
                                 {formData.cameras.map((camera, idx) => (
-                                    <div key={idx} className="camera-entry">
-                                        <div className="camera-input-group">
-                                            <input
-                                                type="text"
-                                                placeholder="ID"
-                                                value={camera.id}
-                                                onChange={(e) => handleCameraChange(idx, 'id', e.target.value)}
-                                            />
-                                            <input
-                                                type="text"
-                                                placeholder="VISCA IP"
-                                                value={camera.ip}
-                                                onChange={(e) => handleCameraChange(idx, 'ip', e.target.value)}
-                                            />
-                                            <input
-                                                type="number"
-                                                placeholder="Port"
-                                                value={camera.port}
-                                                onChange={(e) => handleCameraChange(idx, 'port', parseInt(e.target.value))}
-                                                className="camera-port-input"
-                                            />
-                                            <input
-                                                type="number"
-                                                placeholder="ATEM In"
-                                                value={camera.atem_input}
-                                                onChange={(e) => handleCameraChange(idx, 'atem_input', e.target.value ? parseInt(e.target.value) : '')}
-                                                min="1"
-                                                max="8"
-                                                className="camera-atem-input"
-                                                title="ATEM input number (1-8) this camera is connected to"
-                                            />
-                                            {formData.cameras.length > 1 && (
-                                                <button className="btn-remove" onClick={() => removeCamera(idx)} type="button">×</button>
-                                            )}
-                                        </div>
-                                        <div className="camera-stream-row">
-                                            <input
-                                                type="text"
-                                                placeholder={camera.ip ? `rtsp://${camera.ip}:554/stream1` : 'RTSP URL'}
-                                                value={camera.rtsp_url}
-                                                onChange={(e) => handleCameraChange(idx, 'rtsp_url', e.target.value)}
-                                                className="camera-rtsp-input"
-                                            />
-                                        </div>
+                                    <div key={idx} className="camera-input-group">
+                                        <input
+                                            type="text"
+                                            placeholder="ID"
+                                            value={camera.id}
+                                            onChange={(e) => handleCameraChange(idx, 'id', e.target.value)}
+                                        />
+                                        <input
+                                            type="text"
+                                            placeholder="VISCA IP"
+                                            value={camera.ip}
+                                            onChange={(e) => handleCameraChange(idx, 'ip', e.target.value)}
+                                        />
+                                        <input
+                                            type="number"
+                                            placeholder="Port"
+                                            value={camera.port}
+                                            onChange={(e) => handleCameraChange(idx, 'port', parseInt(e.target.value))}
+                                            className="camera-port-input"
+                                        />
+                                        <input
+                                            type="number"
+                                            placeholder="ATEM In"
+                                            value={camera.atem_input}
+                                            onChange={(e) => handleCameraChange(idx, 'atem_input', e.target.value ? parseInt(e.target.value) : '')}
+                                            min="1"
+                                            max="8"
+                                            className="camera-atem-input"
+                                            title="ATEM input number (1-8) this camera is connected to"
+                                        />
+                                        {formData.cameras.length > 1 && (
+                                            <button className="btn-remove" onClick={() => removeCamera(idx)} type="button">×</button>
+                                        )}
                                     </div>
                                 ))}
+                            </div>
+
+                            <div className="decklink-section">
+                                <div className="section-header">
+                                    <h4>Video Capture (DeckLink)</h4>
+                                    <label className="decklink-toggle">
+                                        <input
+                                            type="checkbox"
+                                            checked={formData.decklink?.enabled || false}
+                                            onChange={(e) => setFormData(prev => ({
+                                                ...prev,
+                                                decklink: { ...prev.decklink, enabled: e.target.checked }
+                                            }))}
+                                        />
+                                        <span>Enable</span>
+                                    </label>
+                                </div>
+                                {formData.decklink?.enabled && (
+                                    <div className="decklink-config">
+                                        <div className="form-group">
+                                            <label>Device</label>
+                                            <select
+                                                value={formData.decklink?.device || 'DeckLink Duo 2'}
+                                                onChange={(e) => setFormData(prev => ({
+                                                    ...prev,
+                                                    decklink: { ...prev.decklink, device: e.target.value }
+                                                }))}
+                                            >
+                                                <option value="DeckLink Duo 2">DeckLink Duo 2</option>
+                                                <option value="DeckLink Quad 2">DeckLink Quad 2</option>
+                                                <option value="DeckLink Mini Recorder">DeckLink Mini Recorder</option>
+                                                <option value="Intensity Pro 4K">Intensity Pro 4K</option>
+                                            </select>
+                                        </div>
+                                        <div className="decklink-inputs">
+                                            {(formData.decklink?.inputs || []).map((input, idx) => (
+                                                <div key={idx} className="decklink-input-row">
+                                                    <span className="decklink-input-idx">SDI {input.index + 1}</span>
+                                                    <input
+                                                        type="text"
+                                                        placeholder="Label"
+                                                        value={input.label}
+                                                        onChange={(e) => {
+                                                            const inputs = [...formData.decklink.inputs];
+                                                            inputs[idx] = { ...inputs[idx], label: e.target.value };
+                                                            setFormData(prev => ({
+                                                                ...prev,
+                                                                decklink: { ...prev.decklink, inputs }
+                                                            }));
+                                                        }}
+                                                    />
+                                                    <select
+                                                        value={input.type}
+                                                        onChange={(e) => {
+                                                            const inputs = [...formData.decklink.inputs];
+                                                            inputs[idx] = { ...inputs[idx], type: e.target.value };
+                                                            setFormData(prev => ({
+                                                                ...prev,
+                                                                decklink: { ...prev.decklink, inputs }
+                                                            }));
+                                                        }}
+                                                    >
+                                                        <option value="camera_iso">Camera ISO</option>
+                                                        <option value="multiview">Multiview</option>
+                                                        <option value="program">Program</option>
+                                                    </select>
+                                                </div>
+                                            ))}
+                                        </div>
+                                        <div className="drawer-hint">
+                                            Connect ATEM SDI outputs to DeckLink inputs. Multiview shows all ATEM sources.
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         </div>
 

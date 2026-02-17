@@ -309,6 +309,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 
 /* ────────────────────── Multiview ────────────────────── */
 
+/* Legacy grid (kept for backward compat) */
 .multiview-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -328,6 +329,41 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   flex-direction: column;
   gap: 4px;
 }
+
+/* SDI DeckLink multiview grid */
+.multiview-grid-sdi {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  grid-template-rows: auto auto;
+  gap: 6px;
+  flex: 1;
+  min-height: 0;
+}
+
+.mv-tile { display: flex; flex-direction: column; }
+
+.mv-tile-multiview {
+  grid-column: 1 / 2;
+  grid-row: 1 / 3;
+}
+.mv-tile-multiview .mv-feed { min-height: 180px; flex: 1; }
+
+.mv-tile-program .mv-feed { min-height: 70px; }
+
+.mv-tile-iso { cursor: pointer; transition: all 0.12s; }
+.mv-tile-iso:hover .mv-feed { border-color: var(--water-mid); }
+.mv-tile-iso.selected .mv-feed { border-color: var(--water); box-shadow: 0 0 8px rgba(0,170,255,0.1); }
+.mv-tile-iso.selected .mv-label.src { background: var(--water-faint); color: var(--glow); border-color: var(--water); }
+
+.mv-label.mvw {
+  background: rgba(0, 170, 255, 0.08);
+  color: var(--glow);
+  border: 1px solid rgba(0, 170, 255, 0.2);
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.mv-feed-multiview { min-height: 180px; flex: 1; }
 
 .mv-label {
   padding: 3px 8px;
@@ -940,7 +976,26 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   background: var(--void); font-size: 11px;
 }
 
-.camera-rtsp-input::placeholder { color: var(--text-dim); font-style: italic; }
+/* DeckLink config */
+.decklink-section { margin-top: 12px; }
+.decklink-toggle { display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--text-muted); cursor: pointer; }
+.decklink-toggle input { accent-color: var(--water); }
+.decklink-config { margin-top: 8px; }
+
+.decklink-inputs { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.decklink-input-row {
+  display: grid; grid-template-columns: 44px 1fr 100px; gap: 6px; align-items: center;
+}
+.decklink-input-idx {
+  font-size: 10px; font-weight: 700; color: var(--text-dim);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+}
+.decklink-input-row input,
+.decklink-input-row select {
+  padding: 6px 8px; border: 1px solid var(--metal-border);
+  border-radius: var(--radius); color: var(--text);
+  background: var(--void); font-size: 11px;
+}
 
 .btn-remove {
   width: 30px; height: 30px;

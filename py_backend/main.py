@@ -21,6 +21,7 @@ try:
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.stream_server import start_stream_server, stop_stream_server, add_stream, is_running as stream_server_running
+    from modules.decklink_capture import configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -196,6 +197,12 @@ def dispatch_command(cmd_type, data):
                     add_stream(cam_id, rtsp_url)
                     print(f"  📹 Stream registered: {cam_id} -> {rtsp_url}")
 
+        # DeckLink SDI capture
+        decklink_cfg = data.get('decklink', {})
+        if decklink_cfg.get('enabled'):
+            configure_decklink(decklink_cfg)
+            start_decklink()
+
         atem_ip = data.get('atem_ip', '').strip()
         atem_id = data.get('atem_id', 'atem1')
         atem_success = False
@@ -233,6 +240,7 @@ def dispatch_command(cmd_type, data):
         disconnect_sq()
         disconnect_visca()
         disconnect_atem()
+        stop_decklink()
         stop_stream_server()
         response["message"] = "Disconnected"
         update_state("connected", False)

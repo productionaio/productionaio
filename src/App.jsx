@@ -613,95 +613,57 @@ function App() {
                     <div className="left-panel">
                         <section className="video-section">
                             <h2>Multiview</h2>
-                            <div className="multiview-grid">
-                                <div className="multiview-program">
-                                    <div className="mv-label pgm">PGM{currentProgram ? ` — ${currentProgram}` : ''}</div>
-                                    <div className="mv-feed mv-feed-large mv-tally-pgm">
-                                        {connectedChurch ? (() => {
-                                            const pgmCam = currentProgram ? cameraForInput(currentProgram) : null;
-                                            const pgmUrl = pgmCam?.rtsp_url;
-                                            return pgmUrl ? (
-                                                <VideoPlayer streamUrl={pgmUrl} label="Program" cameraId={pgmCam.id} />
-                                            ) : (
-                                                <div className="mv-placeholder">
-                                                    <div className="mv-icon">{currentProgram ? `INPUT ${currentProgram}` : 'PROGRAM'}</div>
-                                                    <div className="mv-sub">{pgmCam ? pgmCam.id : 'ATEM Output'}</div>
-                                                </div>
-                                            );
-                                        })() : (
-                                            <div className="mv-placeholder">
-                                                <div className="mv-icon">NO SIGNAL</div>
-                                            </div>
+                            <div className="multiview-grid-sdi">
+                                {/* Main: ATEM Multiview (largest tile) */}
+                                <div className="mv-tile mv-tile-multiview">
+                                    <div className="mv-label mvw">MULTIVIEW</div>
+                                    <div className="mv-feed mv-feed-multiview">
+                                        {connectedChurch ? (
+                                            <VideoPlayer streamUrl={`decklink://multiview`} label="ATEM Multiview" cameraId="decklink-multiview" />
+                                        ) : (
+                                            <div className="mv-placeholder"><div className="mv-icon">NO SIGNAL</div></div>
                                         )}
                                     </div>
                                 </div>
-                                <div className="multiview-sources">
-                                    {connectedChurch ? (
-                                        cameras.map((camera, idx) => {
-                                            const isOnProgram = camera.atem_input && camera.atem_input === currentProgram;
-                                            const isOnPreview = camera.atem_input && camera.atem_input === currentPreview;
-                                            const tallyClass = isOnProgram ? 'mv-tally-pgm' : isOnPreview ? 'mv-tally-pvw' : '';
-                                            return (
-                                                <div key={idx}
-                                                    className={`mv-source ${selectedCamera === camera.id ? 'selected' : ''} ${tallyClass}`}
-                                                    onClick={() => {
-                                                        setSelectedCamera(camera.id);
-                                                        // Click camera tile → set ATEM preview
-                                                        if (camera.atem_input && connectedChurch?.atem_ip) {
-                                                            handleATEMCommand(connectedChurch.atem_id || 'atem1', {
-                                                                command: 'preview', input: camera.atem_input, me: 0
-                                                            });
-                                                        }
-                                                    }}>
-                                                    <div className="mv-label src">
-                                                        {camera.id.toUpperCase()}
-                                                        {camera.atem_input ? <span className="mv-input-num">{camera.atem_input}</span> : null}
-                                                    </div>
-                                                    <div className="mv-feed">
-                                                        {camera.rtsp_url ? (
-                                                            <VideoPlayer streamUrl={camera.rtsp_url} label={camera.id} cameraId={camera.id} />
-                                                        ) : (
-                                                            <div className="mv-placeholder">
-                                                                <div className="mv-icon">CAM {idx + 1}</div>
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            );
-                                        })
-                                    ) : (
-                                        <>
-                                            <div className="mv-source">
-                                                <div className="mv-label src">CAM 1</div>
-                                                <div className="mv-feed"><div className="mv-placeholder"><div className="mv-icon">--</div></div></div>
-                                            </div>
-                                            <div className="mv-source">
-                                                <div className="mv-label src">CAM 2</div>
-                                                <div className="mv-feed"><div className="mv-placeholder"><div className="mv-icon">--</div></div></div>
-                                            </div>
-                                        </>
-                                    )}
-                                    <div className={`mv-source ${currentPreview ? 'mv-tally-pvw' : ''}`}>
-                                        <div className="mv-label pvw">PVW{currentPreview ? ` — ${currentPreview}` : ''}</div>
-                                        <div className="mv-feed">
-                                            {connectedChurch ? (() => {
-                                                const pvwCam = currentPreview ? cameraForInput(currentPreview) : null;
-                                                const pvwUrl = pvwCam?.rtsp_url;
-                                                return pvwUrl ? (
-                                                    <VideoPlayer streamUrl={pvwUrl} label="Preview" cameraId={pvwCam.id} />
-                                                ) : (
-                                                    <div className="mv-placeholder">
-                                                        <div className="mv-icon">{currentPreview ? `INPUT ${currentPreview}` : 'PREVIEW'}</div>
-                                                    </div>
-                                                );
-                                            })() : (
-                                                <div className="mv-placeholder">
-                                                    <div className="mv-icon">PREVIEW</div>
-                                                </div>
-                                            )}
-                                        </div>
+
+                                {/* Program output */}
+                                <div className="mv-tile mv-tile-program">
+                                    <div className="mv-label pgm">PGM{currentProgram ? ` — ${currentProgram}` : ''}</div>
+                                    <div className="mv-feed mv-tally-pgm">
+                                        {connectedChurch ? (
+                                            <VideoPlayer streamUrl={`decklink://program`} label="Program" cameraId="decklink-program" />
+                                        ) : (
+                                            <div className="mv-placeholder"><div className="mv-icon">PROGRAM</div></div>
+                                        )}
                                     </div>
                                 </div>
+
+                                {/* Camera ISOs from DeckLink */}
+                                {connectedChurch && cameras.map((camera, idx) => {
+                                    const isOnProgram = camera.atem_input && camera.atem_input === currentProgram;
+                                    const isOnPreview = camera.atem_input && camera.atem_input === currentPreview;
+                                    const tallyClass = isOnProgram ? 'mv-tally-pgm' : isOnPreview ? 'mv-tally-pvw' : '';
+                                    return (
+                                        <div key={idx}
+                                            className={`mv-tile mv-tile-iso ${selectedCamera === camera.id ? 'selected' : ''} ${tallyClass}`}
+                                            onClick={() => {
+                                                setSelectedCamera(camera.id);
+                                                if (camera.atem_input && connectedChurch?.atem_ip) {
+                                                    handleATEMCommand(connectedChurch.atem_id || 'atem1', {
+                                                        command: 'preview', input: camera.atem_input, me: 0
+                                                    });
+                                                }
+                                            }}>
+                                            <div className="mv-label src">
+                                                {camera.id.toUpperCase()}
+                                                {camera.atem_input ? <span className="mv-input-num">{camera.atem_input}</span> : null}
+                                            </div>
+                                            <div className="mv-feed">
+                                                <VideoPlayer streamUrl={`decklink://iso-${idx}`} label={camera.id} cameraId={`decklink-iso-${idx}`} />
+                                            </div>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </section>
 
