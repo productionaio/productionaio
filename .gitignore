@@ -9,6 +9,9 @@ dist/
 build/
 *.log
 
+# Downloaded binaries (auto-installed by stream_server.py)
+py_backend/bin/
+
 # OS files
 .DS_Store
 Thumbs.db

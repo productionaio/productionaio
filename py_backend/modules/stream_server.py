@@ -4,6 +4,8 @@ go2rtc is a lightweight media server that accepts RTSP input and serves
 WebRTC/HLS to browsers.  We spawn it as a subprocess and configure streams
 dynamically via its REST API.
 
+On first run, if go2rtc is not found, it will be auto-downloaded from GitHub.
+
 WebRTC signaling endpoint (used by VideoPlayer.jsx):
     POST http://localhost:{GO2RTC_PORT}/api/webrtc?src={camera_id}
     Body: SDP offer (application/sdp)
@@ -16,47 +18,152 @@ Stream management API:
 
 from __future__ import annotations
 
-import json
+import io
 import os
 import platform
 import shutil
-import signal
+import stat
 import subprocess
+import sys
 import threading
 import time
+import zipfile
 from typing import Dict, Optional
-from urllib import request, error
+from urllib import request, error as urlerror
 
+GO2RTC_VERSION = "1.9.14"
 GO2RTC_PORT = 1984
 _process: Optional[subprocess.Popen] = None
 _lock = threading.Lock()
 _streams: Dict[str, str] = {}  # camera_id → rtsp_url
 
 
+def _bin_dir() -> str:
+    """Return the bin/ directory alongside the Python backend."""
+    backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    d = os.path.join(backend_dir, 'bin')
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _go2rtc_download_info() -> tuple:
+    """Return (download_url, is_zip, binary_name) for the current platform."""
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+
+    # Normalize architecture names
+    arch_map = {
+        'x86_64': 'amd64', 'amd64': 'amd64',
+        'aarch64': 'arm64', 'arm64': 'arm64',
+        'armv7l': 'arm', 'armv6l': 'armv6',
+        'i386': 'i386', 'i686': 'i386',
+    }
+    arch = arch_map.get(machine, machine)
+
+    base = f"https://github.com/AlexxIT/go2rtc/releases/download/v{GO2RTC_VERSION}"
+
+    if system == 'linux':
+        filename = f"go2rtc_linux_{arch}"
+        return f"{base}/{filename}", False, 'go2rtc'
+    elif system == 'darwin':
+        filename = f"go2rtc_mac_{arch}.zip"
+        return f"{base}/{filename}", True, 'go2rtc'
+    elif system == 'windows':
+        win_arch = 'win64' if arch == 'amd64' else 'win32' if arch == 'i386' else f'win_{arch}'
+        filename = f"go2rtc_{win_arch}.zip"
+        return f"{base}/{filename}", True, 'go2rtc.exe'
+    else:
+        return None, False, 'go2rtc'
+
+
+def _download_go2rtc() -> Optional[str]:
+    """Download go2rtc binary for the current platform. Returns path or None."""
+    url, is_zip, binary_name = _go2rtc_download_info()
+    if not url:
+        print(f"  ⚠️  No go2rtc binary available for {platform.system()} {platform.machine()}", flush=True)
+        return None
+
+    dest = os.path.join(_bin_dir(), binary_name)
+
+    # Already downloaded?
+    if os.path.isfile(dest) and os.access(dest, os.X_OK):
+        return dest
+
+    print(f"  📥 Downloading go2rtc v{GO2RTC_VERSION}...", flush=True)
+    print(f"     {url}", flush=True)
+
+    try:
+        req = request.Request(url, headers={'User-Agent': 'ProductionAIO'})
+        with request.urlopen(req, timeout=60) as resp:
+            data = resp.read()
+
+        if is_zip:
+            # Extract binary from zip
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                # Find the go2rtc binary inside (could be at root or in a folder)
+                names = zf.namelist()
+                target = None
+                for name in names:
+                    basename = os.path.basename(name)
+                    if basename == binary_name or basename == 'go2rtc' or basename == 'go2rtc.exe':
+                        target = name
+                        break
+                if not target:
+                    print(f"  ❌ go2rtc binary not found inside zip: {names}", flush=True)
+                    return None
+
+                with zf.open(target) as src, open(dest, 'wb') as dst:
+                    dst.write(src.read())
+        else:
+            # Raw binary (Linux)
+            with open(dest, 'wb') as f:
+                f.write(data)
+
+        # Make executable
+        st = os.stat(dest)
+        os.chmod(dest, st.st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+
+        size_mb = len(data) / (1024 * 1024)
+        print(f"  ✅ go2rtc downloaded ({size_mb:.1f} MB) → {dest}", flush=True)
+        return dest
+
+    except Exception as e:
+        print(f"  ❌ Failed to download go2rtc: {e}", flush=True)
+        # Clean up partial download
+        if os.path.exists(dest):
+            try:
+                os.remove(dest)
+            except OSError:
+                pass
+        return None
+
+
 def _find_go2rtc() -> Optional[str]:
-    """Locate the go2rtc binary."""
-    # 1. Check alongside the Python backend
+    """Locate the go2rtc binary, downloading if necessary."""
+    # 1. Check bin/ directory (where auto-download puts it)
+    bin_dir = _bin_dir()
+    binary_name = 'go2rtc.exe' if platform.system() == 'Windows' else 'go2rtc'
+    bin_path = os.path.join(bin_dir, binary_name)
+    if os.path.isfile(bin_path) and os.access(bin_path, os.X_OK):
+        return bin_path
+
+    # 2. Check alongside the Python backend
     backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     candidates = [
-        os.path.join(backend_dir, 'go2rtc'),
-        os.path.join(backend_dir, 'bin', 'go2rtc'),
-        os.path.join(backend_dir, '..', 'bin', 'go2rtc'),
+        os.path.join(backend_dir, binary_name),
+        os.path.join(backend_dir, '..', 'bin', binary_name),
     ]
-
-    # Platform-specific binary name
-    if platform.system() == 'Windows':
-        candidates = [c + '.exe' for c in candidates] + candidates
-
     for path in candidates:
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
 
-    # 2. Check system PATH
+    # 3. Check system PATH
     found = shutil.which('go2rtc')
     if found:
         return found
 
-    return None
+    # 4. Auto-download
+    return _download_go2rtc()
 
 
 def start_stream_server(port: int = GO2RTC_PORT) -> bool:
@@ -70,21 +177,8 @@ def start_stream_server(port: int = GO2RTC_PORT) -> bool:
 
         binary = _find_go2rtc()
         if not binary:
-            print("  ⚠️  go2rtc binary not found — camera feeds will show placeholders", flush=True)
-            print("     Download from https://github.com/AlexxIT/go2rtc/releases", flush=True)
+            print("  ⚠️  go2rtc not available — camera feeds will show placeholders", flush=True)
             return False
-
-        try:
-            # Minimal config — just set the API port, streams added dynamically
-            config = {
-                "api": {"listen": f":{port}"},
-                "webrtc": {"listen": f":{port + 1}"},
-            }
-            config_path = os.path.join(os.path.dirname(binary), 'go2rtc.yaml')
-            import yaml
-        except ImportError:
-            # No yaml module — write JSON config (go2rtc also accepts yaml-like JSON)
-            config_path = None
 
         env = os.environ.copy()
         args = [binary, '-api', f':{port}']
