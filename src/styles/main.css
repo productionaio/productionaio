@@ -244,8 +244,19 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   background-image: var(--metal);
 }
 
-.video-section,
-.ptz-section { padding: 10px; }
+.video-section {
+  padding: 10px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ptz-section {
+  padding: 10px;
+  flex: 0 0 auto;
+}
 
 .audio-section {
   padding: 10px;
@@ -333,7 +344,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 /* Single multiview (full DeckLink ATEM multiview) */
 .multiview-single { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .mv-feed-full {
-  flex: 1; min-height: 200px;
+  flex: 1;
   background: var(--void);
   border: 1px solid var(--metal-border);
   border-radius: var(--radius);
@@ -341,6 +352,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
 }
 
 .mv-label {
@@ -482,7 +494,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 }
 
 .ptz-active-control {
-  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  display: flex; flex-direction: row; align-items: flex-start; gap: 10px;
 }
 
 .ptz-joystick-container {
