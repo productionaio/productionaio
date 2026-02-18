@@ -973,9 +973,11 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 
 .camera-input-group {
   display: grid;
-  grid-template-columns: 60px 1fr 60px 50px auto;
+  grid-template-columns: 60px 1fr 60px 46px 42px auto;
   gap: 6px; align-items: center;
 }
+
+.camera-mic-input { text-align: center; }
 
 .camera-input-group input {
   padding: 8px; border: 1px solid var(--metal-border);

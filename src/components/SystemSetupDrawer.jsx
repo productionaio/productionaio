@@ -16,7 +16,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
         mixer_ip: '',
         mixer_port: 10023,
         mixer_type: 'behringer',
-        cameras: [{ id: 'cam1', ip: '', port: 52381, atem_input: '' }],
+        cameras: [{ id: 'cam1', ip: '', port: 52381, atem_input: '', mic_channel: '' }],
         atem_ip: '',
         atem_id: 'atem1',
         decklink: {
@@ -65,7 +65,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
             mixer_type: mtype,
             cameras: (profile.cameras || [{ id: 'cam1', ip: '', port: 52381 }]).map(c => ({
                 ...c,
-                atem_input: c.atem_input || ''
+                atem_input: c.atem_input || '',
+                mic_channel: c.mic_channel || ''
             })),
             atem_ip: profile.atem_ip || '',
             atem_id: profile.atem_id || 'atem1',
@@ -110,7 +111,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const addCamera = () => {
         setFormData(prev => ({
             ...prev,
-            cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381, atem_input: '' }]
+            cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381, atem_input: '', mic_channel: '' }]
         }));
     };
 
@@ -185,8 +186,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
             mixer_port: 9000,
             mixer_type: 'behringer',
             cameras: [
-                { id: 'cam1', ip: 'SIM', port: 52381, atem_input: 1 },
-                { id: 'cam2', ip: 'SIM', port: 52381, atem_input: 2 }
+                { id: 'cam1', ip: 'SIM', port: 52381, atem_input: 1, mic_channel: 1 },
+                { id: 'cam2', ip: 'SIM', port: 52381, atem_input: 2, mic_channel: 2 }
             ],
             atem_ip: 'SIM',
             atem_id: 'atem1',
@@ -358,13 +359,23 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                                         />
                                         <input
                                             type="number"
-                                            placeholder="ATEM In"
+                                            placeholder="ATEM"
                                             value={camera.atem_input}
                                             onChange={(e) => handleCameraChange(idx, 'atem_input', e.target.value ? parseInt(e.target.value) : '')}
                                             min="1"
                                             max="8"
                                             className="camera-atem-input"
-                                            title="ATEM input number (1-8) this camera is connected to"
+                                            title="ATEM input number (1-8)"
+                                        />
+                                        <input
+                                            type="number"
+                                            placeholder="Mic"
+                                            value={camera.mic_channel}
+                                            onChange={(e) => handleCameraChange(idx, 'mic_channel', e.target.value ? parseInt(e.target.value) : '')}
+                                            min="1"
+                                            max="48"
+                                            className="camera-mic-input"
+                                            title="Audio channel to unmute when this camera is on program"
                                         />
                                         {formData.cameras.length > 1 && (
                                             <button className="btn-remove" onClick={() => removeCamera(idx)} type="button">×</button>

@@ -313,13 +313,13 @@ function App() {
         });
 
         // Capture current ATEM state from backend
-        let atemState = null;
+        let atemSnapshot = null;
         if (connectedChurch?.atem_ip) {
             const atemId = connectedChurch.atem_id || 'atem1';
             const resp = await handleCommand('QUERY_ATEM_STATE', { atem_id: atemId });
             if (resp?.status === 'ok' && resp.atem_state?.mes) {
                 const me0 = resp.atem_state.mes['0'];
-                atemState = {
+                atemSnapshot = {
                     atem_id: atemId,
                     program: me0?.program,
                     preview: me0?.preview,
@@ -328,10 +328,15 @@ function App() {
             }
         }
 
+        // Capture PTZ: which camera is selected
+        const ptz = selectedCamera ? { selected_camera: selectedCamera } : null;
+
         const sceneData = {
             faders,
             mixer_type: connectedChurch?.mixer_type || 'behringer',
-            atem: atemState
+            atem: atemSnapshot,
+            ptz,
+            afv: audioFollowsVideo
         };
 
         await handleCommand('STORE_SCENE', {
@@ -341,10 +346,22 @@ function App() {
         });
     };
 
-    const handleRecallScene = (sceneId) => {
-        handleCommand('RECALL_SCENE', {
-            scene_id: sceneId
-        });
+    const handleRecallScene = async (sceneId) => {
+        const resp = await handleCommand('RECALL_SCENE', { scene_id: sceneId });
+        // Restore frontend-only state from scene data
+        if (resp?.status === 'ok' && resp.scene_data) {
+            const sd = resp.scene_data;
+            if (sd.ptz?.selected_camera) {
+                setSelectedCamera(sd.ptz.selected_camera);
+            }
+            if (sd.afv !== undefined) {
+                setAudioFollowsVideo(sd.afv);
+            }
+            // Update fader values to match recalled scene
+            if (sd.faders) {
+                setFaderValues(prev => ({ ...prev, ...sd.faders }));
+            }
+        }
     };
 
     // Listen for real-time audio meter updates and other OSC feedback
@@ -440,6 +457,43 @@ function App() {
             label: c.id
         })).filter(s => s.atem_input);
     }, [cameras]);
+
+    // Audio-follows-video: auto-mute/unmute mics based on program camera
+    const prevProgramRef = React.useRef(null);
+    const [audioFollowsVideo, setAudioFollowsVideo] = React.useState(false);
+
+    React.useEffect(() => {
+        if (!audioFollowsVideo || !connectedChurch || !atemState) return;
+        const currentProgram = atemState?.mes?.['0']?.program;
+        if (currentProgram === prevProgramRef.current) return;
+
+        const prevProgram = prevProgramRef.current;
+        prevProgramRef.current = currentProgram;
+
+        // Skip on first load (no previous program)
+        if (prevProgram === null) return;
+
+        // Find cameras mapped to previous and current program inputs
+        cameras.forEach(cam => {
+            if (!cam.mic_channel || !cam.atem_input) return;
+            if (cam.atem_input === prevProgram) {
+                // Camera went off-program — mute its mic
+                handleCommand('AUDIO_MUTE', {
+                    ch: cam.mic_channel,
+                    muted: true,
+                    mixer_type: connectedChurch.mixer_type || 'behringer'
+                });
+            }
+            if (cam.atem_input === currentProgram) {
+                // Camera came on-program — unmute its mic
+                handleCommand('AUDIO_MUTE', {
+                    ch: cam.mic_channel,
+                    muted: false,
+                    mixer_type: connectedChurch.mixer_type || 'behringer'
+                });
+            }
+        });
+    }, [atemState, audioFollowsVideo, connectedChurch, cameras]);
 
     // Poll ATEM state when connected
     React.useEffect(() => {
@@ -685,6 +739,16 @@ function App() {
                                         <div className="audio-section-header">
                                             <h2>Audio{needsPaging ? ` (${safePage + 1}/${totalPages})` : ''}</h2>
                                             <div className="audio-header-controls">
+                                                {connectedChurch?.atem_ip && (
+                                                    <label className="atem-toggle" title="Auto-mute/unmute mics based on which camera is on program">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={audioFollowsVideo}
+                                                            onChange={(e) => setAudioFollowsVideo(e.target.checked)}
+                                                        />
+                                                        <span className="atem-toggle-label">AFV</span>
+                                                    </label>
+                                                )}
                                                 {needsPaging && (
                                                     <div className="knob-pager">
                                                         <button

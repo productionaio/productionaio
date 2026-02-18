@@ -16,7 +16,7 @@ except ImportError as e:
 try:
     from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc, query_all_channels
     from modules.osc_server import start_osc_meter_server, stop_osc_meter_server
-    from modules.sq_client import initialize_sq_connection, disconnect_sq, send_fader as sq_send_fader, query_channels as sq_query_channels, get_status as sq_get_status
+    from modules.sq_client import initialize_sq_connection, disconnect_sq, send_fader as sq_send_fader, send_mute as sq_send_mute, query_channels as sq_query_channels, get_status as sq_get_status
     from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
@@ -91,6 +91,22 @@ def dispatch_command(cmd_type, data):
         response["message"] = f"Channel {channel} set to {value}"
         response["success"] = success
         publish_event("FADER_CHANGE", {"ch": channel, "val": value})
+
+    elif cmd_type == 'AUDIO_MUTE':
+        channel = data.get('ch')
+        muted = data.get('muted', True)
+        mixer_type = data.get('mixer_type', _active_mixer_type)
+        print(f"🔇 Audio Mute: Channel {channel} -> {'MUTE' if muted else 'UNMUTE'} ({mixer_type})")
+
+        if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
+            success = sq_send_mute(channel, muted)
+        else:
+            # OSC mute not yet implemented for Behringer/Yamaha
+            success = False
+            print(f"  ⚠️  OSC mute not implemented for {mixer_type}")
+
+        response["message"] = f"Channel {channel} {'muted' if muted else 'unmuted'}"
+        response["success"] = success
 
     elif cmd_type == 'PTZ_MOVE':
         camera_id = data.get('camera_id', 'default')
@@ -344,12 +360,18 @@ def dispatch_command(cmd_type, data):
 
                 if scene:
                     scene_data = scene.get('data', {})
+                    mixer_type = scene_data.get('mixer_type', _active_mixer_type)
 
+                    # Restore faders via correct protocol
                     faders = scene_data.get('faders', {})
                     for ch, val in faders.items():
-                        mixer_type = scene_data.get('mixer_type', 'behringer')
-                        send_osc_message(int(ch), val, mixer_type)
+                        ch_int = int(ch)
+                        if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
+                            sq_send_fader(ch_int, val)
+                        else:
+                            send_osc_message(ch_int, val, mixer_type)
 
+                    # Restore ATEM program/preview
                     atem_state = scene_data.get('atem', {})
                     if atem_state:
                         atem_id = atem_state.get('atem_id', 'atem1')
@@ -365,6 +387,7 @@ def dispatch_command(cmd_type, data):
                             })
 
                     response["message"] = f"Scene {scene_id} recalled"
+                    response["scene_data"] = scene_data  # Return to frontend for UI state restore
                     print(f"📍 Recalled scene: {scene_id}")
                     publish_event("SCENE_RECALLED", {"scene_id": scene_id})
                 else:
