@@ -34,6 +34,28 @@ const safeLog = (message, isError = false) => {
     }
 };
 
+// Kill zombie Python processes holding our ports (best-effort, macOS/Linux)
+function killZombiePython() {
+    try {
+        const { execSync } = require('child_process');
+        if (process.platform === 'darwin' || process.platform === 'linux') {
+            const output = execSync('lsof -ti:5555 2>/dev/null || true').toString().trim();
+            if (output) {
+                output.split('\n').forEach(pid => {
+                    try {
+                        safeLog(`🧹 Killing zombie process ${pid} on port 5555`);
+                        process.kill(parseInt(pid), 'SIGTERM');
+                    } catch (e) { /* already dead */ }
+                });
+                // Give it a moment to release the port
+                execSync('sleep 0.5');
+            }
+        }
+    } catch (e) {
+        // Best effort — not fatal
+    }
+}
+
 // 1. Spawn Python Backend
 function startPythonBackend() {
     // In production builds, py_backend is in resources, otherwise it's in the project root
@@ -52,13 +74,33 @@ function startPythonBackend() {
 
     const scriptPath = path.join(pyBackendDir, 'main.py');
 
-    pythonProcess = spawn(pythonPath, [scriptPath], {
+    // Kill any zombie Python backend from a previous run
+    killZombiePython();
+
+    pythonProcess = spawn(pythonPath, ['-u', scriptPath], {
         cwd: pyBackendDir,
         stdio: ['ignore', 'pipe', 'pipe']
     });
 
+    let zmqConnected = false;
+
     pythonProcess.stdout.on('data', (data) => {
-        safeLog(`Python Output: ${data.toString()}`);
+        const text = data.toString();
+        safeLog(`Python Output: ${text}`);
+
+        // Parse the machine-readable port signal from Python
+        // Format: __ZMQ_PORT__:5555  (or 5557 if fallback)
+        if (!zmqConnected) {
+            const match = text.match(/__ZMQ_PORT__:(\d+)/);
+            if (match) {
+                const port = parseInt(match[1]);
+                safeLog(`🔌 Python backend is on ZMQ port ${port}`);
+                zmqConnected = true;
+                setupZMQConnection(port);
+                setupMeterSubscription();
+                startConnectionHealthCheck();
+            }
+        }
     });
 
     pythonProcess.stderr.on('data', (data) => {
@@ -67,6 +109,7 @@ function startPythonBackend() {
 
     pythonProcess.on('close', (code) => {
         safeLog(`Python process exited with code ${code}`);
+        zmqConnected = false;
         if (code !== 0 && code !== null) {
             safeLog('Python backend crashed. Attempting to restart...', true);
             restartPythonBackend();
@@ -76,12 +119,16 @@ function startPythonBackend() {
         }
     });
 
-    // Give Python a moment to start up before connecting ZMQ
+    // Fallback: if we haven't detected the port after 5 seconds, connect to default
     setTimeout(() => {
-        setupZMQConnection();
-        setupMeterSubscription();
-        startConnectionHealthCheck();
-    }, 2000);
+        if (!zmqConnected) {
+            safeLog('⚠️  No port signal from Python after 5s, defaulting to 5555');
+            zmqConnected = true;
+            setupZMQConnection(5555);
+            setupMeterSubscription();
+            startConnectionHealthCheck();
+        }
+    }, 5000);
 }
 
 // Restart Python backend with exponential backoff
@@ -127,7 +174,8 @@ function restartPythonBackend() {
 }
 
 // 2. Setup ZMQ Request Socket (To talk to Python)
-function setupZMQConnection() {
+function setupZMQConnection(port) {
+    port = port || 5555;
     try {
         if (zmqSocket) {
             try {
@@ -137,38 +185,27 @@ function setupZMQConnection() {
             }
         }
         zmqSocket = new zmq.Request();
-        
-        // Try primary port first, then fallback (5557, since 5556 is for meters)
+
         let connected = false;
         try {
-            zmqSocket.connect("tcp://127.0.0.1:5555");
+            zmqSocket.connect(`tcp://127.0.0.1:${port}`);
             connected = true;
         } catch (error) {
-            safeLog('⚠️  Port 5555 unavailable, trying fallback port 5557...', true);
-            try {
-                if (zmqSocket) {
-                    zmqSocket.close();
-                }
-                zmqSocket = new zmq.Request();
-                zmqSocket.connect("tcp://127.0.0.1:5557");
-                connected = true;
-            } catch (e) {
-                safeLog(`❌ Failed to connect to Python backend on both ports: ${e.message}`, true);
-            }
+            safeLog(`❌ Failed to connect ZMQ to port ${port}: ${error.message}`, true);
         }
         
         if (connected) {
-            safeLog('🔌 ZMQ socket connected to Python backend');
+            safeLog(`🔌 ZMQ socket connected to Python backend on port ${port}`);
             // Reset restart counter on successful connection
             pythonRestartAttempts = 0;
         } else {
             // Retry connection
-            setTimeout(() => setupZMQConnection(), 2000);
+            setTimeout(() => setupZMQConnection(port), 2000);
         }
     } catch (error) {
         safeLog(`❌ Failed to setup ZMQ connection: ${error.message}`, true);
         // Retry connection
-        setTimeout(() => setupZMQConnection(), 2000);
+        setTimeout(() => setupZMQConnection(port), 2000);
     }
 }
 
@@ -201,6 +238,9 @@ async function setupMeterSubscription() {
                             } else if (data.type === 'CHANNEL_NAME') {
                                 // Forward channel name update
                                 mainWindow.webContents.send('channel-name-update', data.data);
+                            } else if (data.type === 'DEVICE_STATUS') {
+                                // Forward device status update (connection state changes)
+                                mainWindow.webContents.send('device-status-update', data.data);
                             }
                         }
                     } catch (error) {
@@ -229,8 +269,22 @@ async function sendToPython(type, data) {
     }
 
     return new Promise((resolve, reject) => {
-        // Add to queue
-        requestQueue.push({ type, data, resolve, reject });
+        // Timeout: reject if Python doesn't respond within 15 seconds
+        const timeout = setTimeout(() => {
+            // Remove from queue if still pending
+            const idx = requestQueue.findIndex(r => r._id === id);
+            if (idx !== -1) {
+                requestQueue.splice(idx, 1);
+            }
+            reject({ status: 'error', message: 'Backend request timed out (15s). Is the Python backend running?' });
+        }, 15000);
+
+        const id = Date.now() + Math.random();
+        requestQueue.push({
+            type, data, _id: id,
+            resolve: (val) => { clearTimeout(timeout); resolve(val); },
+            reject:  (val) => { clearTimeout(timeout); reject(val); }
+        });
         processQueue();
     });
 }
@@ -306,6 +360,16 @@ function startConnectionHealthCheck() {
                 if (mainWindow && !mainWindow.isDestroyed()) {
                     mainWindow.webContents.send('backend-status', { status: 'connected' });
                 }
+
+                // Also poll device statuses (non-blocking, best effort)
+                try {
+                    const statusResp = await sendToPython('QUERY_DEVICE_STATUS', {});
+                    if (statusResp && statusResp.devices && mainWindow && !mainWindow.isDestroyed()) {
+                        mainWindow.webContents.send('device-status-update-all', statusResp.devices);
+                    }
+                } catch (e) {
+                    // Non-critical — device status is also pushed via ZMQ PUB
+                }
             }
         } catch (error) {
             healthCheckConsecutiveFailures++;
@@ -329,8 +393,10 @@ function startConnectionHealthCheck() {
 // 3. Create Window
 function createWindow() {
     mainWindow = new BrowserWindow({
-        width: 1200,
-        height: 800,
+        width: 1400,
+        height: 900,
+        minWidth: 1200,
+        minHeight: 700,
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false // Simplifies IPC for MVP
@@ -350,8 +416,18 @@ function createWindow() {
 ipcMain.handle('send-command', async (event, args) => {
     // args example: { type: 'AUDIO_FADER', data: {...} }
     console.log('📨 Received command from UI:', args);
-    const response = await sendToPython(args.type, args.data);
-    return response;
+    try {
+        const response = await sendToPython(args.type, args.data);
+        return response;
+    } catch (error) {
+        // sendToPython rejects with { status, message } on timeout.
+        // We must return it as a normal value — if we let it throw,
+        // Electron serializes it as "[object Object]" across IPC.
+        if (error && error.status === 'error') {
+            return error;
+        }
+        return { status: 'error', message: error?.message || String(error) };
+    }
 });
 
 // Get network interfaces
@@ -432,19 +508,25 @@ app.on('window-all-closed', () => {
 
 app.on('will-quit', () => {
     console.log('🛑 Shutting down...');
-    
+
     // Stop health check
     if (connectionHealthCheckInterval) {
         clearInterval(connectionHealthCheckInterval);
     }
-    
+
     if (zmqSocket) {
-        zmqSocket.close();
+        try { zmqSocket.close(); } catch (e) {}
     }
     if (zmqMeterSubSocket) {
-        zmqMeterSubSocket.close();
+        try { zmqMeterSubSocket.close(); } catch (e) {}
     }
     if (pythonProcess) {
-        pythonProcess.kill();
+        // Send SIGTERM first, then SIGKILL after 1s if still alive
+        try {
+            pythonProcess.kill('SIGTERM');
+            setTimeout(() => {
+                try { pythonProcess.kill('SIGKILL'); } catch (e) {}
+            }, 1000);
+        } catch (e) {}
     }
 });

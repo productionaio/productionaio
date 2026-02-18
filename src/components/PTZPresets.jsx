@@ -1,12 +1,16 @@
 function PTZPresets({ cameraId, onRecall, onStore }) {
+    const [storedPresets, setStoredPresets] = React.useState({});
     const [storeMode, setStoreMode] = React.useState(false);
 
     const handlePresetClick = (presetId) => {
         if (storeMode) {
             if (onStore) onStore(cameraId, presetId);
+            setStoredPresets(prev => ({ ...prev, [presetId]: true }));
             setStoreMode(false);
         } else {
-            if (onRecall) onRecall(cameraId, presetId);
+            if (storedPresets[presetId] && onRecall) {
+                onRecall(cameraId, presetId);
+            }
         }
     };
 
@@ -16,9 +20,9 @@ function PTZPresets({ cameraId, onRecall, onStore }) {
                 {[1, 2, 3, 4, 5, 6].map((id) => (
                     <button
                         key={id}
-                        className={`preset-btn ${storeMode ? 'store-mode' : ''}`}
+                        className={`preset-btn ${storeMode ? 'store-mode' : ''} ${storedPresets[id] ? 'stored' : ''}`}
                         onClick={() => handlePresetClick(id)}
-                        title={storeMode ? `Store preset ${id}` : `Recall preset ${id}`}
+                        title={storeMode ? `Store preset ${id}` : storedPresets[id] ? `Recall preset ${id}` : 'Empty'}
                         type="button"
                     >
                         {id}
@@ -29,7 +33,6 @@ function PTZPresets({ cameraId, onRecall, onStore }) {
                 className={`preset-store-toggle ${storeMode ? 'active' : ''}`}
                 onClick={() => setStoreMode(!storeMode)}
                 type="button"
-                title={storeMode ? 'Cancel store' : 'Store preset'}
             >
                 {storeMode ? 'Cancel' : 'Store'}
             </button>

@@ -3,8 +3,9 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
     const [position, setPosition] = React.useState({ x: 0, y: 0 });
     const joystickRef = React.useRef(null);
     const containerRef = React.useRef(null);
-    const moveTimeoutRef = React.useRef(null);
     const lastCommandRef = React.useRef(null);
+    const stopTimeoutRef = React.useRef(null);
+    const isMovingRef = React.useRef(false);
 
     const getDirection = (x, y) => {
         const threshold = 0.15;
@@ -26,8 +27,20 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
         return { panDir, tiltDir, panSpeed, tiltSpeed };
     };
 
+    const sendStop = () => {
+        if (isMovingRef.current) {
+            isMovingRef.current = false;
+            lastCommandRef.current = null;
+            if (onStop) onStop();
+        }
+    };
+
     const handleStart = (clientX, clientY) => {
         setIsActive(true);
+        if (stopTimeoutRef.current) {
+            clearTimeout(stopTimeoutRef.current);
+            stopTimeoutRef.current = null;
+        }
         updatePosition(clientX, clientY);
     };
 
@@ -40,10 +53,14 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
         setIsActive(false);
         setPosition({ x: 0, y: 0 });
         lastCommandRef.current = null;
-        if (moveTimeoutRef.current) {
-            clearTimeout(moveTimeoutRef.current);
+        // Debounce stop — small delay so it doesn't race with in-flight moves
+        if (stopTimeoutRef.current) {
+            clearTimeout(stopTimeoutRef.current);
         }
-        if (onStop) onStop();
+        stopTimeoutRef.current = setTimeout(() => {
+            sendStop();
+            stopTimeoutRef.current = null;
+        }, 50);
     };
 
     const updatePosition = (clientX, clientY) => {
@@ -66,42 +83,40 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
         setPosition({ x, y });
 
         const { panDir, tiltDir, panSpeed, tiltSpeed } = getDirection(x, y);
-        
-        // Clear any pending timeout
-        if (moveTimeoutRef.current) {
-            clearTimeout(moveTimeoutRef.current);
-        }
-        
+
         if (panDir || tiltDir) {
             // Create command key to avoid duplicate sends
             const commandKey = `${panDir || ''}_${tiltDir || ''}_${panSpeed}_${tiltSpeed}`;
-            
-            // Only send if command changed
+
+            // Only send if command changed — fire immediately, no throttle
             if (lastCommandRef.current !== commandKey) {
                 lastCommandRef.current = commandKey;
-                
-                // Throttle commands to avoid overwhelming the backend
-                moveTimeoutRef.current = setTimeout(() => {
-                    if (panDir && tiltDir) {
-                        // Send both pan and tilt simultaneously
-                        if (onMove) {
-                            // Send pan command
-                            onMove({ direction: panDir, pan_speed: panSpeed });
-                            // Send tilt command shortly after
-                            setTimeout(() => {
-                                if (onMove) onMove({ direction: tiltDir, tilt_speed: tiltSpeed });
-                            }, 50);
-                        }
-                    } else if (panDir) {
-                        if (onMove) onMove({ direction: panDir, pan_speed: panSpeed });
-                    } else if (tiltDir) {
-                        if (onMove) onMove({ direction: tiltDir, tilt_speed: tiltSpeed });
+                isMovingRef.current = true;
+
+                if (onMove) {
+                    const moveData = {};
+                    if (panDir) {
+                        moveData.direction = panDir;
+                        moveData.pan_speed = panSpeed;
                     }
-                }, 100); // Throttle to 100ms
+                    if (tiltDir) {
+                        moveData.direction = tiltDir;
+                        moveData.tilt_speed = tiltSpeed;
+                    }
+                    // For diagonal: send as combined pantilt
+                    if (panDir && tiltDir) {
+                        moveData.direction = 'pantilt';
+                        moveData.pan_direction = panDir;
+                        moveData.tilt_direction = tiltDir;
+                    }
+                    onMove(moveData);
+                }
             }
         } else {
+            // In dead zone while finger still on joystick — just clear command key
+            // so next movement outside dead zone will trigger a fresh command.
+            // Do NOT send stop here (finger is still down).
             lastCommandRef.current = null;
-            if (onStop) onStop();
         }
     };
 
@@ -130,6 +145,12 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
             window.removeEventListener('touchend', handleTouchEnd);
         };
     }, [isActive]);
+
+    React.useEffect(() => {
+        return () => {
+            if (stopTimeoutRef.current) clearTimeout(stopTimeoutRef.current);
+        };
+    }, []);
 
     const joystickX = position.x * 40;
     const joystickY = position.y * 40;
@@ -161,76 +182,26 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
                     }}
                 />
             </div>
-            <div className="ptz-controls">
+            <div className="ptz-zoom-controls">
                 <button
-                    className="ptz-btn"
+                    className="ptz-zoom-btn"
                     onMouseDown={() => onMove && onMove({ direction: 'zoom_in' })}
                     onMouseUp={() => onStop && onStop()}
+                    onMouseLeave={() => onStop && onStop()}
+                    type="button"
                 >
-                    Zoom +
+                    +
                 </button>
+                <span className="ptz-zoom-label">ZOOM</span>
                 <button
-                    className="ptz-btn"
+                    className="ptz-zoom-btn"
                     onMouseDown={() => onMove && onMove({ direction: 'zoom_out' })}
                     onMouseUp={() => onStop && onStop()}
+                    onMouseLeave={() => onStop && onStop()}
+                    type="button"
                 >
-                    Zoom -
+                    −
                 </button>
-            </div>
-        </div>
-    );
-}
-
-// PTZ Presets Component
-function PTZPresets({ cameraId, onRecall, onStore }) {
-    const [presets, setPresets] = React.useState([
-        { id: 1, name: 'Preset 1', stored: false },
-        { id: 2, name: 'Preset 2', stored: false },
-        { id: 3, name: 'Preset 3', stored: false },
-        { id: 4, name: 'Preset 4', stored: false },
-        { id: 5, name: 'Preset 5', stored: false },
-        { id: 6, name: 'Preset 6', stored: false }
-    ]);
-
-    const handleRecall = (presetId) => {
-        if (onRecall) {
-            onRecall(cameraId, presetId);
-        }
-    };
-
-    const handleStore = (presetId) => {
-        if (onStore) {
-            onStore(cameraId, presetId);
-            // Update local state
-            setPresets(prev => prev.map(p => 
-                p.id === presetId ? { ...p, stored: true } : p
-            ));
-        }
-    };
-
-    return (
-        <div className="ptz-presets">
-            <div className="presets-label">Presets</div>
-            <div className="presets-grid">
-                {presets.map((preset) => (
-                    <div key={preset.id} className="preset-item">
-                        <button
-                            className={`preset-recall-btn ${preset.stored ? 'stored' : 'empty'}`}
-                            onClick={() => handleRecall(preset.id)}
-                            disabled={!preset.stored}
-                            title={preset.stored ? `Recall ${preset.name}` : 'No preset stored'}
-                        >
-                            {preset.id}
-                        </button>
-                        <button
-                            className="preset-store-btn"
-                            onClick={() => handleStore(preset.id)}
-                            title={`Store current position as ${preset.name}`}
-                        >
-                            Store
-                        </button>
-                    </div>
-                ))}
             </div>
         </div>
     );

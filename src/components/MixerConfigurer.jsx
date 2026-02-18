@@ -1,5 +1,37 @@
 const { ipcRenderer } = require('electron');
 
+// Channel strip: shows name, fader level, mute state, selection toggle
+function ChannelStrip({ channel, name, fader, muted, isSelected, onToggle, onNameChange }) {
+    const faderPct = fader !== null && fader !== undefined ? Math.round(fader * 100) : null;
+    const dbValue = fader > 0 ? (20 * Math.log10(fader)).toFixed(1) : fader === 0 ? '-inf' : '--';
+
+    return (
+        <div
+            className={`mixer-ch-strip ${isSelected ? 'selected' : ''} ${muted ? 'muted' : ''}`}
+            onClick={onToggle}
+        >
+            <div className="mixer-ch-number">Ch {channel}</div>
+            <div className="mixer-ch-meter-bar">
+                <div
+                    className="mixer-ch-meter-fill"
+                    style={{ height: faderPct !== null ? `${faderPct}%` : '0%' }}
+                />
+            </div>
+            <input
+                type="text"
+                className="mixer-ch-name"
+                value={name}
+                onChange={(e) => { e.stopPropagation(); onNameChange(e.target.value); }}
+                onClick={(e) => e.stopPropagation()}
+                placeholder="--"
+            />
+            <div className="mixer-ch-db">{dbValue}</div>
+            {muted && <div className="mixer-ch-mute-badge">M</div>}
+            {isSelected && <div className="mixer-ch-select-badge">ON</div>}
+        </div>
+    );
+}
+
 function MixerConfigurer({ isOpen, onClose, mixerType, onChannelsConfigured }) {
     const [channels, setChannels] = React.useState([]);
     const [selectedChannels, setSelectedChannels] = React.useState([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -12,96 +44,115 @@ function MixerConfigurer({ isOpen, onClose, mixerType, onChannelsConfigured }) {
         }
     }, [isOpen, mixerType]);
 
+    // Listen for real-time fader/name updates while the config panel is open
+    React.useEffect(() => {
+        if (!isOpen) return;
+
+        const handleFaderUpdate = (event, data) => {
+            if (data && data.channel !== undefined) {
+                setChannels(prev => prev.map(ch =>
+                    ch.channel === data.channel ? { ...ch, fader: data.position } : ch
+                ));
+            }
+        };
+
+        const handleNameUpdate = (event, data) => {
+            if (data && data.channel !== undefined) {
+                setChannels(prev => prev.map(ch =>
+                    ch.channel === data.channel ? { ...ch, name: data.name } : ch
+                ));
+            }
+        };
+
+        ipcRenderer.on('fader-position-update', handleFaderUpdate);
+        ipcRenderer.on('channel-name-update', handleNameUpdate);
+
+        return () => {
+            ipcRenderer.removeListener('fader-position-update', handleFaderUpdate);
+            ipcRenderer.removeListener('channel-name-update', handleNameUpdate);
+        };
+    }, [isOpen]);
+
     const loadChannels = async () => {
         setLoading(true);
         try {
+            const maxCh = mixerType === 'allenheath' ? 48 : 32;
             const response = await ipcRenderer.invoke('send-command', {
                 type: 'QUERY_MIXER_CHANNELS',
-                data: {
-                    mixer_type: mixerType,
-                    max_channels: 32
-                }
+                data: { mixer_type: mixerType, max_channels: maxCh }
             });
-            
+
             if (response.status === 'ok' && response.channels) {
                 setChannels(response.channels);
             } else {
-                // Fallback: create placeholder channels
-                const placeholderChannels = [];
-                for (let i = 1; i <= 32; i++) {
-                    placeholderChannels.push({
-                        channel: i,
-                        name: `Ch ${i.toString().padStart(2, '0')}`,
-                        fader: null
-                    });
-                }
-                setChannels(placeholderChannels);
+                _setPlaceholderChannels(maxCh);
             }
         } catch (error) {
             console.error('Failed to load channels:', error);
-            // Fallback: create placeholder channels
-            const placeholderChannels = [];
-            for (let i = 1; i <= 32; i++) {
-                placeholderChannels.push({
-                    channel: i,
-                    name: `Ch ${i.toString().padStart(2, '0')}`,
-                    fader: null
-                });
-            }
-            setChannels(placeholderChannels);
+            const maxCh = mixerType === 'allenheath' ? 48 : 32;
+            _setPlaceholderChannels(maxCh);
         } finally {
             setLoading(false);
         }
     };
 
-    const handleChannelNameChange = (channel, newName) => {
-        setChannels(prev => prev.map(ch => 
-            ch.channel === channel ? { ...ch, name: newName } : ch
-        ));
+    const _setPlaceholderChannels = (count) => {
+        const chs = [];
+        for (let i = 1; i <= count; i++) {
+            chs.push({ channel: i, name: `Ch ${i.toString().padStart(2, '0')}`, fader: null, muted: false });
+        }
+        setChannels(chs);
+    };
+
+    const handleSync = async () => {
+        setSyncing(true);
+        try {
+            // Ask backend to re-query faders from the physical mixer
+            const maxCh = mixerType === 'allenheath' ? 48 : 32;
+            const response = await ipcRenderer.invoke('send-command', {
+                type: 'QUERY_MIXER_CHANNELS',
+                data: { mixer_type: mixerType, max_channels: maxCh, resync: true }
+            });
+
+            if (response.status === 'ok' && response.channels) {
+                setChannels(response.channels);
+            }
+        } catch (error) {
+            console.error('Sync failed:', error);
+        } finally {
+            setSyncing(false);
+        }
     };
 
     const handleChannelToggle = (channel) => {
         setSelectedChannels(prev => {
             if (prev.includes(channel)) {
                 return prev.filter(ch => ch !== channel);
-            } else {
-                return [...prev, channel].sort((a, b) => a - b);
             }
+            return [...prev, channel].sort((a, b) => a - b);
         });
     };
 
-    const handleSyncFaders = async () => {
-        setSyncing(true);
-        try {
-            // Request fader positions from mixer via OSC feedback
-            // The mixer will send fader positions via OSC feedback if configured
-            console.log('Requesting fader positions from mixer...');
-            
-            // For SQ mixers, we need to request OSC feedback
-            // The actual positions will come via OSC feedback messages
-            // For now, show a message about configuration
-            alert('Fader sync requires OSC feedback to be enabled on your SQ mixer.\n\n' +
-                  'Please ensure:\n' +
-                  '1. OSC Feedback is enabled in SQ Setup > OSC\n' +
-                  '2. OSC Feedback IP is set to your computer\'s IP\n' +
-                  '3. "Send Fader Positions" is enabled\n\n' +
-                  'Fader positions will update automatically when received.');
-        } catch (error) {
-            console.error('Failed to sync faders:', error);
-            alert('Failed to sync fader positions: ' + error.message);
-        } finally {
-            setSyncing(false);
+    const handleChannelNameChange = (channel, newName) => {
+        setChannels(prev => prev.map(ch =>
+            ch.channel === channel ? { ...ch, name: newName } : ch
+        ));
+    };
+
+    const handleSelectAll = () => {
+        const withFaders = channels.filter(ch => ch.fader !== null && ch.fader !== undefined);
+        if (withFaders.length > 0) {
+            setSelectedChannels(withFaders.map(ch => ch.channel));
+        } else {
+            setSelectedChannels(channels.map(ch => ch.channel));
         }
     };
 
+    const handleSelectNone = () => {
+        setSelectedChannels([]);
+    };
+
     const handleSave = () => {
-        const configuredChannels = channels
-            .filter(ch => selectedChannels.includes(ch.channel))
-            .map(ch => ({
-                channel: ch.channel,
-                name: ch.name
-            }));
-        
         onChannelsConfigured({
             selectedChannels: selectedChannels,
             channelNames: channels.reduce((acc, ch) => {
@@ -114,82 +165,76 @@ function MixerConfigurer({ isOpen, onClose, mixerType, onChannelsConfigured }) {
 
     if (!isOpen) return null;
 
-    return (
-        <div className="modal-overlay" onClick={onClose}>
-            <div className="modal-content mixer-config-modal" onClick={(e) => e.stopPropagation()}>
-                <div className="modal-header">
-                    <h2>Mixer Surface Configuration</h2>
-                    <button className="modal-close" onClick={onClose}>×</button>
-                </div>
-                
-                <div className="mixer-config-content">
-                    <div className="mixer-config-actions">
-                        <button 
-                            className="btn btn-primary" 
-                            onClick={handleSyncFaders}
-                            disabled={syncing}
-                        >
-                            {syncing ? 'Syncing...' : 'Sync Fader Positions'}
-                        </button>
-                        <div className="mixer-config-info">
-                            <p>Select up to 8 channels to display on the main page</p>
-                            <p>Selected: {selectedChannels.length} / 8</p>
-                        </div>
-                    </div>
+    const activeCount = channels.filter(ch => ch.fader !== null && ch.fader !== undefined).length;
 
+    return (
+        <>
+            <div className="drawer-scrim" onClick={onClose} />
+            <div className="mixer-config-drawer" role="dialog" aria-label="Mixer configuration" onClick={(e) => e.stopPropagation()}>
+                <div className="drawer-header">
+                    <div className="drawer-title">Mixer Surface</div>
+                    <button className="drawer-close" onClick={onClose} type="button">×</button>
+                </div>
+
+                <div className="mixer-config-toolbar">
+                    <div className="mixer-config-info">
+                        <span>{channels.length} channels</span>
+                        <span className="mixer-config-sep">|</span>
+                        <span>{activeCount} active</span>
+                        <span className="mixer-config-sep">|</span>
+                        <span>{selectedChannels.length} selected</span>
+                    </div>
+                    <div className="mixer-config-actions">
+                        <button className="btn-secondary btn-small" onClick={handleSelectAll} type="button">
+                            Select Active
+                        </button>
+                        <button className="btn-secondary btn-small" onClick={handleSelectNone} type="button">
+                            Clear
+                        </button>
+                        <button
+                            className="btn-primary btn-small"
+                            onClick={handleSync}
+                            disabled={syncing}
+                            type="button"
+                        >
+                            {syncing ? 'Syncing...' : 'Sync from Mixer'}
+                        </button>
+                    </div>
+                </div>
+
+                <div className="mixer-config-body">
                     {loading ? (
                         <div className="loading">Loading channels...</div>
                     ) : (
-                        <div className="channels-grid">
-                            {channels.map(ch => {
-                                const isSelected = selectedChannels.includes(ch.channel);
-                                const isMaxSelected = selectedChannels.length >= 8 && !isSelected;
-                                
-                                return (
-                                    <div 
-                                        key={ch.channel} 
-                                        className={`channel-item ${isSelected ? 'selected' : ''} ${isMaxSelected ? 'disabled' : ''}`}
-                                    >
-                                        <div className="channel-header">
-                                            <input
-                                                type="checkbox"
-                                                checked={isSelected}
-                                                onChange={() => handleChannelToggle(ch.channel)}
-                                                disabled={isMaxSelected}
-                                                className="channel-checkbox"
-                                            />
-                                            <span className="channel-number">Ch {ch.channel}</span>
-                                        </div>
-                                        <input
-                                            type="text"
-                                            value={ch.name}
-                                            onChange={(e) => handleChannelNameChange(ch.channel, e.target.value)}
-                                            className="channel-name-input"
-                                            placeholder="Channel name"
-                                        />
-                                        {ch.fader !== null && (
-                                            <div className="channel-fader-display">
-                                                {(ch.fader * 100).toFixed(0)}%
-                                            </div>
-                                        )}
-                                    </div>
-                                );
-                            })}
+                        <div className="mixer-ch-grid">
+                            {channels.map(ch => (
+                                <ChannelStrip
+                                    key={ch.channel}
+                                    channel={ch.channel}
+                                    name={ch.name}
+                                    fader={ch.fader}
+                                    muted={ch.muted}
+                                    isSelected={selectedChannels.includes(ch.channel)}
+                                    onToggle={() => handleChannelToggle(ch.channel)}
+                                    onNameChange={(name) => handleChannelNameChange(ch.channel, name)}
+                                />
+                            ))}
                         </div>
                     )}
                 </div>
 
-                <div className="modal-footer">
-                    <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
-                    <button 
-                        className="btn btn-primary" 
+                <div className="mixer-config-footer">
+                    <button className="btn-secondary" onClick={onClose} type="button">Cancel</button>
+                    <button
+                        className="btn-primary"
                         onClick={handleSave}
                         disabled={selectedChannels.length === 0}
+                        type="button"
                     >
-                        Save Configuration
+                        Apply ({selectedChannels.length} channels)
                     </button>
                 </div>
             </div>
-        </div>
+        </>
     );
 }

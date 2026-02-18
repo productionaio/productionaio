@@ -83,17 +83,19 @@ class AtemSimulator:
     def execCutME(self, me: int):
         with self._lock:
             st = self._ensure_me(me)
-            # In ATEM, cut/auto generally take preview to program.
+            # Preview goes to program (standard ATEM behavior)
+            old_pgm = st.program
             st.program = st.preview
             st.last_transition = "cut"
-            st.history.append(("cut", {"me": me}))
+            st.history.append(("cut", {"me": me, "prev_pgm": old_pgm}))
 
     def execAutoME(self, me: int):
         with self._lock:
             st = self._ensure_me(me)
+            old_pgm = st.program
             st.program = st.preview
             st.last_transition = "auto"
-            st.history.append(("auto", {"me": me, "rate": st.transition_rate}))
+            st.history.append(("auto", {"me": me, "rate": st.transition_rate, "prev_pgm": old_pgm}))
 
     def snapshot(self) -> Dict[str, Any]:
         """Return a JSON-serializable snapshot of state."""
@@ -116,6 +118,7 @@ class AtemSimulator:
 # -------------------------
 
 _atem_clients: Dict[str, Any] = {}
+_atem_connecting: Dict[str, bool] = {}  # Track pending background connections
 _atem_lock = threading.Lock()
 
 
@@ -127,26 +130,54 @@ def _should_use_sim(atem_ip: str) -> bool:
 
 
 def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
-    """Initialize connection to ATEM video switcher (or simulator)."""
+    """Initialize connection to ATEM video switcher (or simulator).
+
+    For real hardware, starts the connection in a background thread so the
+    CONNECT_CHURCH response isn't blocked.  Commands sent before the handshake
+    completes will silently fail (the existing try/except in send_atem_command
+    handles this).
+    """
     global _atem_clients
 
     try:
-        with _atem_lock:
-            if _should_use_sim(atem_ip):
+        if _should_use_sim(atem_ip):
+            with _atem_lock:
                 switcher = AtemSimulator(name=f"{atem_id}-sim")
                 switcher.connect()
                 _atem_clients[atem_id] = switcher
-                print(f"  ✅ ATEM Simulator connected for {atem_id} ({atem_ip})")
-                return True
-
-            if ATEMMax is None:
-                raise RuntimeError("PyATEMMax is not available")
-
-            switcher = ATEMMax(atem_ip)
-            switcher.connect()
-            _atem_clients[atem_id] = switcher
-            print(f"  ✅ ATEM Connected to {atem_id} at {atem_ip}")
+            print(f"  ✅ ATEM Simulator connected for {atem_id} ({atem_ip})")
             return True
+
+        if ATEMMax is None:
+            raise RuntimeError("PyATEMMax is not available — pip install PyATEMMax")
+
+        switcher = ATEMMax()
+        print(f"  📡 ATEM: Connecting to {atem_id} at {atem_ip} (background)...", flush=True)
+        switcher.connect(atem_ip, connTimeout=60)
+
+        # Register the client immediately so get_status reports "connecting"
+        with _atem_lock:
+            _atem_clients[atem_id] = switcher
+            _atem_connecting[atem_id] = True
+
+        # Wait for handshake in a background daemon thread
+        def _wait_for_connection():
+            connected = switcher.waitForConnection(infinite=False)
+            with _atem_lock:
+                _atem_connecting.pop(atem_id, None)
+            if connected:
+                print(f"  ✅ ATEM Connected to {atem_id} at {atem_ip}", flush=True)
+            else:
+                print(f"  ❌ ATEM: {atem_id} at {atem_ip} did not connect within 60s", flush=True)
+                with _atem_lock:
+                    _atem_clients.pop(atem_id, None)
+
+        t = threading.Thread(target=_wait_for_connection, daemon=True,
+                             name=f"atem-connect-{atem_id}")
+        t.start()
+
+        # Return True optimistically — status will show "connecting"
+        return True
     except Exception as e:
         print(f"  ❌ ATEM Connection failed for {atem_id}: {e}")
         return False
@@ -169,11 +200,14 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
     # Real PyATEMMax hardware — read live state
     try:
         out: Dict[str, Any] = {"name": atem_id, "mes": {}}
-        # PyATEMMax exposes programInput and previewInput per ME
+        # PyATEMMax: switcher.programInput[me].videoSource.value
         for me in range(4):  # ATEMs have up to 4 MEs
             try:
-                program = int(switcher.programInput[me].videoSource)
-                preview = int(switcher.previewInput[me].videoSource)
+                pgm_src = switcher.programInput[me].videoSource
+                pvw_src = switcher.previewInput[me].videoSource
+                # .value gives the int, but the object itself may also work
+                program = int(pgm_src.value if hasattr(pgm_src, 'value') else pgm_src)
+                preview = int(pvw_src.value if hasattr(pvw_src, 'value') else pvw_src)
                 out["mes"][str(me)] = {
                     "connected": True,
                     "program": program,
@@ -181,7 +215,7 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
                     "last_transition": "unknown",
                     "transition_rate": 25,
                 }
-            except (IndexError, AttributeError, TypeError):
+            except (IndexError, AttributeError, TypeError, KeyError):
                 # This ME doesn't exist on this ATEM model
                 break
         return out
@@ -190,8 +224,26 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
         return {"name": atem_id, "mes": {}}
 
 
+def _read_program_input(switcher, me: int) -> Optional[int]:
+    """Read current program input from a switcher (real or sim)."""
+    try:
+        if isinstance(switcher, AtemSimulator):
+            with switcher._lock:
+                st = switcher._ensure_me(me)
+                return st.program
+        else:
+            pgm_src = switcher.programInput[me].videoSource
+            return int(pgm_src.value if hasattr(pgm_src, 'value') else pgm_src)
+    except Exception:
+        return None
+
+
 def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> bool:
-    """Send a command to ATEM (or simulator)."""
+    """Send a command to ATEM (or simulator).
+
+    For cut/auto/fade transitions, if flip_flop is True (default), the preview
+    is automatically set to the previous program input after the transition.
+    """
     global _atem_clients
 
     if atem_id not in _atem_clients:
@@ -202,6 +254,7 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
         switcher = _atem_clients[atem_id]
         me = int(data.get("me", 0))
         input_num = int(data.get("input", 1))
+        flip_flop = data.get("flip_flop", True)
 
         if command_type == "program":
             switcher.setProgramInputVideoSource(me, input_num)
@@ -212,18 +265,58 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
             print(f"  👁️  ATEM: {atem_id} Preview ME{me} -> Input {input_num}")
 
         elif command_type == "cut":
+            prev_pgm = _read_program_input(switcher, me) if flip_flop else None
             switcher.execCutME(me)
-            print(f"  ✂️  ATEM: {atem_id} CUT on ME{me}")
+            if flip_flop and prev_pgm is not None:
+                switcher.setPreviewInputVideoSource(me, prev_pgm)
+                print(f"  ✂️  ATEM: {atem_id} CUT on ME{me} (PVW -> {prev_pgm})")
+            else:
+                print(f"  ✂️  ATEM: {atem_id} CUT on ME{me}")
 
         elif command_type == "auto":
+            prev_pgm = _read_program_input(switcher, me) if flip_flop else None
             switcher.execAutoME(me)
-            print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me}")
+            if flip_flop and prev_pgm is not None:
+                switcher.setPreviewInputVideoSource(me, prev_pgm)
+                print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me} (PVW -> {prev_pgm})")
+            else:
+                print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me}")
 
         elif command_type == "fade":
             rate = int(data.get("rate", 25))
+            prev_pgm = _read_program_input(switcher, me) if flip_flop else None
             switcher.setTransitionRate(me, rate)
             switcher.execAutoME(me)
-            print(f"  🎭 ATEM: {atem_id} FADE on ME{me} at rate {rate}")
+            if flip_flop and prev_pgm is not None:
+                switcher.setPreviewInputVideoSource(me, prev_pgm)
+                print(f"  🎭 ATEM: {atem_id} FADE on ME{me} rate {rate} (PVW -> {prev_pgm})")
+            else:
+                print(f"  🎭 ATEM: {atem_id} FADE on ME{me} at rate {rate}")
+
+        elif command_type == "transition_position":
+            position = int(data.get("position", 0))  # 0-10000
+            if isinstance(switcher, AtemSimulator):
+                # Simulator: track position in state
+                with switcher._lock:
+                    st = switcher._ensure_me(me)
+                    st.history.append(("transition_position", {"me": me, "position": position}))
+                    if position >= 9500:
+                        # Complete the transition
+                        old_pgm = st.program
+                        st.program = st.preview
+                        st.preview = old_pgm
+            else:
+                switcher.setTransitionPosition(me, position)
+
+        elif command_type == "set_rate":
+            rate = int(data.get("rate", 25))
+            if isinstance(switcher, AtemSimulator):
+                with switcher._lock:
+                    st = switcher._ensure_me(me)
+                    st.transition_rate = rate
+            else:
+                switcher.setTransitionRate(me, rate)
+            print(f"  🎚️  ATEM: {atem_id} Rate ME{me} -> {rate}")
 
         else:
             print(f"  ⚠️  ATEM: Unknown command type '{command_type}'")
@@ -234,6 +327,20 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
     except Exception as e:
         print(f"  ❌ ATEM Error for {atem_id}: {e}")
         return False
+
+
+def get_status() -> Dict[str, Any]:
+    """Return connection status for all ATEMs."""
+    statuses = {}
+    with _atem_lock:
+        for atem_id, switcher in _atem_clients.items():
+            is_sim = isinstance(switcher, AtemSimulator)
+            is_connecting = _atem_connecting.get(atem_id, False)
+            statuses[atem_id] = {
+                "status": "connecting" if is_connecting else "connected",
+                "sim": is_sim,
+            }
+    return statuses
 
 
 def disconnect_atem(atem_id: Optional[str] = None):

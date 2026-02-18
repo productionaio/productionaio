@@ -83,7 +83,8 @@ def initialize_visca_connection(camera_id, camera_ip, camera_port=52381):
         print(f"  ❌ VISCA Connection failed for {camera_id}: {e}")
         return False
 
-def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed=None):
+def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed=None,
+                       pan_direction=None, tilt_direction=None):
     """
     Sends a VISCA command to control PTZ camera movement.
     
@@ -102,69 +103,78 @@ def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed
     
     try:
         client = _visca_clients[camera_id]
-        
+
         # Use provided speeds or default
         pan = pan_speed if pan_speed is not None else speed
         tilt = tilt_speed if tilt_speed is not None else speed
-        
-        # Normalize speed to VISCA range
-        # Pan/tilt: -24 to 24 (negative = right/down, positive = left/up, 0 = stop)
-        # Zoom: -7 to 7 (negative = zoom out, positive = zoom in, 0 = stop)
-        pan_normalized = max(-24, min(24, pan))
-        tilt_normalized = max(-24, min(24, tilt))
-        zoom_speed_normalized = max(-7, min(7, speed))
-        
+
         direction_lower = direction.lower()
-        
+
+        # visca_over_ip pantilt(pan_speed, tilt_speed):
+        #   pan_speed: -24 to 24 — negative = left, positive = right
+        #   tilt_speed: -24 to 24 — negative = down, positive = up
+
         if direction_lower == 'stop':
-            # Stop pan/tilt by sending 0 speeds
-            client.pantilt(0, 0)
+            client.pantilt(pan_speed=0, tilt_speed=0)
             print(f"  📹 VISCA: Camera {camera_id} STOP")
-        
+
         elif direction_lower == 'left':
-            # Left pan: positive pan speed
             pan_val = max(1, min(24, pan))
-            client.pantilt(pan_val, 0)
+            client.pantilt(pan_speed=-pan_val, tilt_speed=0)
             print(f"  📹 VISCA: Camera {camera_id} LEFT at speed {pan_val}")
-        
+
         elif direction_lower == 'right':
-            # Right pan: negative pan speed
-            pan_val = max(-24, min(-1, -pan))
-            client.pantilt(pan_val, 0)
-            print(f"  📹 VISCA: Camera {camera_id} RIGHT at speed {abs(pan_val)}")
-        
+            pan_val = max(1, min(24, pan))
+            client.pantilt(pan_speed=pan_val, tilt_speed=0)
+            print(f"  📹 VISCA: Camera {camera_id} RIGHT at speed {pan_val}")
+
         elif direction_lower == 'up':
-            # Up tilt: positive tilt speed
             tilt_val = max(1, min(24, tilt))
-            client.pantilt(0, tilt_val)
+            client.pantilt(pan_speed=0, tilt_speed=tilt_val)
             print(f"  📹 VISCA: Camera {camera_id} UP at speed {tilt_val}")
-        
+
         elif direction_lower == 'down':
-            # Down tilt: negative tilt speed
-            tilt_val = max(-24, min(-1, -tilt))
-            client.pantilt(0, tilt_val)
-            print(f"  📹 VISCA: Camera {camera_id} DOWN at speed {abs(tilt_val)}")
-        
+            tilt_val = max(1, min(24, tilt))
+            client.pantilt(pan_speed=0, tilt_speed=-tilt_val)
+            print(f"  📹 VISCA: Camera {camera_id} DOWN at speed {tilt_val}")
+
+        elif direction_lower == 'pantilt':
+            # Combined pan+tilt for diagonal movement
+            pan_val = max(1, min(24, pan))
+            tilt_val = max(1, min(24, tilt))
+            p = -pan_val if pan_direction == 'left' else pan_val if pan_direction == 'right' else 0
+            t = tilt_val if tilt_direction == 'up' else -tilt_val if tilt_direction == 'down' else 0
+            client.pantilt(pan_speed=p, tilt_speed=t)
+            print(f"  📹 VISCA: Camera {camera_id} PANTILT pan={p} tilt={t}")
+
         elif direction_lower == 'zoom_in':
-            # Zoom in: positive zoom speed
             zoom_val = max(1, min(7, speed))
             client.zoom(zoom_val)
             print(f"  📹 VISCA: Camera {camera_id} ZOOM IN at speed {zoom_val}")
-        
+
         elif direction_lower == 'zoom_out':
-            # Zoom out: negative zoom speed
-            zoom_val = max(-7, min(-1, -speed))
-            client.zoom(zoom_val)
-            print(f"  📹 VISCA: Camera {camera_id} ZOOM OUT at speed {abs(zoom_val)}")
-        
+            zoom_val = max(1, min(7, speed))
+            client.zoom(-zoom_val)
+            print(f"  📹 VISCA: Camera {camera_id} ZOOM OUT at speed {zoom_val}")
+
         else:
             print(f"  ⚠️  VISCA: Unknown direction '{direction}'")
             return False
-        
+
         return True
         
     except Exception as e:
         print(f"  ❌ VISCA Error for {camera_id}: {e}")
+        # Mark camera as disconnected on socket/connection errors
+        if 'onnect' in str(e).lower() or 'broken pipe' in str(e).lower() or 'reset' in str(e).lower():
+            with _visca_lock:
+                if camera_id in _visca_clients and not isinstance(_visca_clients[camera_id], ViscaSimulator):
+                    try:
+                        _visca_clients[camera_id].close_connection()
+                    except Exception:
+                        pass
+                    del _visca_clients[camera_id]
+                    print(f"  ⚠️  VISCA: Camera {camera_id} removed due to connection error", flush=True)
         return False
 
 def store_preset(camera_id, preset_id):
@@ -212,6 +222,19 @@ def recall_preset(camera_id, preset_id):
     except Exception as e:
         print(f"  ❌ VISCA Error recalling preset for {camera_id}: {e}")
         return False
+
+def get_status():
+    """Return connection status for all cameras."""
+    statuses = {}
+    with _visca_lock:
+        for cam_id, client in _visca_clients.items():
+            is_sim = isinstance(client, ViscaSimulator)
+            statuses[cam_id] = {
+                "status": "connected",
+                "sim": is_sim,
+            }
+    return statuses
+
 
 def disconnect_visca(camera_id=None):
     """

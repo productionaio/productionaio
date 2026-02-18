@@ -1,278 +1,285 @@
-# Production AIO - Universal Remote Console
+# Production AIO
 
-A desktop application for remote church production control, combining Electron (UI) and Python (hardware control) in a hybrid architecture.
+All-in-one production control for houses of worship. One app controls your audio mixer, PTZ cameras, and video switcher — from a single screen, remotely, or fully automated by AI.
 
-## 🏗️ Architecture
+## System Architecture
 
-- **Frontend:** Electron + React (UI layer)
-- **Backend:** Python 3 (hardware protocol handlers)
-- **Communication:** ZeroMQ (inter-process communication)
-
-## 📋 Prerequisites
-
-- Node.js (v16 or higher)
-- Python 3.8 or higher
-- npm or yarn
-
-## 🚀 Setup Instructions
-
-### 1. Install Node.js Dependencies
-
-```bash
-npm install
+```
+                        SDI Outputs
+┌──────────────┐   ┌──────────────────┐   ┌─────────────────┐
+│  PTZ Cameras │   │  Blackmagic ATEM │   │  DeckLink Duo 2 │
+│  (VISCA/IP)  │   │  SDI Extreme ISO │   │  (PCIe / Dock)  │
+└──────┬───────┘   └──────┬───────────┘   └────────┬────────┘
+       │                  │ PTZ 1 ISO ──────────── │ SDI In 1
+       │                  │ PTZ 2 ISO ──────────── │ SDI In 2
+       │                  │ Multiview ─────────────│ SDI In 3
+       │                  │ Program ───────────────│ SDI In 4
+       │                  │                        │
+       │ VISCA            │ ATEM Protocol          │ PCIe
+       │ (Ethernet)       │ (Ethernet)             │ (video frames)
+       │                  │                        │
+┌──────▼──────────────────▼────────────────────────▼────────┐
+│                  POE Switch / Gateway                      │
+└──────────────────────────┬────────────────────────────────┘
+                           │ Ethernet
+                ┌──────────▼──────────┐
+                │  Audio Mixer        │
+                │  (OSC / MIDI-TCP)   │
+                └──────────┬──────────┘
+                           │
+       ┌───────────────────▼───────────────────────────┐
+       │        PRODUCTION AIO HARDWARE                │
+       │  Mac Mini / PC with DeckLink + Ethernet       │
+       │                                               │
+       │  ┌─────────────────────────────────────────┐  │
+       │  │  Python Backend                         │  │
+       │  │  • ATEM control (PyATEMMax / UDP)       │  │
+       │  │  • PTZ control (VISCA-over-IP / TCP)    │  │
+       │  │  • Audio mixer (OSC/UDP or MIDI/TCP)    │  │
+       │  │  • DeckLink capture (ffmpeg → go2rtc)   │  │
+       │  │  • REST API on :8080                    │  │
+       │  │  • ZMQ PUB on :5556 (real-time events)  │  │
+       │  └──────────────┬──────────────────────────┘  │
+       │                 │ ZMQ                          │
+       │  ┌──────────────▼──────────────────────────┐  │
+       │  │  Electron + React UI                    │  │
+       │  │  • SDI Multiview (DeckLink → WebRTC)    │  │
+       │  │  • ATEM switcher panel + T-bar          │  │
+       │  │  • PTZ joystick + presets               │  │
+       │  │  • Audio rotary knobs + meters          │  │
+       │  │  • Scene store/recall                   │  │
+       │  └─────────────────────────────────────────┘  │
+       └───────────────────┬───────────────────────────┘
+                           │ Internet (Phase 2)
+                ┌──────────▼──────────┐
+                │  Remote Operator /  │
+                │  Phone Home / AI    │
+                └─────────────────────┘
 ```
 
-### 2. Set Up Python Environment
+### Signal Flow
+
+| Signal | Path | Protocol |
+|--------|------|----------|
+| **Video (SDI)** | ATEM outputs → DeckLink Duo 2 → ffmpeg → go2rtc → WebRTC | SDI → PCIe → WebRTC |
+| **Audio control** | App → Mixer | OSC/UDP (Behringer/Yamaha) or MIDI/TCP (A&H SQ) |
+| **Video switching** | App → ATEM | PyATEMMax / UDP |
+| **Camera control** | App → PTZ cameras | VISCA-over-IP / TCP |
+| **Meters/feedback** | Hardware → App | ZMQ PUB/SUB on :5556 |
+
+## Quick Start
 
 ```bash
+# Install Node dependencies
+npm install
+
+# Set up Python environment
 cd py_backend
 python3 -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+source venv/bin/activate    # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-```
+cd ..
 
-### 3. Run the Application
-
-```bash
+# Run the app
 npm start
 ```
 
-This will:
-- Start the Python backend service
-- Launch the Electron window
-- Connect the UI to the backend via ZeroMQ
+Click **Demo Mode** in the connection drawer to explore without hardware.
 
-## 🧪 Testing the Application
+### DeckLink Setup
 
-### Quick Visual Test (No Hardware Needed)
+1. Install [Blackmagic Desktop Video](https://www.blackmagicdesign.com/support/) drivers
+2. Install ffmpeg with DeckLink support (`brew install ffmpeg` on macOS)
+3. Connect ATEM SDI outputs to DeckLink inputs
+4. In the app's System Setup, enable **DeckLink** and configure input assignments
+5. go2rtc is auto-downloaded on first connect (~5MB)
 
-1. Start the app: `npm start`
-2. Click "🔌 Connect to Church"
-3. Fill in test data (use `127.0.0.1` for IPs)
-4. Save profile and connect
-5. Move faders and joystick - check terminal for command output
+## What Works Today
 
-### Test with Simulators
+### Video Monitoring (SDI Multiview)
+- **DeckLink Duo 2** capture via ffmpeg → go2rtc → WebRTC pipeline.
+- ATEM Multiview feed shows all inputs (cameras, graphics, media players, aux).
+- Program output feed for streaming/recording reference.
+- Individual camera ISO feeds from ATEM SDI outputs.
+- Tally borders: red = on program, green = on preview.
+- Click any camera tile to set ATEM preview.
+- go2rtc binary auto-downloaded from GitHub on first run.
 
-**Test OSC (Audio Mixer):**
-```bash
-# Terminal 1: Start OSC monitor
-cd py_backend
-source venv/bin/activate
-python test_osc_monitor.py 9000
+### ATEM Video Switcher
+- Program/preview input selection (8 inputs) with source labels.
+- Cut, Auto, and Fade transitions.
+- **T-bar fader** for manual transitions (drag to complete, release to abort).
+- **Flip-flop mode** — preview auto-swaps to previous program after cut/auto.
+- Transition rate slider in seconds (0.5s–8.0s).
+- Multiple ME (Mix Effect) support.
+- Background connection — ATEM handshake doesn't block app startup (60s timeout).
 
-# Terminal 2: Start the app
-npm start
-# Then connect with mixer IP: 127.0.0.1:9000
-```
+### Audio Mixer Control
+- **Allen & Heath SQ-5/6/7** — Full MIDI-over-TCP control on port 51325. Fader level (NRPN 0x40), mute (Note On/Off), 48 input channels. Live meter arcs on rotary knobs.
+- **Behringer X32/M32** — OSC control on port 10023. Fader level, channel names, real-time meter feedback.
+- **Yamaha QL/CL/TF** — OSC control on port 49280.
+- Rotary knob UI with drag, scroll wheel, dB readout, and color-coded meter rings.
+- 8-knob pages with prev/next navigation for large channel counts (up to 48).
+- Channel configurer with auto-discovery and sync.
+- Auto-reconnection with exponential backoff (SQ).
 
-**Test VISCA (PTZ Camera):**
-```bash
-# Terminal 1: Start VISCA listener
-cd py_backend
-source venv/bin/activate
-python test_visca_listener.py 52381
+### PTZ Camera Control
+- VISCA-over-IP on port 52381 (Sony, Panasonic, most PTZ cameras).
+- Joystick with proportional pan/tilt speed (1-24). Debounced stop on release.
+- Zoom in/out buttons.
+- 6 presets per camera (store and recall).
+- Multi-camera support with per-camera controls.
+- Camera → ATEM input mapping (click camera to set ATEM preview).
 
-# Terminal 2: Start the app
-npm start
-# Then connect with camera IP: 127.0.0.1:52381
-```
-
-### Automated Backend Test
-
-Test the Python backend directly:
-```bash
-# Make sure the app is running first (npm start)
-cd py_backend
-source venv/bin/activate
-python ../test_connection.py
-```
-
-See `TESTING_GUIDE.md` for detailed testing instructions.
-
-## 📁 Project Structure
-
-```
-productionaio/
-├── main.js                 # Electron main process
-├── src/
-│   ├── index.html          # React entry point
-│   ├── App.jsx             # Main dashboard
-│   ├── components/         # React components
-│   └── styles/             # CSS styling
-└── py_backend/
-    ├── main.py             # Python ZMQ listener
-    ├── modules/            # Protocol handlers (OSC, VISCA, ATEM)
-    └── config.json         # Church profiles
-```
-
-## 🔧 Development
-
-The Python backend runs as a child process spawned by Electron. Communication happens via ZeroMQ on `tcp://127.0.0.1:5555`.
-
-### Command Format
-
-Commands sent from UI to Python backend:
-
-**Audio Fader:**
-```json
-{
-  "type": "AUDIO_FADER",
-  "data": {
-    "ch": 1,
-    "val": 0.75,
-    "mixer_type": "behringer"
-  }
-}
-```
-
-**Real-Time Audio Meters:**
-The application receives real-time audio meter data from mixers via OSC. To enable meter feedback:
-
-- **Behringer X32/M32:** Configure the mixer to send meter data to your computer's IP on port 10000 (default). In X32-Edit, go to Setup > Remote and enable OSC meter output.
-- **Yamaha QL/CL/TF:** Enable OSC meter transmission in the mixer's network settings.
-- **Allen & Heath SQ:** Not currently supported via OSC. SQ uses MIDI over TCP/IP (see Supported Hardware section).
-
-Meter data is automatically received and displayed on the audio faders in real-time.
-
-**PTZ Camera:**
-```json
-{
-  "type": "PTZ_MOVE",
-  "data": {
-    "camera_id": "cam1",
-    "direction": "left",
-    "speed": 5
-  }
-}
-```
-
-**ATEM Switcher:**
-```json
-{
-  "type": "ATEM_COMMAND",
-  "data": {
-    "atem_id": "atem1",
-    "command": "program",
-    "input": 1,
-    "me": 0
-  }
-}
-```
-
-### Supported ATEM Commands
-- `program` - Set program input
-- `preview` - Set preview input
-- `cut` - Perform cut transition
-- `auto` - Perform auto transition
-- `fade` - Perform fade transition (with rate)
-
-## ⌨️ Keyboard Shortcuts
+### Keyboard Shortcuts
 
 | Shortcut | Action |
 |----------|--------|
-| `Cmd/Ctrl + K` or `Cmd/Ctrl + N` | Open connection modal |
-| `Cmd/Ctrl + D` | Disconnect from current church |
-| `Escape` | Close modal/dialog |
-| `1-8` | Focus audio fader (when connected) |
-| `Arrow Keys` | Control PTZ camera (when connected) |
+| `1-8` | Set ATEM preview input |
+| `Shift + 1-8` | Set ATEM program input (direct) |
+| `Space` | CUT transition |
+| `Enter` | AUTO transition |
+| `Arrow Keys` | PTZ camera control |
+| `Cmd/Ctrl + K` | Open connection drawer |
+| `Cmd/Ctrl + D` | Disconnect |
+| `Escape` | Close drawer |
 
-**Note:** On macOS, use `Cmd`; on Windows/Linux, use `Ctrl`.
+### Scenes & Profiles
+- 8 scene slots capturing fader positions + ATEM program/preview state.
+- Church profiles with all hardware IPs, mixer type, camera list, DeckLink config.
+- Profile save/load persisted to `py_backend/config.json`.
 
-## 🎛️ Supported Hardware
+### Demo / Simulator Mode
+- Every hardware module has a built-in simulator.
+- Demo mode pre-populates 8 channels with names, fader positions, and animated meters.
+- No hardware or network required — runs entirely local.
 
-### Audio Mixers (via OSC)
-- ✅ **Behringer X32/M32** - Port 9000
-- ✅ **Yamaha QL/CL/TF Series** - Port 10023
-- ⚠️ **Allen & Heath SQ Series** - Does NOT support OSC natively (see note below)
+### REST API (for external control / AI agents)
+- `GET /api/health` — Health check
+- `GET /api/state` — Full system state snapshot
+- `POST /api/command` — Send any command (same format as ZMQ)
+- `GET /api/events` — Server-Sent Events stream for real-time updates
+- Runs on port 8080 when backend starts.
 
-> **Allen & Heath SQ Note:** The SQ series uses **MIDI over TCP/IP** (port 51325) as its documented external control protocol — not OSC. The proprietary protocol used by SQ MixPad runs on port 51326 and is undocumented. [Mixing Station](https://mixingstation.app/) has reverse-engineered this protocol and can act as a bridge (OSC/REST API), but requires a paid A&H license. Native MIDI-TCP support is planned for a future release.
+---
 
-### PTZ Cameras (via VISCA-over-IP)
-- ✅ **Sony PTZ Cameras** - Port 52381 (default)
-- ✅ **Panasonic PTZ Cameras** - Port 52381 (default)
-- ✅ **Most VISCA-compatible cameras**
+## Roadmap
 
-### Video Switchers
-- ✅ **Blackmagic Design ATEM** - Via PyATEMMax library
+### Phase 1: Local Production Control (current)
+Single-operator, single-venue, all hardware on the same LAN.
 
-## 🚀 Phase 2 Features
+- [x] SQ MIDI-TCP fader control + live meter arcs
+- [x] Knob pagination for 48-channel mixers
+- [x] Channel configurer with auto-discovery and sync
+- [x] Auto-reconnection with exponential backoff
+- [x] Per-device status indicators (mixer, ATEM, cameras)
+- [x] PTZ joystick with proportional speed + debounced stop
+- [x] ATEM flip-flop, T-bar, rate in seconds
+- [x] Keyboard shortcuts for ATEM switching
+- [x] DeckLink SDI multiview with tally borders
+- [x] go2rtc auto-download for WebRTC streaming
+- [ ] **DeckLink hardware testing** — Validate ffmpeg capture pipeline with real DeckLink Duo 2
+- [ ] **PTZ preset thumbnails** — Capture snapshot from DeckLink ISO feed when saving a preset
+- [ ] **Audio-follows-video** — Auto-mute/unmute mixer channels based on which camera is on program
+- [ ] **Scene snapshots** — Include PTZ positions in scene store/recall
+- [ ] **SQ MIDI feedback** — Guide user to enable MIDI feedback on SQ
 
-### ✅ Completed
-- [x] OSC client for audio mixers (Behringer, Yamaha, Allen & Heath)
-- [x] VISCA client for PTZ cameras
-- [x] Connection modal for church profiles
-- [x] PTZ joystick component with throttling and centering fixes
-- [x] ATEM video switcher control (backend + UI)
-- [x] ATEM UI controls (program/preview/cut/auto/fade buttons)
-- [x] Keyboard shortcuts (Cmd+K/N, Cmd+D, Arrow keys, 1-8)
-- [x] Multi-camera support
-- [x] Profile save/load functionality
-- [x] Network interface selector (similar to Dante configurer)
-- [x] WebRTC video streaming structure (HTTP/HLS support)
-- [x] PTZ preset store and recall (6 presets per camera)
-- [x] Audio meter visualization (VU meters on faders)
-- [x] Scene store/recall functionality (8 scenes)
-- [x] Compact single-screen layout (no scrolling)
-- [x] Test environment with simulators
+### Phase 2: Remote Production Hub
+Control any venue from anywhere. The hardware box stays on-site.
 
-### 🔄 Future Enhancements
+- [ ] **Bridge mode** — Production AIO hardware at the church runs as a bridge. Exposes WebSocket relay for remote operators. DeckLink feeds stream over WebRTC.
+- [ ] **Homerun beacon** — Once all hardware checks pass, the bridge pings a cloud endpoint. Managers get a push notification: "Faith Community is LIVE and ready."
+- [ ] **Remote operator client** — Web-based client connects to the bridge over the internet. Same UI, same controls, sub-second latency.
+- [ ] **Multi-site dashboard** — Single overview screen showing status of multiple churches. "Site A: LIVE, Site B: Offline, Site C: Rehearsal."
+- [ ] **Role-based access** — Director (full control), Camera Op (PTZ only), Audio Op (mixer only), Monitor (view-only).
+- [ ] **Intercom/talkback** — WebRTC audio channel between remote director and local team.
+- [ ] **Session recording** — Log every operator action for training AI in Phase 3.
 
-**Immediate:**
-- [x] Real-time audio meter feedback from mixers
-- [x] Demo/simulation mode for all hardware
-- [ ] Allen & Heath SQ MIDI-TCP control module (replace OSC placeholder)
-- [ ] Fix A&H SQ meter data via MIDI SysEx or Mixing Station bridge
-- [ ] Full WebRTC signaling server integration
+### Phase 3: AI Agent Automation
+Let an AI agent run the entire production with human monitoring.
 
-**AI Agent Automation (Core Goal):**
-- [x] Headless/API mode — REST/SSE API on port 8080 (GET /api/state, POST /api/command, GET /api/events)
-- [ ] Multi-site session manager — connect to multiple production systems simultaneously
-- [ ] Audio analysis pipeline — real-time level monitoring, clipping detection, silence alerts
-- [ ] Automated mix adjustments — AI-driven gain staging based on meter analysis
-- [ ] Camera automation — AI-triggered preset recalls based on production cues
-- [ ] ATEM automation — programmatic scene switching on schedule or audio triggers
-- [ ] Event/cue system — time-based and trigger-based automation sequences
-- [ ] Agent dashboard — single overview for monitoring multiple live productions
-- [ ] Alerting — push notifications for audio issues, camera offline, switcher errors
+- [ ] **Speaker detection** — Audio analysis identifies who is speaking → auto-switch to their camera.
+- [ ] **Shot composition AI** — PTZ auto-framing: keep speaker centered, zoom based on number of people.
+- [ ] **Service flow engine** — Upload order of service → AI knows when to switch between wide/tight/graphics.
+- [ ] **Auto-gain staging** — AI maintains target levels per channel. Vocals at -12dB, music at -18dB.
+- [ ] **Rules engine** — "If pastor mic > -20dB for 3s, cut to Cam 1." "If worship starts, recall Scene 2."
+- [ ] **ATEM auto-switching** — Programmatic cuts/dissolves driven by audio cues and camera logic.
+- [ ] **Confidence scoring** — AI shows its confidence level, human can override at any time.
+- [ ] **Training from logs** — Learn from Phase 2 session recordings how human operators switch.
 
-**Hardware & Protocol:**
-- [ ] Multi-ME (Mix Effect) support for ATEM
-- [ ] Advanced PTZ features (focus, iris control)
-- [ ] Allen & Heath dLive/Avantis support (also MIDI-TCP)
-- [ ] Dante/AES67 audio monitoring integration
-- [ ] NDI video source support
+### Phase 4: Hardware & Distribution
+Package and ship.
 
-## 🐛 Troubleshooting
+- [ ] **Hardware box spec** — Mac Mini M-series + Thunderbolt PCIe dock + DeckLink Duo 2. Single-box production system.
+- [ ] **Multi-mixer support** — Yamaha TF/CL/QL full parity, dLive/Avantis, Midas M32.
+- [ ] **Program output streaming** — DeckLink program feed encoded and streamed to YouTube/Facebook Live.
+- [ ] **Electron auto-updater** — Ship updates without manual reinstall.
+- [ ] **Windows/Mac/Linux installers** — Polished packaging with code signing.
+- [ ] **Setup wizard** — Foolproof first-run for church IT volunteers.
+- [ ] **License system** — Per-site or subscription licensing.
 
-**Python backend not starting:**
-- Ensure Python 3 is installed and in PATH
-- Check that all Python dependencies are installed: `pip install -r py_backend/requirements.txt`
-- Verify the `py_backend/main.py` file exists
-- Check terminal for Python import errors
+---
 
-**ZMQ connection errors:**
-- Wait 2-3 seconds after app launch for Python to initialize
-- Check that port 5555 is not in use by another application
-- Verify virtual environment is activated
+## Project Structure
 
-**OSC/VISCA not connecting:**
-- Verify IP addresses are correct
-- Check network connectivity (ping the device)
-- Ensure ports are not blocked by firewall
-- For testing, use `127.0.0.1` with test listeners
+```
+productionaio/
+├── main.js                          # Electron main process, IPC, ZMQ bridge
+├── package.json                     # Dependencies and build config
+├── src/
+│   ├── index.html                   # HTML entry point
+│   ├── App.jsx                      # Main dashboard + AudioKnob component
+│   ├── components/
+│   │   ├── ATEMControl.jsx          # ATEM switcher panel + T-bar
+│   │   ├── MixerConfigurer.jsx      # Channel config drawer
+│   │   ├── NetworkSelector.jsx      # NIC picker
+│   │   ├── PTZJoystick.jsx          # Joystick with proportional speed
+│   │   ├── PTZPresets.jsx           # 6-preset store/recall
+│   │   ├── SceneRecall.jsx          # 8-scene store/recall
+│   │   ├── SystemSetupDrawer.jsx    # Profiles + DeckLink config + Demo Mode
+│   │   └── VideoPlayer.jsx          # WebRTC/HLS video (go2rtc signaling)
+│   └── styles/
+│       └── main.css                 # Full app styling (dark theme)
+└── py_backend/
+    ├── main.py                      # ZMQ server + command dispatcher
+    ├── config.json                  # Profiles, scenes, channel configs
+    ├── requirements.txt             # Python dependencies
+    ├── bin/                         # Auto-downloaded binaries (gitignored)
+    │   └── go2rtc                   # WebRTC media server
+    └── modules/
+        ├── api_server.py            # REST API + SSE on :8080
+        ├── atem_client.py           # Blackmagic ATEM control (PyATEMMax)
+        ├── decklink_capture.py      # DeckLink SDI capture (ffmpeg → go2rtc)
+        ├── osc_client.py            # Behringer/Yamaha mixer (OSC/UDP)
+        ├── osc_server.py            # OSC meter receiver
+        ├── sq_client.py             # Allen & Heath SQ (MIDI/TCP)
+        ├── stream_server.py         # go2rtc subprocess + auto-download
+        └── visca_client.py          # PTZ camera (VISCA/TCP)
+```
 
-**ATEM not connecting:**
-- Ensure ATEM is on the same network
-- Default ATEM IP is usually `192.168.10.240` (check ATEM settings)
-- Verify PyATEMMax library is installed: `pip install PyATEMMax`
+## Supported Hardware
 
-**UI not responding:**
-- Open DevTools (Cmd+Option+I on macOS, Ctrl+Shift+I on Windows/Linux)
-- Check console for JavaScript errors
-- Verify Electron IPC is working
-- Try restarting the application
+| Device | Protocol | Port | Status |
+|--------|----------|------|--------|
+| Allen & Heath SQ-5/6/7 | MIDI over TCP | 51325 | Full control + meters |
+| Behringer X32/M32 | OSC over UDP | 10023 | Full control + meters |
+| Yamaha QL/CL/TF | OSC over UDP | 49280 | Fader control |
+| Blackmagic ATEM | PyATEMMax (UDP) | Auto | Full control + flip-flop |
+| Blackmagic DeckLink Duo 2 | ffmpeg (PCIe) | N/A | SDI capture → WebRTC |
+| Sony/Panasonic PTZ | VISCA over IP | 52381 | Full control + presets |
 
-## 📄 License
+## Troubleshooting
+
+**DeckLink not capturing:** Ensure [Desktop Video](https://www.blackmagicdesign.com/support/) drivers are installed. Run `ffmpeg -f decklink -list_devices 1 -i dummy` to verify the DeckLink is detected. On macOS, you may need to grant screen recording permissions.
+
+**go2rtc not starting:** The binary auto-downloads on first connect. If download fails (no internet), manually download from https://github.com/AlexxIT/go2rtc/releases and place in `py_backend/bin/`.
+
+**ATEM not connecting:** Connection happens in the background (60s timeout). Watch the terminal for "ATEM Connected" message. Default IP is usually `192.168.10.240`. Ensure same subnet.
+
+**SQ mixer not syncing fader positions:** Enable MIDI feedback on the mixer: `Setup > MIDI > TCP` and ensure "Send NRPN" is enabled.
+
+**Meters not showing:** For SQ, meters fall back to fader-position animation when SysEx meters aren't available. Move a fader to see the arc animate.
+
+## License
 
 MIT
