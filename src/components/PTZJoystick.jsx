@@ -9,7 +9,8 @@ function ZoomButtons({ onMove, onStop }) {
         const handleUp = () => {
             if (zoomingRef.current) {
                 zoomingRef.current = false;
-                if (onStop) onStop();
+                // Send zoom_stop specifically (generic 'stop' only stops pan/tilt)
+                if (onMove) onMove({ direction: 'zoom_stop' });
             }
             window.removeEventListener('mouseup', handleUp);
             window.removeEventListener('touchend', handleUp);
@@ -59,7 +60,7 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
         }
 
         if (Math.abs(y) > threshold) {
-            tiltDir = y > 0 ? 'down' : 'up';
+            tiltDir = y > 0 ? 'up' : 'down';
             tiltSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(y) * 24)));
         }
 
