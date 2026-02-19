@@ -274,13 +274,16 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
                 print(f"  ✂️  ATEM: {atem_id} CUT on ME{me}")
 
         elif command_type == "auto":
+            rate = int(data.get("rate", 0))
+            if rate > 0:
+                switcher.setTransitionRate(me, rate)
             prev_pgm = _read_program_input(switcher, me) if flip_flop else None
             switcher.execAutoME(me)
             if flip_flop and prev_pgm is not None:
                 switcher.setPreviewInputVideoSource(me, prev_pgm)
-                print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me} (PVW -> {prev_pgm})")
+                print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me} rate={rate} (PVW -> {prev_pgm})")
             else:
-                print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me}")
+                print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me} rate={rate}")
 
         elif command_type == "fade":
             rate = int(data.get("rate", 25))

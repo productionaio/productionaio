@@ -131,6 +131,18 @@ body {
   border-color: rgba(248, 113, 113, 0.2);
 }
 
+.ping-value {
+  font-size: 9px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  margin-left: 2px;
+  opacity: 0.7;
+}
+
+.ping-ok .ping-value { color: #4ade80; }
+.ping-high .ping-value { color: #fbbf24; }
+.ping-lost { border-color: rgba(248, 113, 113, 0.4) !important; animation: pulse-status 1.5s ease-in-out infinite; }
+.ping-lost .ping-value { color: #f87171; font-weight: 700; }
+
 @keyframes pulse-status {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.5; }

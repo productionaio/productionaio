@@ -43,7 +43,7 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState }) {
 
     const handleAuto = () => {
         if (onCommand) {
-            onCommand({ command: 'auto', me, flip_flop: flipFlop });
+            onCommand({ command: 'auto', me, rate: transitionRate, flip_flop: flipFlop });
         }
     };
 

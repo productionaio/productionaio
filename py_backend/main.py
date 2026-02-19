@@ -415,6 +415,56 @@ def dispatch_command(cmd_type, data):
         response["message"] = "pong"
         response["timestamp"] = time.time()
 
+    elif cmd_type == 'PING_DEVICES':
+        import subprocess
+        devices = {}
+        # Ping mixer
+        mixer_ip = data.get('mixer_ip', '')
+        if _is_valid_ip(mixer_ip) and mixer_ip.upper() not in ('SIM', 'SIMULATOR'):
+            try:
+                start = time.time()
+                result = subprocess.run(
+                    ['ping', '-c', '1', '-W', '1', mixer_ip],
+                    capture_output=True, timeout=2
+                )
+                latency = round((time.time() - start) * 1000)
+                devices['mixer'] = {'ip': mixer_ip, 'latency_ms': latency, 'reachable': result.returncode == 0}
+            except Exception:
+                devices['mixer'] = {'ip': mixer_ip, 'latency_ms': -1, 'reachable': False}
+
+        # Ping ATEM
+        atem_ip = data.get('atem_ip', '')
+        if _is_valid_ip(atem_ip) and atem_ip.upper() not in ('SIM', 'SIMULATOR'):
+            try:
+                start = time.time()
+                result = subprocess.run(
+                    ['ping', '-c', '1', '-W', '1', atem_ip],
+                    capture_output=True, timeout=2
+                )
+                latency = round((time.time() - start) * 1000)
+                devices['atem'] = {'ip': atem_ip, 'latency_ms': latency, 'reachable': result.returncode == 0}
+            except Exception:
+                devices['atem'] = {'ip': atem_ip, 'latency_ms': -1, 'reachable': False}
+
+        # Ping cameras
+        for cam in data.get('cameras', []):
+            cam_ip = (cam.get('ip') or '').strip()
+            cam_id = cam.get('id', '')
+            if _is_valid_ip(cam_ip) and cam_ip.upper() not in ('SIM', 'SIMULATOR'):
+                try:
+                    start = time.time()
+                    result = subprocess.run(
+                        ['ping', '-c', '1', '-W', '1', cam_ip],
+                        capture_output=True, timeout=2
+                    )
+                    latency = round((time.time() - start) * 1000)
+                    devices[cam_id] = {'ip': cam_ip, 'latency_ms': latency, 'reachable': result.returncode == 0}
+                except Exception:
+                    devices[cam_id] = {'ip': cam_ip, 'latency_ms': -1, 'reachable': False}
+
+        response["devices"] = devices
+        response["message"] = "Ping complete"
+
     elif cmd_type == 'QUERY_MIXER_CHANNELS':
         mixer_type = data.get('mixer_type', _active_mixer_type)
         max_channels = data.get('max_channels', 32)

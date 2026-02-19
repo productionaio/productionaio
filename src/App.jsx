@@ -119,6 +119,7 @@ function App() {
         atem: {},      // { atem_id: { status, sim } }
         cameras: {},   // { cam_id: { status, sim } }
     });
+    const [devicePings, setDevicePings] = React.useState({}); // { device_key: { latency_ms, reachable } }
     const KNOBS_PER_PAGE = 8;
 
     const handleCommand = async (type, data) => {
@@ -286,6 +287,13 @@ function App() {
         handleCommand('ATEM_COMMAND', {
             atem_id: atemId,
             ...commandData
+        }).then(() => {
+            // Immediately poll ATEM state so UI updates without waiting for next 2s interval
+            handleCommand('QUERY_ATEM_STATE', { atem_id: atemId }).then(resp => {
+                if (resp?.status === 'ok' && resp.atem_state) {
+                    setAtemState(resp.atem_state);
+                }
+            }).catch(() => {});
         });
     };
 
@@ -514,6 +522,29 @@ function App() {
     }, [connectedChurch?.atem_ip, connectedChurch?.atem_id]);
 
 
+    // Device ping monitoring
+    React.useEffect(() => {
+        if (!connectedChurch) return;
+        const isSim = connectedChurch._demo || connectedChurch.mixer_ip === 'SIM';
+        if (isSim) return; // Skip ping in demo mode
+
+        const pingDevices = () => {
+            handleCommand('PING_DEVICES', {
+                mixer_ip: connectedChurch.mixer_ip || '',
+                atem_ip: connectedChurch.atem_ip || '',
+                cameras: connectedChurch.cameras || []
+            }).then(resp => {
+                if (resp?.status === 'ok' && resp.devices) {
+                    setDevicePings(resp.devices);
+                }
+            }).catch(() => {});
+        };
+
+        pingDevices();
+        const interval = setInterval(pingDevices, 5000); // Every 5 seconds
+        return () => clearInterval(interval);
+    }, [connectedChurch]);
+
     // Keyboard Shortcuts
     React.useEffect(() => {
         const handleKeyDown = (e) => {
@@ -628,24 +659,40 @@ function App() {
                     )}
                     {connectedChurch && (
                         <div className="device-status-bar">
-                            {deviceStatus.mixer && (
-                                <span className={`device-badge device-${deviceStatus.mixer.status}`}
-                                    title={deviceStatus.mixer.message || deviceStatus.mixer.ip || ''}>
-                                    {deviceStatus.mixer.status === 'connected' ? '\u25CF' :
-                                     deviceStatus.mixer.status === 'reconnecting' ? '\u25CB' : '\u25CB'}
-                                    {' '}Mixer
-                                </span>
-                            )}
-                            {Object.entries(deviceStatus.atem || {}).map(([id, s]) => (
-                                <span key={id} className={`device-badge device-${s.status}`}>
-                                    {s.status === 'connected' ? '\u25CF' : '\u25CB'} ATEM
-                                </span>
-                            ))}
-                            {Object.entries(deviceStatus.cameras || {}).map(([id, s]) => (
-                                <span key={id} className={`device-badge device-${s.status}`}>
-                                    {s.status === 'connected' ? '\u25CF' : '\u25CB'} {id}
-                                </span>
-                            ))}
+                            {deviceStatus.mixer && (() => {
+                                const ping = devicePings.mixer;
+                                const pingClass = !ping ? '' : !ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok';
+                                return (
+                                    <span className={`device-badge device-${deviceStatus.mixer.status} ${pingClass}`}
+                                        title={ping ? `${ping.latency_ms}ms to ${ping.ip}` : deviceStatus.mixer.ip || ''}>
+                                        {deviceStatus.mixer.status === 'connected' ? '\u25CF' : '\u25CB'}
+                                        {' '}Mixer
+                                        {ping && <span className="ping-value">{ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}</span>}
+                                    </span>
+                                );
+                            })()}
+                            {Object.entries(deviceStatus.atem || {}).map(([id, s]) => {
+                                const ping = devicePings.atem;
+                                const pingClass = !ping ? '' : !ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok';
+                                return (
+                                    <span key={id} className={`device-badge device-${s.status} ${pingClass}`}
+                                        title={ping ? `${ping.latency_ms}ms to ${ping.ip}` : ''}>
+                                        {s.status === 'connected' ? '\u25CF' : '\u25CB'} ATEM
+                                        {ping && <span className="ping-value">{ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}</span>}
+                                    </span>
+                                );
+                            })}
+                            {Object.entries(deviceStatus.cameras || {}).map(([id, s]) => {
+                                const ping = devicePings[id];
+                                const pingClass = !ping ? '' : !ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok';
+                                return (
+                                    <span key={id} className={`device-badge device-${s.status} ${pingClass}`}
+                                        title={ping ? `${ping.latency_ms}ms to ${ping.ip}` : ''}>
+                                        {s.status === 'connected' ? '\u25CF' : '\u25CB'} {id}
+                                        {ping && <span className="ping-value">{ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}</span>}
+                                    </span>
+                                );
+                            })}
                         </div>
                     )}
                     <div className="status-indicator">
@@ -669,9 +716,10 @@ function App() {
                             </div>
                         </section>
 
+                        {connectedChurch && cameras.length > 0 && (
                         <section className="ptz-section">
                             <h2>PTZ</h2>
-                            {connectedChurch && cameras.length > 0 ? (
+                            {(
                                 <div className="ptz-tabbed">
                                     <div className="ptz-tabs">
                                         {cameras.map((camera) => (
@@ -704,13 +752,9 @@ function App() {
                                         );
                                     })()}
                                 </div>
-                            ) : (
-                                <div className="empty-state">
-                                    <div className="empty-title">Not connected</div>
-                                    <div className="empty-subtitle">Connect to enable PTZ control.</div>
-                                </div>
                             )}
                         </section>
+                        )}
                     </div>
 
                     <div className="right-panel">
@@ -726,6 +770,7 @@ function App() {
                             </section>
                         )}
 
+                        {connectedChurch?.mixer_ip && (
                         <section className="audio-section">
                             {(() => {
                                 const allChs = configuredChannels.selectedChannels;
@@ -774,40 +819,34 @@ function App() {
                                             </div>
                                         </div>
 
-                                        {connectedChurch ? (
-                                            <div className="knob-bank">
-                                                {pageChs.map((ch) => {
-                                                    const meterData = meterLevels[ch];
-                                                    const channelName = configuredChannels.channelNames[ch] || `Ch ${ch}`;
-                                                    return (
-                                                        <AudioKnob
-                                                            key={ch}
-                                                            channelID={ch}
-                                                            label={channelName}
-                                                            value={faderValues[ch]}
-                                                            meterLevel={meterData?.level}
-                                                            onSlide={(val) => {
-                                                                setFaderValues(prev => ({ ...prev, [ch]: val }));
-                                                                handleCommand('AUDIO_FADER', {
-                                                                    ch: ch,
-                                                                    val: val,
-                                                                    mixer_type: connectedChurch.mixer_type || 'behringer'
-                                                                });
-                                                            }}
-                                                        />
-                                                    );
-                                                })}
-                                            </div>
-                                        ) : (
-                                            <div className="empty-state">
-                                                <div className="empty-title">Not connected</div>
-                                                <div className="empty-subtitle">Connect to control audio.</div>
-                                            </div>
-                                        )}
+                                        <div className="knob-bank">
+                                            {pageChs.map((ch) => {
+                                                const meterData = meterLevels[ch];
+                                                const channelName = configuredChannels.channelNames[ch] || `Ch ${ch}`;
+                                                return (
+                                                    <AudioKnob
+                                                        key={ch}
+                                                        channelID={ch}
+                                                        label={channelName}
+                                                        value={faderValues[ch]}
+                                                        meterLevel={meterData?.level}
+                                                        onSlide={(val) => {
+                                                            setFaderValues(prev => ({ ...prev, [ch]: val }));
+                                                            handleCommand('AUDIO_FADER', {
+                                                                ch: ch,
+                                                                val: val,
+                                                                mixer_type: connectedChurch.mixer_type || 'behringer'
+                                                            });
+                                                        }}
+                                                    />
+                                                );
+                                            })}
+                                        </div>
                                     </>
                                 );
                             })()}
                         </section>
+                        )}
 
                         <section className="scene-section">
                             {connectedChurch ? (
