@@ -1,7 +1,7 @@
 function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState }) {
     const [me, setMe] = React.useState(0);
     const [transitionRate, setTransitionRate] = React.useState(30);
-    const [flipFlop, setFlipFlop] = React.useState(true);
+    const [flipFlop, setFlipFlop] = React.useState(false);
     const [tBarPosition, setTBarPosition] = React.useState(0);
     const [tBarActive, setTBarActive] = React.useState(false);
     const [tBarReversed, setTBarReversed] = React.useState(false);
