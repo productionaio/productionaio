@@ -113,6 +113,7 @@ function App() {
         channelNames: {} // { channel: name }
     });
     const [atemState, setAtemState] = React.useState(null); // { mes: { "0": { program, preview } } }
+    const [storedSceneIds, setStoredSceneIds] = React.useState([]); // IDs of scenes that have data
     const [knobPage, setKnobPage] = React.useState(0);
     const [deviceStatus, setDeviceStatus] = React.useState({
         mixer: null,   // { status: 'connected'|'reconnecting'|'disconnected', ip, sim, message }
@@ -243,6 +244,13 @@ function App() {
             }, {}),
         });
 
+        // Load per-project scenes
+        handleCommand('LOAD_SCENES', { project_name: churchData.name || '' }).then(resp => {
+            if (resp?.status === 'ok' && Array.isArray(resp.scenes)) {
+                setStoredSceneIds(resp.scenes.map(s => s.id));
+            }
+        }).catch(() => {});
+
         setStatus(`Connected to ${churchData.name}`);
     };
 
@@ -259,6 +267,31 @@ function App() {
         }
     };
 
+    const [saveFlash, setSaveFlash] = React.useState(false);
+    const handleSaveProject = async () => {
+        if (!connectedChurch) return;
+        try {
+            const profileData = { ...connectedChurch };
+            // Merge current channel config into the profile
+            if (configuredChannels) {
+                profileData.channel_config = configuredChannels;
+            }
+            const response = await ipcRenderer.invoke('send-command', {
+                type: 'SAVE_PROFILE',
+                data: { profile: profileData }
+            });
+            if (response.status === 'ok') {
+                setSaveFlash(true);
+                setTimeout(() => setSaveFlash(false), 1500);
+                setStatus('Project saved');
+            } else {
+                setStatus(`Save failed: ${response.message}`);
+            }
+        } catch (error) {
+            setStatus(`Save error: ${error.message}`);
+        }
+    };
+
     const handleDisconnect = async () => {
         await handleCommand('DISCONNECT_CHURCH', {});
         setConnectedChurch(null);
@@ -266,6 +299,7 @@ function App() {
         setSelectedCamera(null);
         setFaderValues({});
         setDeviceStatus({ mixer: null, atem: {}, cameras: {} });
+        setStoredSceneIds([]);
         setStatus('Disconnected');
     };
 
@@ -347,15 +381,19 @@ function App() {
             afv: audioFollowsVideo
         };
 
-        await handleCommand('STORE_SCENE', {
+        const resp = await handleCommand('STORE_SCENE', {
             scene_id: sceneId,
             name: `Scene ${sceneId}`,
-            scene_data: sceneData
+            scene_data: sceneData,
+            project_name: connectedChurch?.name || ''
         });
+        if (resp?.status === 'ok') {
+            setStoredSceneIds(prev => prev.includes(sceneId) ? prev : [...prev, sceneId]);
+        }
     };
 
     const handleRecallScene = async (sceneId) => {
-        const resp = await handleCommand('RECALL_SCENE', { scene_id: sceneId });
+        const resp = await handleCommand('RECALL_SCENE', { scene_id: sceneId, project_name: connectedChurch?.name || '' });
         // Restore frontend-only state from scene data
         if (resp?.status === 'ok' && resp.scene_data) {
             const sd = resp.scene_data;
@@ -648,6 +686,9 @@ function App() {
                                 <span className="connected-badge">● Connected</span>
                                 <span className="church-name">{connectedChurch.name}</span>
                             </div>
+                            <button className={`btn-save-project ${saveFlash ? 'saved' : ''}`} onClick={handleSaveProject}>
+                                Save
+                            </button>
                             <button className="btn-disconnect" onClick={handleDisconnect}>
                                 Disconnect
                             </button>
@@ -850,7 +891,7 @@ function App() {
 
                         <section className="scene-section">
                             {connectedChurch ? (
-                                <SceneRecall onRecall={handleRecallScene} onStore={handleStoreScene} />
+                                <SceneRecall onRecall={handleRecallScene} onStore={handleStoreScene} storedSceneIds={storedSceneIds} />
                             ) : (
                                 <div className="empty-state">
                                     <div className="empty-title">Scenes unavailable</div>

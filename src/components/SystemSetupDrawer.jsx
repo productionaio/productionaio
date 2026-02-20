@@ -2,12 +2,18 @@ const { ipcRenderer } = require('electron');
 
 // Default ports and protocol info per mixer type
 const MIXER_DEFAULTS = {
-    behringer:  { port: 10023, protocol: 'OSC (UDP)' },
-    yamaha:     { port: 49280, protocol: 'OSC (UDP)' },
-    allenheath: { port: 51325, protocol: 'MIDI (TCP)' }
+    behringer:  { port: 10023, protocol: 'OSC (UDP)', label: 'Behringer X32/M32' },
+    yamaha:     { port: 49280, protocol: 'OSC (UDP)', label: 'Yamaha QL/CL/TF' },
+    allenheath: { port: 51325, protocol: 'MIDI (TCP)', label: 'Allen & Heath SQ' }
 };
 
-// Console-style setup drawer (profiles + form) replacing the old full-screen modal vibe.
+const DEVICE_TYPES = [
+    { key: 'mixer', label: 'Audio Mixer', icon: 'MIX' },
+    { key: 'atem', label: 'Video Switcher', icon: 'ATEM' },
+    { key: 'cameras', label: 'PTZ Cameras', icon: 'PTZ' },
+    { key: 'decklink', label: 'Video Capture', icon: 'SDI' }
+];
+
 function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const [profiles, setProfiles] = React.useState([]);
     const [selectedProfile, setSelectedProfile] = React.useState(null);
@@ -16,7 +22,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
         mixer_ip: '',
         mixer_port: 10023,
         mixer_type: 'behringer',
-        cameras: [{ id: 'cam1', ip: '', port: 52381, atem_input: '', mic_channel: '' }],
+        cameras: [],
         atem_ip: '',
         atem_id: 'atem1',
         decklink: {
@@ -30,13 +36,18 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
             ]
         }
     });
+    const [visibleSections, setVisibleSections] = React.useState({
+        mixer: false, atem: false, cameras: false, decklink: false
+    });
+    const [expandedSection, setExpandedSection] = React.useState(null);
+    const [showAddDevice, setShowAddDevice] = React.useState(false);
     const [loading, setLoading] = React.useState(false);
     const [showNetworkSelector, setShowNetworkSelector] = React.useState(false);
     const [selectedNetworkInterface, setSelectedNetworkInterface] = React.useState(null);
 
     React.useEffect(() => {
         if (isOpen) {
-            setLoading(false); // Reset loading state so buttons aren't stuck grey
+            setLoading(false);
             loadProfiles();
         }
     }, [isOpen]);
@@ -44,8 +55,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const loadProfiles = async () => {
         try {
             const response = await ipcRenderer.invoke('send-command', {
-                type: 'LOAD_PROFILES',
-                data: {}
+                type: 'LOAD_PROFILES', data: {}
             });
             if (response.status === 'ok' && response.profiles) {
                 setProfiles(response.profiles);
@@ -63,7 +73,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
             mixer_ip: profile.mixer_ip || '',
             mixer_port: profile.mixer_port || MIXER_DEFAULTS[mtype]?.port || 10023,
             mixer_type: mtype,
-            cameras: (profile.cameras || [{ id: 'cam1', ip: '', port: 52381 }]).map(c => ({
+            cameras: (profile.cameras || []).map(c => ({
                 ...c,
                 atem_input: c.atem_input || '',
                 mic_channel: c.mic_channel || ''
@@ -81,15 +91,45 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                 ]
             }
         });
+        setVisibleSections({
+            mixer: !!profile.mixer_ip,
+            atem: !!profile.atem_ip,
+            cameras: (profile.cameras || []).length > 0,
+            decklink: !!profile.decklink?.enabled
+        });
+        setExpandedSection(null);
+        setShowAddDevice(false);
         if (profile.network_interface) {
             setSelectedNetworkInterface(profile.network_interface);
         }
     };
 
+    const handleNewProject = () => {
+        setSelectedProfile(null);
+        setFormData({
+            name: '',
+            mixer_ip: '', mixer_port: 10023, mixer_type: 'behringer',
+            cameras: [],
+            atem_ip: '', atem_id: 'atem1',
+            decklink: {
+                enabled: false, device: 'DeckLink Duo 2',
+                inputs: [
+                    { index: 0, label: 'PTZ 1', type: 'camera_iso' },
+                    { index: 1, label: 'PTZ 2', type: 'camera_iso' },
+                    { index: 2, label: 'Multiview', type: 'multiview' },
+                    { index: 3, label: 'Program', type: 'program' }
+                ]
+            }
+        });
+        setVisibleSections({ mixer: false, atem: false, cameras: false, decklink: false });
+        setExpandedSection(null);
+        setShowAddDevice(false);
+        setSelectedNetworkInterface(null);
+    };
+
     const handleInputChange = (field, value) => {
         setFormData(prev => {
             const next = { ...prev, [field]: value };
-            // Auto-set port when mixer type changes (only if current port is a known default)
             if (field === 'mixer_type') {
                 const knownPorts = Object.values(MIXER_DEFAULTS).map(d => d.port);
                 if (knownPorts.includes(prev.mixer_port) || !prev.mixer_port) {
@@ -116,20 +156,62 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     };
 
     const removeCamera = (index) => {
-        setFormData(prev => ({
-            ...prev,
-            cameras: prev.cameras.filter((_, i) => i !== index)
-        }));
+        setFormData(prev => {
+            const cameras = prev.cameras.filter((_, i) => i !== index);
+            return { ...prev, cameras };
+        });
+    };
+
+    const handleAddDevice = (deviceType) => {
+        setVisibleSections(prev => ({ ...prev, [deviceType]: true }));
+        setExpandedSection(deviceType);
+        setShowAddDevice(false);
+        if (deviceType === 'cameras' && formData.cameras.length === 0) {
+            setFormData(prev => ({
+                ...prev,
+                cameras: [{ id: 'cam1', ip: '', port: 52381, atem_input: '', mic_channel: '' }]
+            }));
+        }
+        if (deviceType === 'decklink') {
+            setFormData(prev => ({
+                ...prev,
+                decklink: { ...prev.decklink, enabled: true }
+            }));
+        }
+    };
+
+    const handleRemoveDevice = (deviceType) => {
+        setVisibleSections(prev => ({ ...prev, [deviceType]: false }));
+        if (expandedSection === deviceType) setExpandedSection(null);
+        if (deviceType === 'mixer') {
+            setFormData(prev => ({ ...prev, mixer_ip: '', mixer_port: 10023, mixer_type: 'behringer' }));
+        } else if (deviceType === 'atem') {
+            setFormData(prev => ({ ...prev, atem_ip: '', atem_id: 'atem1' }));
+        } else if (deviceType === 'cameras') {
+            setFormData(prev => ({ ...prev, cameras: [] }));
+        } else if (deviceType === 'decklink') {
+            setFormData(prev => ({
+                ...prev,
+                decklink: { ...prev.decklink, enabled: false }
+            }));
+        }
+    };
+
+    const toggleSection = (section) => {
+        setExpandedSection(prev => prev === section ? null : section);
     };
 
     const handleSave = async () => {
+        if (!formData.name) {
+            alert('Please enter a project name before saving.');
+            return;
+        }
         setLoading(true);
         try {
             const profileData = {
                 ...formData,
                 network_interface: selectedNetworkInterface
             };
-
             const response = await ipcRenderer.invoke('send-command', {
                 type: 'SAVE_PROFILE',
                 data: { profile: profileData }
@@ -154,13 +236,11 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                 ...formData,
                 network_interface: selectedNetworkInterface
             };
-
             const response = await ipcRenderer.invoke('send-command', {
                 type: 'CONNECT_CHURCH',
                 data: connectionData
             });
             if (response.status === 'ok') {
-                // Check if mixer actually connected
                 if (response.mixer_connected === false) {
                     const proto = MIXER_DEFAULTS[formData.mixer_type]?.protocol || 'unknown';
                     alert(`Warning: Mixer did not respond at ${formData.mixer_ip}:${formData.mixer_port} (${proto}).\nThe app will connect anyway — check your mixer IP/port.`);
@@ -181,7 +261,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const handleDemoMode = async () => {
         setLoading(true);
         const demoData = {
-            name: 'Demo System',
+            name: 'Demo Project',
             mixer_ip: 'SIM',
             mixer_port: 9000,
             mixer_type: 'behringer',
@@ -193,21 +273,40 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
             atem_id: 'atem1',
             _demo: true
         };
-
-        // Fire backend connect, but don't block on it — enter demo regardless
         try {
             ipcRenderer.invoke('send-command', {
-                type: 'CONNECT_CHURCH',
-                data: demoData
+                type: 'CONNECT_CHURCH', data: demoData
             }).catch(() => {});
-        } catch (e) {
-            // Backend may not be ready — that's fine for demo
-        }
-
-        // Always enter connected state immediately
+        } catch (e) {}
         if (onConnect) onConnect(demoData, { status: 'ok' });
         onClose();
         setLoading(false);
+    };
+
+    // Determine which device types can still be added
+    const availableDeviceTypes = DEVICE_TYPES.filter(dt => !visibleSections[dt.key]);
+    const hasAnyDevice = Object.values(visibleSections).some(Boolean);
+
+    // Summary helpers
+    const mixerSummary = () => {
+        if (!formData.mixer_ip) return 'Not configured';
+        return `${MIXER_DEFAULTS[formData.mixer_type]?.label || formData.mixer_type} \u2022 ${formData.mixer_ip}:${formData.mixer_port}`;
+    };
+
+    const atemSummary = () => {
+        if (!formData.atem_ip) return 'Not configured';
+        return formData.atem_ip;
+    };
+
+    const camerasSummary = () => {
+        const count = formData.cameras.length;
+        if (count === 0) return 'No cameras';
+        const names = formData.cameras.map(c => c.id).join(', ');
+        return `${count} camera${count > 1 ? 's' : ''} \u2022 ${names}`;
+    };
+
+    const decklinkSummary = () => {
+        return formData.decklink?.device || 'DeckLink Duo 2';
     };
 
     if (!isOpen) return null;
@@ -215,18 +314,18 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     return (
         <>
             <div className="drawer-scrim" onClick={onClose} />
-            <div className="drawer" role="dialog" aria-label="System setup" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer" role="dialog" aria-label="Project setup" onClick={(e) => e.stopPropagation()}>
                 <div className="drawer-header">
-                    <div className="drawer-title">System Setup</div>
-                    <button className="drawer-close" onClick={onClose} type="button">×</button>
+                    <div className="drawer-title">Project Setup</div>
+                    <button className="drawer-close" onClick={onClose} type="button">&times;</button>
                 </div>
 
                 <div className="drawer-body">
                     <div className="drawer-left">
-                        <div className="drawer-section-title">Systems</div>
+                        <div className="drawer-section-title">Projects</div>
                         <div className="drawer-list">
                             {profiles.length === 0 ? (
-                                <div className="drawer-empty">No saved systems</div>
+                                <div className="drawer-empty">No saved projects</div>
                             ) : (
                                 profiles.map((profile, idx) => (
                                     <button
@@ -237,7 +336,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                                     >
                                         <div className="drawer-list-name">{profile.name}</div>
                                         <div className="drawer-list-sub">
-                                            {profile.mixer_type || 'mixer'}{profile.mixer_ip ? ` • ${profile.mixer_ip}` : ''}
+                                            {profile.mixer_type ? (MIXER_DEFAULTS[profile.mixer_type]?.label || profile.mixer_type) : ''}
+                                            {profile.cameras?.length ? ` \u2022 ${profile.cameras.length} cam` : ''}
                                         </div>
                                     </button>
                                 ))
@@ -245,17 +345,31 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                         </div>
 
                         <div className="drawer-left-actions">
-                            <button className="btn-secondary" onClick={handleSave} disabled={loading} type="button">
+                            <button className="btn-secondary btn-small" onClick={handleNewProject} type="button">
+                                New
+                            </button>
+                            <button className="btn-secondary btn-small" onClick={handleSave} disabled={loading || !formData.name} type="button">
                                 Save
                             </button>
                         </div>
                     </div>
 
                     <div className="drawer-right">
-                        <div className="drawer-section-title">Network</div>
+                        {/* Project Name */}
+                        <div className="form-group">
+                            <label>Project Name</label>
+                            <input
+                                type="text"
+                                value={formData.name}
+                                onChange={(e) => handleInputChange('name', e.target.value)}
+                                placeholder="Sunday Service"
+                            />
+                        </div>
+
+                        {/* Network */}
                         <div className="network-selector-section">
                             <div className="network-selector-header">
-                                <label>Interface</label>
+                                <label>Network Interface</label>
                                 <button
                                     className="btn-network-select"
                                     onClick={() => setShowNetworkSelector(true)}
@@ -272,135 +386,123 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                                     </span>
                                 </div>
                             ) : (
-                                <div className="drawer-hint">Choose the NIC connected to your production network.</div>
+                                <div className="drawer-hint">Select the NIC connected to your production network.</div>
                             )}
                         </div>
 
-                        <div className="drawer-section-title">Devices</div>
-                        <div className="form-section">
-                            <div className="form-group">
-                                <label>System Name</label>
-                                <input
-                                    type="text"
-                                    value={formData.name}
-                                    onChange={(e) => handleInputChange('name', e.target.value)}
-                                    placeholder="Main Campus"
-                                />
-                            </div>
+                        {/* Devices */}
+                        <div className="drawer-section-title" style={{ marginTop: '12px' }}>Devices</div>
 
-                            <div className="drawer-grid-2">
-                                <div className="form-group">
-                                    <label>Mixer IP</label>
-                                    <input
-                                        type="text"
-                                        value={formData.mixer_ip}
-                                        onChange={(e) => handleInputChange('mixer_ip', e.target.value)}
-                                        placeholder="192.168.1.100"
-                                    />
-                                </div>
-
-                                <div className="form-group">
-                                    <label>Mixer Type</label>
-                                    <select
-                                        value={formData.mixer_type}
-                                        onChange={(e) => handleInputChange('mixer_type', e.target.value)}
-                                    >
-                                        <option value="behringer">Behringer X32/M32</option>
-                                        <option value="yamaha">Yamaha QL/CL/TF</option>
-                                        <option value="allenheath">Allen & Heath SQ</option>
-                                    </select>
-                                </div>
-
-                                <div className="form-group">
-                                    <label>Mixer Port <span className="form-hint-inline">{MIXER_DEFAULTS[formData.mixer_type]?.protocol || ''}</span></label>
-                                    <input
-                                        type="number"
-                                        value={formData.mixer_port}
-                                        onChange={(e) => handleInputChange('mixer_port', parseInt(e.target.value))}
-                                    />
-                                </div>
-
-                                <div className="form-group">
-                                    <label>ATEM IP</label>
-                                    <input
-                                        type="text"
-                                        value={formData.atem_ip}
-                                        onChange={(e) => handleInputChange('atem_ip', e.target.value)}
-                                        placeholder="192.168.1.200"
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="cameras-section">
-                                <div className="section-header">
-                                    <h4>Cameras</h4>
-                                    <button className="btn-add" onClick={addCamera} type="button">Add</button>
-                                </div>
-                                {formData.cameras.map((camera, idx) => (
-                                    <div key={idx} className="camera-input-group">
-                                        <input
-                                            type="text"
-                                            placeholder="ID"
-                                            value={camera.id}
-                                            onChange={(e) => handleCameraChange(idx, 'id', e.target.value)}
-                                        />
-                                        <input
-                                            type="text"
-                                            placeholder="VISCA IP"
-                                            value={camera.ip}
-                                            onChange={(e) => handleCameraChange(idx, 'ip', e.target.value)}
-                                        />
-                                        <input
-                                            type="number"
-                                            placeholder="Port"
-                                            value={camera.port}
-                                            onChange={(e) => handleCameraChange(idx, 'port', parseInt(e.target.value))}
-                                            className="camera-port-input"
-                                        />
-                                        <input
-                                            type="number"
-                                            placeholder="ATEM"
-                                            value={camera.atem_input}
-                                            onChange={(e) => handleCameraChange(idx, 'atem_input', e.target.value ? parseInt(e.target.value) : '')}
-                                            min="1"
-                                            max="8"
-                                            className="camera-atem-input"
-                                            title="ATEM input number (1-8)"
-                                        />
-                                        <input
-                                            type="number"
-                                            placeholder="Mic"
-                                            value={camera.mic_channel}
-                                            onChange={(e) => handleCameraChange(idx, 'mic_channel', e.target.value ? parseInt(e.target.value) : '')}
-                                            min="1"
-                                            max="48"
-                                            className="camera-mic-input"
-                                            title="Audio channel to unmute when this camera is on program"
-                                        />
-                                        {formData.cameras.length > 1 && (
-                                            <button className="btn-remove" onClick={() => removeCamera(idx)} type="button">×</button>
-                                        )}
+                        {/* Mixer Card */}
+                        {visibleSections.mixer && (
+                            <div className={`device-card ${expandedSection === 'mixer' ? 'expanded' : ''}`}>
+                                <div className="device-card-header" onClick={() => toggleSection('mixer')}>
+                                    <span className="device-card-icon">MIX</span>
+                                    <div className="device-card-info">
+                                        <div className="device-card-title">Audio Mixer</div>
+                                        {expandedSection !== 'mixer' && <div className="device-card-summary">{mixerSummary()}</div>}
                                     </div>
-                                ))}
-                            </div>
-
-                            <div className="decklink-section">
-                                <div className="section-header">
-                                    <h4>Video Capture (DeckLink)</h4>
-                                    <label className="decklink-toggle">
-                                        <input
-                                            type="checkbox"
-                                            checked={formData.decklink?.enabled || false}
-                                            onChange={(e) => setFormData(prev => ({
-                                                ...prev,
-                                                decklink: { ...prev.decklink, enabled: e.target.checked }
-                                            }))}
-                                        />
-                                        <span>Enable</span>
-                                    </label>
+                                    <button className="btn-remove" onClick={(e) => { e.stopPropagation(); handleRemoveDevice('mixer'); }} type="button">&times;</button>
                                 </div>
-                                {formData.decklink?.enabled && (
-                                    <div className="decklink-config">
+                                {expandedSection === 'mixer' && (
+                                    <div className="device-card-body">
+                                        <div className="drawer-grid-2">
+                                            <div className="form-group">
+                                                <label>Type</label>
+                                                <select value={formData.mixer_type} onChange={(e) => handleInputChange('mixer_type', e.target.value)}>
+                                                    <option value="behringer">Behringer X32/M32</option>
+                                                    <option value="yamaha">Yamaha QL/CL/TF</option>
+                                                    <option value="allenheath">Allen &amp; Heath SQ</option>
+                                                </select>
+                                            </div>
+                                            <div className="form-group">
+                                                <label>IP Address</label>
+                                                <input type="text" value={formData.mixer_ip} onChange={(e) => handleInputChange('mixer_ip', e.target.value)} placeholder="192.168.1.100" />
+                                            </div>
+                                            <div className="form-group">
+                                                <label>Port <span className="form-hint-inline">{MIXER_DEFAULTS[formData.mixer_type]?.protocol || ''}</span></label>
+                                                <input type="number" value={formData.mixer_port} onChange={(e) => handleInputChange('mixer_port', parseInt(e.target.value))} />
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* ATEM Card */}
+                        {visibleSections.atem && (
+                            <div className={`device-card ${expandedSection === 'atem' ? 'expanded' : ''}`}>
+                                <div className="device-card-header" onClick={() => toggleSection('atem')}>
+                                    <span className="device-card-icon">ATEM</span>
+                                    <div className="device-card-info">
+                                        <div className="device-card-title">Video Switcher</div>
+                                        {expandedSection !== 'atem' && <div className="device-card-summary">{atemSummary()}</div>}
+                                    </div>
+                                    <button className="btn-remove" onClick={(e) => { e.stopPropagation(); handleRemoveDevice('atem'); }} type="button">&times;</button>
+                                </div>
+                                {expandedSection === 'atem' && (
+                                    <div className="device-card-body">
+                                        <div className="form-group">
+                                            <label>ATEM IP Address</label>
+                                            <input type="text" value={formData.atem_ip} onChange={(e) => handleInputChange('atem_ip', e.target.value)} placeholder="192.168.1.200" />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* PTZ Cameras Card */}
+                        {visibleSections.cameras && (
+                            <div className={`device-card ${expandedSection === 'cameras' ? 'expanded' : ''}`}>
+                                <div className="device-card-header" onClick={() => toggleSection('cameras')}>
+                                    <span className="device-card-icon">PTZ</span>
+                                    <div className="device-card-info">
+                                        <div className="device-card-title">PTZ Cameras</div>
+                                        {expandedSection !== 'cameras' && <div className="device-card-summary">{camerasSummary()}</div>}
+                                    </div>
+                                    <button className="btn-remove" onClick={(e) => { e.stopPropagation(); handleRemoveDevice('cameras'); }} type="button">&times;</button>
+                                </div>
+                                {expandedSection === 'cameras' && (
+                                    <div className="device-card-body">
+                                        <div className="device-card-table-header">
+                                            <span>ID</span>
+                                            <span>VISCA IP</span>
+                                            <span>Port</span>
+                                            <span>ATEM</span>
+                                            <span>Mic</span>
+                                            <span></span>
+                                        </div>
+                                        {formData.cameras.map((camera, idx) => (
+                                            <div key={idx} className="camera-input-group">
+                                                <input type="text" placeholder="cam1" value={camera.id} onChange={(e) => handleCameraChange(idx, 'id', e.target.value)} />
+                                                <input type="text" placeholder="192.168.1.50" value={camera.ip} onChange={(e) => handleCameraChange(idx, 'ip', e.target.value)} />
+                                                <input type="number" placeholder="52381" value={camera.port} onChange={(e) => handleCameraChange(idx, 'port', parseInt(e.target.value))} className="camera-port-input" />
+                                                <input type="number" placeholder="#" value={camera.atem_input} onChange={(e) => handleCameraChange(idx, 'atem_input', e.target.value ? parseInt(e.target.value) : '')} min="1" max="8" className="camera-atem-input" title="ATEM input number (1-8)" />
+                                                <input type="number" placeholder="#" value={camera.mic_channel} onChange={(e) => handleCameraChange(idx, 'mic_channel', e.target.value ? parseInt(e.target.value) : '')} min="1" max="48" className="camera-mic-input" title="Audio channel for AFV" />
+                                                {formData.cameras.length > 1 && (
+                                                    <button className="btn-remove" onClick={() => removeCamera(idx)} type="button">&times;</button>
+                                                )}
+                                            </div>
+                                        ))}
+                                        <button className="btn-add" onClick={addCamera} type="button" style={{ marginTop: '6px' }}>+ Add Camera</button>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* DeckLink Card */}
+                        {visibleSections.decklink && (
+                            <div className={`device-card ${expandedSection === 'decklink' ? 'expanded' : ''}`}>
+                                <div className="device-card-header" onClick={() => toggleSection('decklink')}>
+                                    <span className="device-card-icon">SDI</span>
+                                    <div className="device-card-info">
+                                        <div className="device-card-title">Video Capture</div>
+                                        {expandedSection !== 'decklink' && <div className="device-card-summary">{decklinkSummary()}</div>}
+                                    </div>
+                                    <button className="btn-remove" onClick={(e) => { e.stopPropagation(); handleRemoveDevice('decklink'); }} type="button">&times;</button>
+                                </div>
+                                {expandedSection === 'decklink' && (
+                                    <div className="device-card-body">
                                         <div className="form-group">
                                             <label>Device</label>
                                             <select
@@ -451,14 +553,49 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                                                 </div>
                                             ))}
                                         </div>
-                                        <div className="drawer-hint">
-                                            Connect ATEM SDI outputs to DeckLink inputs. Multiview shows all ATEM sources.
+                                        <div className="drawer-hint" style={{ marginTop: '6px' }}>
+                                            Connect ATEM SDI outputs to DeckLink inputs.
                                         </div>
                                     </div>
                                 )}
                             </div>
-                        </div>
+                        )}
 
+                        {/* Empty state or Add Device */}
+                        {!hasAnyDevice && !showAddDevice && (
+                            <div className="device-empty-state">
+                                <div className="device-empty-icon">+</div>
+                                <div className="device-empty-text">Add your first device to get started</div>
+                            </div>
+                        )}
+
+                        {availableDeviceTypes.length > 0 && (
+                            showAddDevice ? (
+                                <div className="add-device-picker">
+                                    <div className="add-device-picker-label">Select device type</div>
+                                    <div className="add-device-options">
+                                        {availableDeviceTypes.map(dt => (
+                                            <button
+                                                key={dt.key}
+                                                className="add-device-option"
+                                                onClick={() => handleAddDevice(dt.key)}
+                                                type="button"
+                                            >
+                                                <span className="add-device-option-icon">{dt.icon}</span>
+                                                <span>{dt.label}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <button className="btn-secondary btn-small" onClick={() => setShowAddDevice(false)} type="button" style={{ marginTop: '6px' }}>Cancel</button>
+                                </div>
+                            ) : (
+                                <button className="add-device-trigger" onClick={() => setShowAddDevice(true)} type="button">
+                                    + Add Device
+                                </button>
+                            )
+                        )}
+
+                        {/* Footer */}
                         <div className="drawer-footer">
                             <button
                                 className="btn-demo"

@@ -311,6 +311,7 @@ def dispatch_command(cmd_type, data):
     elif cmd_type == 'STORE_SCENE':
         scene_id = data.get('scene_id', 1)
         scene_data = data.get('scene_data', {})
+        project_name = data.get('project_name', '')
 
         config_path = os.path.join(os.path.dirname(__file__), 'config.json')
         try:
@@ -320,9 +321,6 @@ def dispatch_command(cmd_type, data):
             else:
                 config = {"churches": [], "scenes": []}
 
-            scenes = config.get('scenes', [])
-            existing_idx = next((i for i, s in enumerate(scenes) if s.get('id') == scene_id), None)
-
             scene = {
                 'id': scene_id,
                 'name': data.get('name', f'Scene {scene_id}'),
@@ -330,24 +328,49 @@ def dispatch_command(cmd_type, data):
                 'timestamp': time.time()
             }
 
-            if existing_idx is not None:
-                scenes[existing_idx] = scene
+            # Store per-project if project_name provided
+            if project_name:
+                churches = config.get('churches', [])
+                proj_idx = next((i for i, c in enumerate(churches) if c.get('name') == project_name), None)
+                if proj_idx is not None:
+                    proj_scenes = churches[proj_idx].get('scenes', [])
+                    existing_idx = next((i for i, s in enumerate(proj_scenes) if s.get('id') == scene_id), None)
+                    if existing_idx is not None:
+                        proj_scenes[existing_idx] = scene
+                    else:
+                        proj_scenes.append(scene)
+                    churches[proj_idx]['scenes'] = proj_scenes
+                    config['churches'] = churches
+                else:
+                    # Fallback to global if project not found
+                    scenes = config.get('scenes', [])
+                    existing_idx = next((i for i, s in enumerate(scenes) if s.get('id') == scene_id), None)
+                    if existing_idx is not None:
+                        scenes[existing_idx] = scene
+                    else:
+                        scenes.append(scene)
+                    config['scenes'] = scenes
             else:
-                scenes.append(scene)
-
-            config['scenes'] = scenes
+                scenes = config.get('scenes', [])
+                existing_idx = next((i for i, s in enumerate(scenes) if s.get('id') == scene_id), None)
+                if existing_idx is not None:
+                    scenes[existing_idx] = scene
+                else:
+                    scenes.append(scene)
+                config['scenes'] = scenes
 
             with open(config_path, 'w') as f:
                 json.dump(config, f, indent=2)
 
             response["message"] = f"Scene {scene_id} stored"
-            print(f"💾 Stored scene: {scene_id}")
+            print(f"💾 Stored scene: {scene_id} (project: {project_name or 'global'})")
             publish_event("SCENE_STORED", {"scene_id": scene_id})
         except Exception as e:
             response = {"status": "error", "message": f"Failed to store scene: {str(e)}"}
 
     elif cmd_type == 'RECALL_SCENE':
         scene_id = data.get('scene_id', 1)
+        project_name = data.get('project_name', '')
         config_path = os.path.join(os.path.dirname(__file__), 'config.json')
 
         try:
@@ -355,8 +378,19 @@ def dispatch_command(cmd_type, data):
                 with open(config_path, 'r') as f:
                     config = json.load(f)
 
-                scenes = config.get('scenes', [])
-                scene = next((s for s in scenes if s.get('id') == scene_id), None)
+                # Try per-project scenes first
+                scene = None
+                if project_name:
+                    churches = config.get('churches', [])
+                    proj = next((c for c in churches if c.get('name') == project_name), None)
+                    if proj:
+                        proj_scenes = proj.get('scenes', [])
+                        scene = next((s for s in proj_scenes if s.get('id') == scene_id), None)
+
+                # Fallback to global scenes
+                if not scene:
+                    scenes = config.get('scenes', [])
+                    scene = next((s for s in scenes if s.get('id') == scene_id), None)
 
                 if scene:
                     scene_data = scene.get('data', {})
@@ -398,13 +432,27 @@ def dispatch_command(cmd_type, data):
             response = {"status": "error", "message": f"Failed to recall scene: {str(e)}"}
 
     elif cmd_type == 'LOAD_SCENES':
+        project_name = data.get('project_name', '')
         config_path = os.path.join(os.path.dirname(__file__), 'config.json')
         try:
             if os.path.exists(config_path):
                 with open(config_path, 'r') as f:
                     config = json.load(f)
-                response["scenes"] = config.get('scenes', [])
-                response["message"] = f"Loaded {len(response['scenes'])} scenes"
+
+                scenes = []
+                # Try per-project scenes first
+                if project_name:
+                    churches = config.get('churches', [])
+                    proj = next((c for c in churches if c.get('name') == project_name), None)
+                    if proj:
+                        scenes = proj.get('scenes', [])
+
+                # Fallback to global scenes
+                if not scenes:
+                    scenes = config.get('scenes', [])
+
+                response["scenes"] = scenes
+                response["message"] = f"Loaded {len(scenes)} scenes"
             else:
                 response["scenes"] = []
                 response["message"] = "No scenes stored"
