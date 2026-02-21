@@ -193,9 +193,13 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const [loading, setLoading] = React.useState(false);
     const [showNetworkSelector, setShowNetworkSelector] = React.useState(false);
     const [selectedNetworkInterface, setSelectedNetworkInterface] = React.useState(null);
-    const [connectionMode, setConnectionMode] = React.useState('local'); // 'local' | 'remote'
+    const [connectionMode, setConnectionMode] = React.useState('local'); // 'local' | 'remote' | 'relay'
     const [bridgeUrl, setBridgeUrl] = React.useState('');
     const [bridgeToken, setBridgeToken] = React.useState('');
+    const [relayUrl, setRelayUrl] = React.useState('wss://productionaio.com');
+    const [relayToken, setRelayToken] = React.useState('');
+    const [relayBridgeId, setRelayBridgeId] = React.useState('');
+    const [relayBridges, setRelayBridges] = React.useState(null); // bridge list from relay
 
     React.useEffect(() => {
         if (isOpen) {
@@ -384,8 +388,54 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const handleConnect = async () => {
         setLoading(true);
         try {
-            if (connectionMode === 'remote') {
-                // Connect via WebSocket bridge
+            if (connectionMode === 'relay') {
+                // Connect via relay server (productionaio.com)
+                if (!relayUrl) {
+                    alert('Please enter the relay server URL.');
+                    setLoading(false);
+                    return;
+                }
+                const wsUrl = relayUrl.startsWith('ws') ? relayUrl : `wss://${relayUrl}`;
+                const relayResp = await ipcRenderer.invoke('connect-relay', {
+                    relayUrl: wsUrl,
+                    token: relayToken || '',
+                    bridgeId: relayBridgeId || null,
+                    operatorName: formData.name || 'Remote Operator',
+                });
+
+                if (relayResp.status === 'bridge_list') {
+                    // Relay returned available bridges — show them for selection
+                    setRelayBridges(relayResp.bridges || []);
+                    setLoading(false);
+                    return;
+                }
+
+                if (relayResp.status === 'ok') {
+                    const connectionData = {
+                        ...formData,
+                        _remote: true,
+                        _relay: true,
+                        _relay_url: wsUrl,
+                        _bridge_id: relayResp.bridgeId,
+                        _bridge_name: relayResp.bridgeName,
+                    };
+                    // Send CONNECT_CHURCH through the relay to the bridge
+                    const response = await ipcRenderer.invoke('send-command', {
+                        type: 'CONNECT_CHURCH',
+                        data: connectionData
+                    });
+                    if (response.status === 'ok') {
+                        if (onConnect) onConnect(connectionData, response);
+                        onClose();
+                    } else {
+                        alert('Remote connection failed: ' + (response.message || 'Unknown error'));
+                    }
+                } else {
+                    alert('Relay connection failed: ' + (relayResp.message || 'Unknown error'));
+                }
+
+            } else if (connectionMode === 'remote') {
+                // Connect via direct WebSocket bridge
                 if (!bridgeUrl) {
                     alert('Please enter the bridge URL.');
                     setLoading(false);
@@ -397,7 +447,6 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                     authToken: bridgeToken || null
                 });
                 if (bridgeResp.status === 'ok') {
-                    // Now send CONNECT_CHURCH through the bridge
                     const connectionData = {
                         ...formData,
                         network_interface: selectedNetworkInterface,
@@ -558,19 +607,76 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                         <div className="connection-mode-toggle">
                             <button
                                 className={`mode-btn ${connectionMode === 'local' ? 'active' : ''}`}
-                                onClick={() => setConnectionMode('local')}
+                                onClick={() => { setConnectionMode('local'); setRelayBridges(null); }}
                                 type="button"
                             >
                                 Local
                             </button>
                             <button
-                                className={`mode-btn ${connectionMode === 'remote' ? 'active' : ''}`}
-                                onClick={() => setConnectionMode('remote')}
+                                className={`mode-btn ${connectionMode === 'relay' ? 'active' : ''}`}
+                                onClick={() => { setConnectionMode('relay'); setRelayBridges(null); }}
                                 type="button"
                             >
-                                Remote Bridge
+                                Cloud Relay
+                            </button>
+                            <button
+                                className={`mode-btn ${connectionMode === 'remote' ? 'active' : ''}`}
+                                onClick={() => { setConnectionMode('remote'); setRelayBridges(null); }}
+                                type="button"
+                            >
+                                Direct Bridge
                             </button>
                         </div>
+
+                        {connectionMode === 'relay' && (
+                            <div className="remote-bridge-config">
+                                <div className="form-group">
+                                    <label>Relay Server</label>
+                                    <input
+                                        type="text"
+                                        value={relayUrl}
+                                        onChange={(e) => setRelayUrl(e.target.value)}
+                                        placeholder="wss://productionaio.com"
+                                    />
+                                </div>
+                                <div className="form-group">
+                                    <label>Access Token</label>
+                                    <input
+                                        type="password"
+                                        value={relayToken}
+                                        onChange={(e) => setRelayToken(e.target.value)}
+                                        placeholder="Relay secret"
+                                    />
+                                </div>
+                                {relayBridges && relayBridges.length > 0 && (
+                                    <div className="form-group">
+                                        <label>Select Bridge</label>
+                                        <div className="relay-bridge-list">
+                                            {relayBridges.map(b => (
+                                                <button
+                                                    key={b.id}
+                                                    type="button"
+                                                    className={`relay-bridge-item ${relayBridgeId === b.id ? 'selected' : ''}`}
+                                                    onClick={() => setRelayBridgeId(b.id)}
+                                                >
+                                                    <span className="relay-bridge-name">{b.name}</span>
+                                                    <span className="relay-bridge-meta">{b.operators} operator{b.operators !== 1 ? 's' : ''}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                                {relayBridges && relayBridges.length === 0 && (
+                                    <div className="drawer-hint" style={{ color: '#ef4444' }}>
+                                        No bridges online. Make sure the bridge is running at the venue.
+                                    </div>
+                                )}
+                                <div className="drawer-hint">
+                                    Connect through productionaio.com relay server. No port forwarding needed
+                                    &mdash; the bridge at the venue connects outbound to the relay.
+                                </div>
+                            </div>
+                        )}
 
                         {connectionMode === 'remote' && (
                             <div className="remote-bridge-config">
@@ -593,8 +699,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                                     />
                                 </div>
                                 <div className="drawer-hint">
-                                    Connect to a Production AIO bridge running at the venue.
-                                    The bridge handles all device communication.
+                                    Direct connection to a bridge on your LAN. Requires the bridge IP/port
+                                    to be reachable from this machine.
                                 </div>
                             </div>
                         )}

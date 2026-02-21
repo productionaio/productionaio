@@ -5,11 +5,14 @@ import time
 import traceback
 import argparse
 
-# Parse CLI args for bridge mode
+# Parse CLI args for bridge / relay mode
 _parser = argparse.ArgumentParser(description='Production AIO Backend')
 _parser.add_argument('--bridge', action='store_true', help='Enable WebSocket bridge for remote control')
 _parser.add_argument('--bridge-port', type=int, default=8765, help='WebSocket bridge port (default: 8765)')
 _parser.add_argument('--bridge-token', type=str, default=None, help='Auth token for bridge connections')
+_parser.add_argument('--relay-url', type=str, default=None, help='Relay server URL (e.g. wss://productionaio.com/bridge)')
+_parser.add_argument('--relay-token', type=str, default=None, help='Relay auth token')
+_parser.add_argument('--bridge-name', type=str, default='Unnamed Bridge', help='Human-readable name for this bridge')
 _args = _parser.parse_args()
 
 print("🐍 Python backend starting — loading modules...", flush=True)
@@ -30,7 +33,7 @@ try:
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.stream_server import start_stream_server, stop_stream_server, add_stream, is_running as stream_server_running
     from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices
-    from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status
+    from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -591,7 +594,7 @@ try:
 except Exception as e:
     print(f"  ⚠️  API server failed to start: {e} (non-fatal)", flush=True)
 
-# Start WebSocket bridge if requested
+# Start WebSocket bridge if requested (direct mode)
 if _args.bridge:
     try:
         start_bridge(
@@ -604,6 +607,19 @@ if _args.bridge:
             print(f"  🔒 Bridge auth token required", flush=True)
     except Exception as e:
         print(f"  ⚠️  Bridge failed to start: {e} (non-fatal)", flush=True)
+
+# Connect to relay server if requested (outbound mode — no port forwarding needed)
+if _args.relay_url:
+    try:
+        start_relay_client(
+            dispatch_fn=dispatch_command,
+            relay_url=_args.relay_url,
+            relay_token=_args.relay_token or '',
+            bridge_name=_args.bridge_name,
+        )
+        print(f"  🔗 Relay mode: connecting to {_args.relay_url}", flush=True)
+    except Exception as e:
+        print(f"  ⚠️  Relay client failed to start: {e} (non-fatal)", flush=True)
 
 print("📡 Ready — waiting for commands...", flush=True)
 

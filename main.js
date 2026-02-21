@@ -423,6 +423,152 @@ function sendToRemoteBridge(type, data) {
     });
 }
 
+// ────────────────────── Relay Operator Connection ──────────────────────
+
+function connectRelayOperator(relayUrl, token, bridgeId, operatorName) {
+    return new Promise((resolve, reject) => {
+        remoteBridgeMode = true;
+
+        // Stop local Python if running
+        if (pythonProcess) {
+            try { pythonProcess.kill('SIGTERM'); } catch (e) {}
+            pythonProcess = null;
+        }
+        if (zmqSocket) {
+            try { zmqSocket.close(); } catch (e) {}
+            zmqSocket = null;
+        }
+        if (zmqMeterSubSocket) {
+            try { zmqMeterSubSocket.close(); } catch (e) {}
+            zmqMeterSubSocket = null;
+        }
+
+        // Ensure the URL ends with /operate
+        const wsUrl = relayUrl.replace(/\/$/, '') + '/operate';
+        safeLog(`🔗 Connecting to relay as operator: ${wsUrl}`);
+        remoteBridgeSocket = new WebSocket(wsUrl);
+
+        let joined = false;
+
+        remoteBridgeSocket.on('open', () => {
+            safeLog('🔗 WebSocket connected to relay, sending join...');
+            remoteBridgeSocket.send(JSON.stringify({
+                type: 'join',
+                token: token,
+                bridgeId: bridgeId || null,
+                name: operatorName || 'Remote Operator',
+            }));
+        });
+
+        remoteBridgeSocket.on('message', (rawData) => {
+            try {
+                const msg = JSON.parse(rawData.toString());
+
+                // Join response
+                if (msg.type === 'joined') {
+                    joined = true;
+                    safeLog(`🔗 Relay: joined bridge "${msg.bridgeName}" (${msg.bridgeId})`);
+                    if (mainWindow && !mainWindow.isDestroyed()) {
+                        mainWindow.webContents.send('backend-status', {
+                            status: 'connected', remote: true, relay: true,
+                            bridgeName: msg.bridgeName, bridgeId: msg.bridgeId,
+                        });
+                    }
+                    resolve({
+                        status: 'ok', remote: true, relay: true,
+                        bridgeId: msg.bridgeId, bridgeName: msg.bridgeName,
+                    });
+                    return;
+                }
+
+                // Bridge list (need to pick one)
+                if (msg.type === 'bridge_list') {
+                    if (!joined) {
+                        resolve({
+                            status: 'bridge_list',
+                            bridges: msg.bridges,
+                            message: msg.message,
+                        });
+                    }
+                    return;
+                }
+
+                // Error during join
+                if (msg.type === 'error' && !joined) {
+                    reject(new Error(msg.message || 'Relay join failed'));
+                    return;
+                }
+
+                // Bridge disconnected while we're connected
+                if (msg.type === 'bridge_disconnected') {
+                    safeLog('🔗 Relay: bridge disconnected');
+                    if (mainWindow && !mainWindow.isDestroyed()) {
+                        mainWindow.webContents.send('backend-status', {
+                            status: 'bridge_disconnected', remote: true, relay: true,
+                        });
+                    }
+                    return;
+                }
+
+                // Command response (same as direct bridge)
+                if (msg.type === 'response' && msg.id) {
+                    const pending = remotePendingRequests.get(msg.id);
+                    if (pending) {
+                        clearTimeout(pending.timeout);
+                        remotePendingRequests.delete(msg.id);
+                        pending.resolve(msg);
+                    }
+                    return;
+                }
+
+                // Real-time event (same as direct bridge)
+                if (msg.type === 'event' && msg.event && mainWindow && !mainWindow.isDestroyed()) {
+                    const eventType = msg.event;
+                    const eventData = msg.data;
+
+                    if (eventType === 'AUDIO_METER') {
+                        mainWindow.webContents.send('audio-meter-update', eventData);
+                    } else if (eventType === 'FADER_POSITION') {
+                        mainWindow.webContents.send('fader-position-update', eventData);
+                    } else if (eventType === 'CHANNEL_NAME') {
+                        mainWindow.webContents.send('channel-name-update', eventData);
+                    } else if (eventType === 'DEVICE_STATUS') {
+                        mainWindow.webContents.send('device-status-update', eventData);
+                    }
+                    return;
+                }
+            } catch (e) {
+                safeLog(`🔗 Relay message parse error: ${e.message}`, true);
+            }
+        });
+
+        remoteBridgeSocket.on('close', () => {
+            safeLog('🔗 Relay operator disconnected');
+            remoteBridgeSocket = null;
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('backend-status', { status: 'disconnected', remote: true, relay: true });
+            }
+        });
+
+        remoteBridgeSocket.on('error', (err) => {
+            safeLog(`🔗 Relay error: ${err.message}`, true);
+            if (!joined) {
+                reject(err);
+            }
+        });
+
+        setTimeout(() => {
+            if (!joined) {
+                reject(new Error('Relay connection timed out (15s)'));
+                if (remoteBridgeSocket) {
+                    remoteBridgeSocket.close();
+                    remoteBridgeSocket = null;
+                }
+            }
+        }, 15000);
+    });
+}
+
 // ────────────────────── Unified Command Transport ──────────────────────
 
 async function sendToPython(type, data) {
@@ -613,6 +759,22 @@ ipcMain.handle('disconnect-remote-bridge', async () => {
     // Restart local backend
     startPythonBackend();
     return { status: 'ok', message: 'Disconnected from remote bridge, local backend restarted' };
+});
+
+// Relay operator connection
+ipcMain.handle('connect-relay', async (event, { relayUrl, token, bridgeId, operatorName }) => {
+    try {
+        const result = await connectRelayOperator(relayUrl, token, bridgeId, operatorName);
+        return result;
+    } catch (error) {
+        return { status: 'error', message: error.message || String(error) };
+    }
+});
+
+ipcMain.handle('disconnect-relay', async () => {
+    disconnectRemoteBridge(); // Same cleanup — shared socket state
+    startPythonBackend();
+    return { status: 'ok', message: 'Disconnected from relay, local backend restarted' };
 });
 
 // Get network interfaces

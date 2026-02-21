@@ -1234,6 +1234,46 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 
 .remote-bridge-config .form-group { margin-bottom: 8px; }
 
+/* Relay bridge list */
+.relay-bridge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.relay-bridge-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.relay-bridge-item:hover {
+  border-color: var(--water-mid);
+  background: var(--water-faint);
+}
+
+.relay-bridge-item.selected {
+  border-color: var(--water);
+  background: var(--water-subtle);
+}
+
+.relay-bridge-name {
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.relay-bridge-meta {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
 /* Save Project button in header */
 .btn-save-project {
   padding: 5px 12px;

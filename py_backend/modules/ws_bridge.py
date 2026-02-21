@@ -1,21 +1,32 @@
 """WebSocket bridge — enables remote control of the Production AIO backend.
 
-When running in bridge mode, the backend accepts WebSocket connections from
-remote Electron clients alongside the local ZMQ connection. Commands and
-real-time events (meters, faders, device status) flow through the same
-dispatch_command() function.
+Supports two modes:
+
+1. **Direct mode** (--bridge): Accepts WebSocket connections from remote
+   Electron clients on a local port. Good for LAN or when port-forwarding.
+
+2. **Relay mode** (--relay-url): Connects outbound to the ProductionAIO relay
+   server at productionaio.com. No port-forwarding needed — the bridge
+   registers itself and the relay routes operator commands to it.
 
 Architecture:
-    Remote Electron ──WebSocket──> ws_bridge (port 8765) ──> dispatch_command()
-    Local  Electron ──ZMQ REQ───> main.py loop            ──> dispatch_command()
+    Direct:  Remote Electron ──WS──> ws_bridge (port 8765) ──> dispatch_command()
+    Relay:   Bridge ──WS outbound──> Relay ◄──WS outbound── Remote Electron
 
-    Real-time PUB events are forwarded to all connected WebSocket clients.
+    Real-time PUB events are forwarded to all connected WS clients (direct)
+    and/or to the relay server (relay mode).
 
 Usage:
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event
+    from modules.ws_bridge import start_relay_client, stop_relay_client
 
+    # Direct mode
     start_bridge(dispatch_fn=dispatch_command, port=8765, auth_token="...")
-    broadcast_event("METER_UPDATE", {...})  # Send to all connected WS clients
+
+    # Relay mode
+    start_relay_client(dispatch_fn=dispatch_command,
+                       relay_url="wss://productionaio.com/bridge",
+                       relay_token="...", bridge_name="Grace Church")
 """
 
 from __future__ import annotations
@@ -26,6 +37,7 @@ import threading
 import time
 from typing import Callable, Dict, Optional, Set, Any
 
+# ─── Direct Bridge State ─────────────────────────────────────────────
 _bridge_thread: Optional[threading.Thread] = None
 _loop: Optional[asyncio.AbstractEventLoop] = None
 _clients: Set = set()
@@ -34,15 +46,24 @@ _auth_token: Optional[str] = None
 _running = False
 _port = 8765
 
+# ─── Relay Client State ──────────────────────────────────────────────
+_relay_thread: Optional[threading.Thread] = None
+_relay_loop: Optional[asyncio.AbstractEventLoop] = None
+_relay_ws = None  # websockets connection object
+_relay_running = False
+_relay_url: Optional[str] = None
+_relay_token: Optional[str] = None
+_relay_bridge_name: Optional[str] = None
+_relay_bridge_id: Optional[str] = None
+_relay_dispatch_fn: Optional[Callable] = None
+
+
+# =====================================================================
+#  DIRECT BRIDGE MODE (accepts incoming WS connections)
+# =====================================================================
 
 def start_bridge(dispatch_fn: Callable, port: int = 8765, auth_token: str = None) -> bool:
-    """Start the WebSocket bridge server in a background thread.
-
-    Args:
-        dispatch_fn: The command dispatcher (same one used by ZMQ loop)
-        port: WebSocket port to listen on
-        auth_token: Optional auth token that clients must provide to connect
-    """
+    """Start the WebSocket bridge server in a background thread."""
     global _bridge_thread, _dispatch_fn, _auth_token, _running, _port
 
     _dispatch_fn = dispatch_fn
@@ -64,13 +85,8 @@ def stop_bridge():
 
 
 def broadcast_event(event_type: str, data: Dict[str, Any]):
-    """Broadcast a real-time event to all connected WebSocket clients.
-
-    This is called from the ZMQ PUB forwarder to relay meter updates,
-    fader positions, device status, etc. to remote clients.
-    """
-    if not _clients or not _loop:
-        return
+    """Broadcast a real-time event to all connected WebSocket clients
+    AND to the relay server if connected."""
 
     message = json.dumps({
         'type': 'event',
@@ -79,15 +95,23 @@ def broadcast_event(event_type: str, data: Dict[str, Any]):
         'timestamp': time.time()
     })
 
-    # Schedule broadcast on the event loop
-    try:
-        asyncio.run_coroutine_threadsafe(_broadcast(message), _loop)
-    except Exception:
-        pass
+    # Direct clients
+    if _clients and _loop:
+        try:
+            asyncio.run_coroutine_threadsafe(_broadcast(message), _loop)
+        except Exception:
+            pass
+
+    # Relay server
+    if _relay_ws and _relay_loop and _relay_running:
+        try:
+            asyncio.run_coroutine_threadsafe(_relay_send(message), _relay_loop)
+        except Exception:
+            pass
 
 
 async def _broadcast(message: str):
-    """Send a message to all connected clients."""
+    """Send a message to all directly connected clients."""
     if not _clients:
         return
     disconnected = set()
@@ -100,12 +124,18 @@ async def _broadcast(message: str):
 
 
 def get_status() -> Dict[str, Any]:
-    """Return bridge status info."""
+    """Return bridge + relay status info."""
     return {
         'running': _running,
         'port': _port,
         'clients': len(_clients),
         'authenticated': _auth_token is not None,
+        'relay': {
+            'connected': _relay_ws is not None and _relay_running,
+            'url': _relay_url,
+            'bridge_id': _relay_bridge_id,
+            'bridge_name': _relay_bridge_name,
+        },
     }
 
 
@@ -166,15 +196,13 @@ def _run_bridge():
                     msg = json.loads(message)
                     cmd_type = msg.get('type')
                     data = msg.get('data', {})
-                    request_id = msg.get('id')  # Optional request ID for matching responses
+                    request_id = msg.get('id')
 
-                    # Dispatch command (same as ZMQ/REST)
                     if _dispatch_fn and cmd_type:
                         response = _dispatch_fn(cmd_type, data)
                     else:
                         response = {'status': 'error', 'message': 'No command type specified'}
 
-                    # Add request ID for response matching
                     if request_id:
                         response['id'] = request_id
 
@@ -213,3 +241,197 @@ def _run_bridge():
     finally:
         _loop.close()
         _loop = None
+
+
+# =====================================================================
+#  RELAY CLIENT MODE (connects outbound to productionaio.com relay)
+# =====================================================================
+
+def start_relay_client(dispatch_fn: Callable, relay_url: str,
+                       relay_token: str, bridge_name: str = 'Unnamed Bridge',
+                       metadata: Dict[str, Any] = None) -> bool:
+    """Connect to the ProductionAIO relay server in a background thread.
+
+    The bridge registers with the relay and receives operator commands through it.
+    No port-forwarding or public IP needed.
+
+    Args:
+        dispatch_fn: The command dispatcher
+        relay_url: WebSocket URL of the relay server (e.g. wss://productionaio.com/bridge)
+        relay_token: Authentication token (matches RELAY_SECRET on the relay)
+        bridge_name: Human-readable name for this bridge
+        metadata: Optional dict of extra info (version, connected devices, etc.)
+    """
+    global _relay_thread, _relay_dispatch_fn, _relay_url, _relay_token
+    global _relay_bridge_name, _relay_running
+
+    _relay_dispatch_fn = dispatch_fn
+    _relay_url = relay_url
+    _relay_token = relay_token
+    _relay_bridge_name = bridge_name
+    _relay_running = True
+
+    _relay_thread = threading.Thread(
+        target=_run_relay_client,
+        args=(metadata or {},),
+        daemon=True,
+        name='ws-relay-client'
+    )
+    _relay_thread.start()
+    return True
+
+
+def stop_relay_client():
+    """Disconnect from the relay server."""
+    global _relay_running, _relay_ws, _relay_loop
+    _relay_running = False
+    if _relay_loop and _relay_loop.is_running():
+        _relay_loop.call_soon_threadsafe(_relay_loop.stop)
+
+
+async def _relay_send(message: str):
+    """Send a message to the relay server."""
+    if _relay_ws:
+        try:
+            await _relay_ws.send(message)
+        except Exception:
+            pass
+
+
+def _run_relay_client(metadata: Dict[str, Any]):
+    """Background thread: connect to relay and handle commands from operators."""
+    global _relay_loop, _relay_ws, _relay_bridge_id
+
+    try:
+        import websockets
+    except ImportError:
+        print("  ⚠️  websockets package not installed — relay mode disabled", flush=True)
+        return
+
+    _relay_loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(_relay_loop)
+
+    async def _relay_connection():
+        global _relay_ws, _relay_bridge_id
+
+        reconnect_delay = 2  # Start at 2s, exponential backoff up to 60s
+
+        while _relay_running:
+            try:
+                print(f"  🔗 Relay: connecting to {_relay_url}...", flush=True)
+                async with websockets.connect(_relay_url) as ws:
+                    _relay_ws = ws
+                    reconnect_delay = 2  # Reset on successful connect
+
+                    # Register with relay
+                    await ws.send(json.dumps({
+                        'type': 'register',
+                        'token': _relay_token,
+                        'name': _relay_bridge_name,
+                        'metadata': metadata,
+                    }))
+
+                    # Wait for registration response
+                    reg_raw = await asyncio.wait_for(ws.recv(), timeout=10)
+                    reg_msg = json.loads(reg_raw)
+
+                    if reg_msg.get('type') == 'error':
+                        print(f"  🚫 Relay: registration failed: {reg_msg.get('message')}",
+                              flush=True)
+                        return  # Don't retry on auth failure
+
+                    if reg_msg.get('type') == 'registered':
+                        _relay_bridge_id = reg_msg.get('bridgeId')
+                        print(f"  ✅ Relay: registered as \"{_relay_bridge_name}\" "
+                              f"(ID: {_relay_bridge_id[:8]}...)", flush=True)
+
+                    # Main message loop
+                    heartbeat_task = asyncio.ensure_future(_relay_heartbeat(ws))
+
+                    try:
+                        async for raw in ws:
+                            try:
+                                msg = json.loads(raw)
+                                await _handle_relay_message(ws, msg)
+                            except json.JSONDecodeError:
+                                pass
+                            except Exception as e:
+                                print(f"  ⚠️  Relay message error: {e}", flush=True)
+                    finally:
+                        heartbeat_task.cancel()
+
+            except Exception as e:
+                _relay_ws = None
+                _relay_bridge_id = None
+                if _relay_running:
+                    print(f"  ⚠️  Relay: connection lost ({e}), "
+                          f"reconnecting in {reconnect_delay}s...", flush=True)
+                    await asyncio.sleep(reconnect_delay)
+                    reconnect_delay = min(reconnect_delay * 2, 60)
+
+        _relay_ws = None
+        _relay_bridge_id = None
+
+    try:
+        _relay_loop.run_until_complete(_relay_connection())
+    except Exception as e:
+        if _relay_running:
+            print(f"  ⚠️  Relay client error: {e}", flush=True)
+    finally:
+        _relay_loop.close()
+        _relay_loop = None
+
+
+async def _relay_heartbeat(ws):
+    """Send periodic heartbeats to keep the relay connection alive."""
+    while _relay_running:
+        try:
+            await asyncio.sleep(25)
+            await ws.send(json.dumps({'type': 'heartbeat', 'timestamp': time.time()}))
+        except Exception:
+            break
+
+
+async def _handle_relay_message(ws, msg: Dict[str, Any]):
+    """Handle a message from the relay server.
+
+    Messages are either:
+    - operator_joined / operator_left notifications
+    - heartbeat_ack
+    - Commands from operators (forwarded by relay, include operatorId)
+    """
+    msg_type = msg.get('type')
+
+    if msg_type == 'heartbeat_ack':
+        return
+
+    if msg_type == 'operator_joined':
+        name = msg.get('name', 'Unknown')
+        total = msg.get('totalOperators', 0)
+        print(f"  👤 Relay: operator \"{name}\" joined ({total} total)", flush=True)
+        return
+
+    if msg_type == 'operator_left':
+        total = msg.get('totalOperators', 0)
+        print(f"  👤 Relay: operator left ({total} remaining)", flush=True)
+        return
+
+    # Command from operator — dispatch locally and send response back through relay
+    operator_id = msg.get('operatorId')
+    cmd_type = msg.get('type')
+    data = msg.get('data', {})
+    request_id = msg.get('id')
+
+    if cmd_type and _relay_dispatch_fn:
+        try:
+            response = _relay_dispatch_fn(cmd_type, data)
+        except Exception as e:
+            response = {'status': 'error', 'message': str(e)}
+
+        # Send response back to relay, tagged with operator ID for routing
+        response['type'] = 'response'
+        response['operatorId'] = operator_id
+        if request_id:
+            response['id'] = request_id
+
+        await ws.send(json.dumps(response))
