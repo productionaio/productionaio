@@ -3,3 +3,4 @@ visca-over-ip==0.5.1
 pyzmq==25.1.2
 requests==2.31.0
 PyATEMMax
+websockets>=12.0

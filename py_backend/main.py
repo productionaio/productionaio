@@ -3,6 +3,14 @@ import json
 import os
 import time
 import traceback
+import argparse
+
+# Parse CLI args for bridge mode
+_parser = argparse.ArgumentParser(description='Production AIO Backend')
+_parser.add_argument('--bridge', action='store_true', help='Enable WebSocket bridge for remote control')
+_parser.add_argument('--bridge-port', type=int, default=8765, help='WebSocket bridge port (default: 8765)')
+_parser.add_argument('--bridge-token', type=str, default=None, help='Auth token for bridge connections')
+_args = _parser.parse_args()
 
 print("🐍 Python backend starting — loading modules...", flush=True)
 
@@ -21,7 +29,8 @@ try:
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.stream_server import start_stream_server, stop_stream_server, add_stream, is_running as stream_server_running
-    from modules.decklink_capture import configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink
+    from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices
+    from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -459,6 +468,19 @@ def dispatch_command(cmd_type, data):
         except Exception as e:
             response = {"status": "error", "message": f"Failed to load scenes: {str(e)}"}
 
+    elif cmd_type == 'LIST_CAPTURE_DEVICES':
+        try:
+            devices = list_capture_devices()
+            response["devices"] = devices
+            response["message"] = f"Found {len(devices)} capture device(s)"
+        except Exception as e:
+            response["devices"] = []
+            response["message"] = f"Device scan error: {str(e)}"
+
+    elif cmd_type == 'BRIDGE_STATUS':
+        response["bridge"] = bridge_get_status()
+        response["message"] = "Bridge status"
+
     elif cmd_type == 'PING':
         response["message"] = "pong"
         response["timestamp"] = time.time()
@@ -551,6 +573,16 @@ def dispatch_command(cmd_type, data):
     return response
 
 
+# Wrap publish_event to also broadcast to WebSocket bridge clients
+_original_publish_event = publish_event
+def _publish_with_bridge(event_type, data):
+    _original_publish_event(event_type, data)
+    try:
+        broadcast_event(event_type, data)
+    except Exception:
+        pass
+publish_event = _publish_with_bridge
+
 # Register dispatch function with the API server and start it
 set_dispatch_fn(dispatch_command)
 try:
@@ -558,6 +590,20 @@ try:
     print("  ✅ API server started on port 8080", flush=True)
 except Exception as e:
     print(f"  ⚠️  API server failed to start: {e} (non-fatal)", flush=True)
+
+# Start WebSocket bridge if requested
+if _args.bridge:
+    try:
+        start_bridge(
+            dispatch_fn=dispatch_command,
+            port=_args.bridge_port,
+            auth_token=_args.bridge_token
+        )
+        print(f"  🌐 Bridge mode enabled on port {_args.bridge_port}", flush=True)
+        if _args.bridge_token:
+            print(f"  🔒 Bridge auth token required", flush=True)
+    except Exception as e:
+        print(f"  ⚠️  Bridge failed to start: {e} (non-fatal)", flush=True)
 
 print("📡 Ready — waiting for commands...", flush=True)
 

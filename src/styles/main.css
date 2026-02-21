@@ -1188,6 +1188,52 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   letter-spacing: 0.06em;
 }
 
+/* Connection Mode Toggle */
+.connection-mode-toggle {
+  display: flex;
+  gap: 0;
+  margin-bottom: 12px;
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.mode-btn {
+  flex: 1;
+  padding: 7px 12px;
+  border: none;
+  background: var(--card);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.mode-btn:not(:last-child) {
+  border-right: 1px solid var(--metal-border);
+}
+
+.mode-btn.active {
+  background: var(--water-subtle);
+  color: var(--glow);
+}
+
+.mode-btn:hover:not(.active) {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.remote-bridge-config {
+  padding: 10px;
+  border: 1px solid var(--water-mid);
+  border-radius: var(--radius);
+  background: var(--water-faint);
+  margin-bottom: 12px;
+}
+
+.remote-bridge-config .form-group { margin-bottom: 8px; }
+
 /* Save Project button in header */
 .btn-save-project {
   padding: 5px 12px;

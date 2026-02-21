@@ -4,6 +4,8 @@ const fs = require('fs');
 const { spawn } = require('child_process');
 const zmq = require('zeromq');
 
+const WebSocket = require('ws');
+
 let pythonProcess = null;
 let mainWindow = null;
 let zmqSocket = null;
@@ -14,6 +16,12 @@ let pythonRestartAttempts = 0;
 let maxRestartAttempts = 5;
 let restartDelay = 3000; // 3 seconds
 let connectionHealthCheckInterval = null;
+
+// Remote bridge state
+let remoteBridgeSocket = null;
+let remoteBridgeMode = false;
+let remotePendingRequests = new Map(); // id -> { resolve, reject, timeout }
+let remoteRequestId = 0;
 
 // Safe logging function that handles EPIPE errors (module-level so all functions can use it)
 const safeLog = (message, isError = false) => {
@@ -262,7 +270,167 @@ async function setupMeterSubscription() {
     }
 }
 
+// ────────────────────── Remote Bridge Transport ──────────────────────
+
+function connectRemoteBridge(url, authToken) {
+    return new Promise((resolve, reject) => {
+        remoteBridgeMode = true;
+
+        // Stop local Python if running
+        if (pythonProcess) {
+            try { pythonProcess.kill('SIGTERM'); } catch (e) {}
+            pythonProcess = null;
+        }
+        if (zmqSocket) {
+            try { zmqSocket.close(); } catch (e) {}
+            zmqSocket = null;
+        }
+        if (zmqMeterSubSocket) {
+            try { zmqMeterSubSocket.close(); } catch (e) {}
+            zmqMeterSubSocket = null;
+        }
+
+        safeLog(`🌐 Connecting to remote bridge: ${url}`);
+        remoteBridgeSocket = new WebSocket(url);
+
+        remoteBridgeSocket.on('open', () => {
+            safeLog('🌐 WebSocket connected to remote bridge');
+
+            // Send auth token if provided
+            if (authToken) {
+                remoteBridgeSocket.send(JSON.stringify({ token: authToken }));
+            }
+        });
+
+        let authenticated = !authToken; // If no token needed, already "authenticated"
+        let connected = false;
+
+        remoteBridgeSocket.on('message', (rawData) => {
+            try {
+                const msg = JSON.parse(rawData.toString());
+
+                // Auth response
+                if (msg.type === 'auth_ok') {
+                    authenticated = true;
+                    return;
+                }
+                if (msg.type === 'error' && !authenticated) {
+                    reject(new Error(msg.message || 'Bridge authentication failed'));
+                    return;
+                }
+
+                // Connection confirmed
+                if (msg.type === 'connected') {
+                    connected = true;
+                    safeLog(`🌐 Bridge: ${msg.message} (${msg.clients} clients)`);
+                    if (mainWindow && !mainWindow.isDestroyed()) {
+                        mainWindow.webContents.send('backend-status', { status: 'connected', remote: true });
+                    }
+                    resolve({ status: 'ok', remote: true });
+                    return;
+                }
+
+                // Command response
+                if (msg.type === 'response' && msg.id) {
+                    const pending = remotePendingRequests.get(msg.id);
+                    if (pending) {
+                        clearTimeout(pending.timeout);
+                        remotePendingRequests.delete(msg.id);
+                        pending.resolve(msg);
+                    }
+                    return;
+                }
+
+                // Real-time event from bridge
+                if (msg.type === 'event' && msg.event && mainWindow && !mainWindow.isDestroyed()) {
+                    const eventType = msg.event;
+                    const eventData = msg.data;
+
+                    if (eventType === 'AUDIO_METER') {
+                        mainWindow.webContents.send('audio-meter-update', eventData);
+                    } else if (eventType === 'FADER_POSITION') {
+                        mainWindow.webContents.send('fader-position-update', eventData);
+                    } else if (eventType === 'CHANNEL_NAME') {
+                        mainWindow.webContents.send('channel-name-update', eventData);
+                    } else if (eventType === 'DEVICE_STATUS') {
+                        mainWindow.webContents.send('device-status-update', eventData);
+                    }
+                    return;
+                }
+            } catch (e) {
+                safeLog(`🌐 Bridge message parse error: ${e.message}`, true);
+            }
+        });
+
+        remoteBridgeSocket.on('close', () => {
+            safeLog('🌐 Remote bridge disconnected');
+            remoteBridgeSocket = null;
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('backend-status', { status: 'disconnected', remote: true });
+            }
+        });
+
+        remoteBridgeSocket.on('error', (err) => {
+            safeLog(`🌐 Bridge error: ${err.message}`, true);
+            if (!connected) {
+                reject(err);
+            }
+        });
+
+        // Timeout for initial connection
+        setTimeout(() => {
+            if (!connected) {
+                reject(new Error('Bridge connection timed out (10s)'));
+                if (remoteBridgeSocket) {
+                    remoteBridgeSocket.close();
+                    remoteBridgeSocket = null;
+                }
+            }
+        }, 10000);
+    });
+}
+
+function disconnectRemoteBridge() {
+    remoteBridgeMode = false;
+    if (remoteBridgeSocket) {
+        remoteBridgeSocket.close();
+        remoteBridgeSocket = null;
+    }
+    // Clear pending requests
+    for (const [id, pending] of remotePendingRequests) {
+        clearTimeout(pending.timeout);
+        pending.reject({ status: 'error', message: 'Bridge disconnected' });
+    }
+    remotePendingRequests.clear();
+}
+
+function sendToRemoteBridge(type, data) {
+    return new Promise((resolve, reject) => {
+        if (!remoteBridgeSocket || remoteBridgeSocket.readyState !== WebSocket.OPEN) {
+            reject({ status: 'error', message: 'Not connected to remote bridge' });
+            return;
+        }
+
+        const id = ++remoteRequestId;
+        const timeout = setTimeout(() => {
+            remotePendingRequests.delete(id);
+            reject({ status: 'error', message: 'Bridge request timed out (15s)' });
+        }, 15000);
+
+        remotePendingRequests.set(id, { resolve, reject, timeout });
+
+        remoteBridgeSocket.send(JSON.stringify({ type, data, id }));
+    });
+}
+
+// ────────────────────── Unified Command Transport ──────────────────────
+
 async function sendToPython(type, data) {
+    // Route through remote bridge if in bridge mode
+    if (remoteBridgeMode) {
+        return sendToRemoteBridge(type, data);
+    }
+
     if (!zmqSocket) {
         console.error('ZMQ socket not initialized');
         return { status: 'error', message: 'Backend not ready' };
@@ -428,6 +596,23 @@ ipcMain.handle('send-command', async (event, args) => {
         }
         return { status: 'error', message: error?.message || String(error) };
     }
+});
+
+// Remote bridge connection
+ipcMain.handle('connect-remote-bridge', async (event, { url, authToken }) => {
+    try {
+        const result = await connectRemoteBridge(url, authToken);
+        return result;
+    } catch (error) {
+        return { status: 'error', message: error.message || String(error) };
+    }
+});
+
+ipcMain.handle('disconnect-remote-bridge', async () => {
+    disconnectRemoteBridge();
+    // Restart local backend
+    startPythonBackend();
+    return { status: 'ok', message: 'Disconnected from remote bridge, local backend restarted' };
 });
 
 // Get network interfaces

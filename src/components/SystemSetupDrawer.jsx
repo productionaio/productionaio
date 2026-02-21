@@ -14,6 +14,155 @@ const DEVICE_TYPES = [
     { key: 'decklink', label: 'Video Capture', icon: 'SDI' }
 ];
 
+// Capture device card with auto-detection
+function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove, summary }) {
+    const [detectedDevices, setDetectedDevices] = React.useState([]);
+    const [scanning, setScanning] = React.useState(false);
+
+    const scanDevices = async () => {
+        setScanning(true);
+        try {
+            const response = await ipcRenderer.invoke('send-command', {
+                type: 'LIST_CAPTURE_DEVICES', data: {}
+            });
+            if (response.status === 'ok' && response.devices) {
+                setDetectedDevices(response.devices);
+            }
+        } catch (e) {
+            console.error('Device scan failed:', e);
+        } finally {
+            setScanning(false);
+        }
+    };
+
+    const selectDetectedDevice = (dev) => {
+        setFormData(prev => ({
+            ...prev,
+            decklink: {
+                ...prev.decklink,
+                device: dev.path || dev.name,
+                backend: dev.backend
+            }
+        }));
+    };
+
+    const backend = formData.decklink?.backend || 'auto';
+    const isGeneric = backend === 'v4l2' || backend === 'dshow' || backend === 'avfound';
+
+    return (
+        <div className={`device-card ${expanded ? 'expanded' : ''}`}>
+            <div className="device-card-header" onClick={onToggle}>
+                <span className="device-card-icon">CAP</span>
+                <div className="device-card-info">
+                    <div className="device-card-title">Video Capture</div>
+                    {!expanded && <div className="device-card-summary">{summary}</div>}
+                </div>
+                <button className="btn-remove" onClick={(e) => { e.stopPropagation(); onRemove(); }} type="button">&times;</button>
+            </div>
+            {expanded && (
+                <div className="device-card-body">
+                    <div className="form-group">
+                        <label>Capture Backend</label>
+                        <select
+                            value={backend}
+                            onChange={(e) => setFormData(prev => ({
+                                ...prev,
+                                decklink: { ...prev.decklink, backend: e.target.value }
+                            }))}
+                        >
+                            <option value="auto">Auto-detect</option>
+                            <option value="decklink">Blackmagic DeckLink (SDI)</option>
+                            <option value="v4l2">USB/PCIe Capture (V4L2)</option>
+                            <option value="dshow">DirectShow (Windows)</option>
+                            <option value="avfound">AVFoundation (macOS)</option>
+                        </select>
+                    </div>
+
+                    <div className="form-group">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <label>Device</label>
+                            <button className="btn-secondary btn-small" onClick={scanDevices} disabled={scanning} type="button">
+                                {scanning ? 'Scanning...' : 'Detect'}
+                            </button>
+                        </div>
+                        {detectedDevices.length > 0 ? (
+                            <select
+                                value={formData.decklink?.device || ''}
+                                onChange={(e) => {
+                                    const dev = detectedDevices.find(d => (d.path || d.name) === e.target.value);
+                                    if (dev) selectDetectedDevice(dev);
+                                    else setFormData(prev => ({
+                                        ...prev,
+                                        decklink: { ...prev.decklink, device: e.target.value }
+                                    }));
+                                }}
+                            >
+                                <option value="">Select a device...</option>
+                                {detectedDevices.map((dev, i) => (
+                                    <option key={i} value={dev.path || dev.name}>
+                                        {dev.name} ({dev.backend})
+                                    </option>
+                                ))}
+                            </select>
+                        ) : (
+                            <input
+                                type="text"
+                                value={formData.decklink?.device || ''}
+                                onChange={(e) => setFormData(prev => ({
+                                    ...prev,
+                                    decklink: { ...prev.decklink, device: e.target.value }
+                                }))}
+                                placeholder={isGeneric ? '/dev/video0' : 'DeckLink Duo 2'}
+                            />
+                        )}
+                    </div>
+
+                    <div className="decklink-inputs">
+                        {(formData.decklink?.inputs || []).map((input, idx) => (
+                            <div key={idx} className="decklink-input-row">
+                                <span className="decklink-input-idx">{isGeneric ? `IN ${input.index + 1}` : `SDI ${input.index + 1}`}</span>
+                                <input
+                                    type="text"
+                                    placeholder="Label"
+                                    value={input.label}
+                                    onChange={(e) => {
+                                        const inputs = [...formData.decklink.inputs];
+                                        inputs[idx] = { ...inputs[idx], label: e.target.value };
+                                        setFormData(prev => ({
+                                            ...prev,
+                                            decklink: { ...prev.decklink, inputs }
+                                        }));
+                                    }}
+                                />
+                                <select
+                                    value={input.type}
+                                    onChange={(e) => {
+                                        const inputs = [...formData.decklink.inputs];
+                                        inputs[idx] = { ...inputs[idx], type: e.target.value };
+                                        setFormData(prev => ({
+                                            ...prev,
+                                            decklink: { ...prev.decklink, inputs }
+                                        }));
+                                    }}
+                                >
+                                    <option value="camera_iso">Camera ISO</option>
+                                    <option value="multiview">Multiview</option>
+                                    <option value="program">Program</option>
+                                </select>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="drawer-hint" style={{ marginTop: '6px' }}>
+                        {isGeneric
+                            ? 'USB/PCIe capture cards show up as video devices. Click Detect to find them.'
+                            : 'Connect ATEM SDI outputs to DeckLink inputs.'}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
 function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const [profiles, setProfiles] = React.useState([]);
     const [selectedProfile, setSelectedProfile] = React.useState(null);
@@ -44,6 +193,9 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const [loading, setLoading] = React.useState(false);
     const [showNetworkSelector, setShowNetworkSelector] = React.useState(false);
     const [selectedNetworkInterface, setSelectedNetworkInterface] = React.useState(null);
+    const [connectionMode, setConnectionMode] = React.useState('local'); // 'local' | 'remote'
+    const [bridgeUrl, setBridgeUrl] = React.useState('');
+    const [bridgeToken, setBridgeToken] = React.useState('');
 
     React.useEffect(() => {
         if (isOpen) {
@@ -232,23 +384,59 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const handleConnect = async () => {
         setLoading(true);
         try {
-            const connectionData = {
-                ...formData,
-                network_interface: selectedNetworkInterface
-            };
-            const response = await ipcRenderer.invoke('send-command', {
-                type: 'CONNECT_CHURCH',
-                data: connectionData
-            });
-            if (response.status === 'ok') {
-                if (response.mixer_connected === false) {
-                    const proto = MIXER_DEFAULTS[formData.mixer_type]?.protocol || 'unknown';
-                    alert(`Warning: Mixer did not respond at ${formData.mixer_ip}:${formData.mixer_port} (${proto}).\nThe app will connect anyway — check your mixer IP/port.`);
+            if (connectionMode === 'remote') {
+                // Connect via WebSocket bridge
+                if (!bridgeUrl) {
+                    alert('Please enter the bridge URL.');
+                    setLoading(false);
+                    return;
                 }
-                if (onConnect) onConnect(connectionData, response);
-                onClose();
+                const wsUrl = bridgeUrl.startsWith('ws') ? bridgeUrl : `ws://${bridgeUrl}`;
+                const bridgeResp = await ipcRenderer.invoke('connect-remote-bridge', {
+                    url: wsUrl,
+                    authToken: bridgeToken || null
+                });
+                if (bridgeResp.status === 'ok') {
+                    // Now send CONNECT_CHURCH through the bridge
+                    const connectionData = {
+                        ...formData,
+                        network_interface: selectedNetworkInterface,
+                        _remote: true,
+                        _bridge_url: wsUrl
+                    };
+                    const response = await ipcRenderer.invoke('send-command', {
+                        type: 'CONNECT_CHURCH',
+                        data: connectionData
+                    });
+                    if (response.status === 'ok') {
+                        if (onConnect) onConnect(connectionData, response);
+                        onClose();
+                    } else {
+                        alert('Remote connection failed: ' + (response.message || 'Unknown error'));
+                    }
+                } else {
+                    alert('Bridge connection failed: ' + (bridgeResp.message || 'Unknown error'));
+                }
             } else {
-                alert('Connection failed: ' + (response.message || 'Unknown error'));
+                // Local connection (original flow)
+                const connectionData = {
+                    ...formData,
+                    network_interface: selectedNetworkInterface
+                };
+                const response = await ipcRenderer.invoke('send-command', {
+                    type: 'CONNECT_CHURCH',
+                    data: connectionData
+                });
+                if (response.status === 'ok') {
+                    if (response.mixer_connected === false) {
+                        const proto = MIXER_DEFAULTS[formData.mixer_type]?.protocol || 'unknown';
+                        alert(`Warning: Mixer did not respond at ${formData.mixer_ip}:${formData.mixer_port} (${proto}).\nThe app will connect anyway — check your mixer IP/port.`);
+                    }
+                    if (onConnect) onConnect(connectionData, response);
+                    onClose();
+                } else {
+                    alert('Connection failed: ' + (response.message || 'Unknown error'));
+                }
             }
         } catch (error) {
             const msg = error?.message || (typeof error === 'string' ? error : JSON.stringify(error));
@@ -366,7 +554,53 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                             />
                         </div>
 
-                        {/* Network */}
+                        {/* Connection Mode */}
+                        <div className="connection-mode-toggle">
+                            <button
+                                className={`mode-btn ${connectionMode === 'local' ? 'active' : ''}`}
+                                onClick={() => setConnectionMode('local')}
+                                type="button"
+                            >
+                                Local
+                            </button>
+                            <button
+                                className={`mode-btn ${connectionMode === 'remote' ? 'active' : ''}`}
+                                onClick={() => setConnectionMode('remote')}
+                                type="button"
+                            >
+                                Remote Bridge
+                            </button>
+                        </div>
+
+                        {connectionMode === 'remote' && (
+                            <div className="remote-bridge-config">
+                                <div className="form-group">
+                                    <label>Bridge URL</label>
+                                    <input
+                                        type="text"
+                                        value={bridgeUrl}
+                                        onChange={(e) => setBridgeUrl(e.target.value)}
+                                        placeholder="192.168.1.10:8765"
+                                    />
+                                </div>
+                                <div className="form-group">
+                                    <label>Auth Token <span className="form-hint-inline">optional</span></label>
+                                    <input
+                                        type="password"
+                                        value={bridgeToken}
+                                        onChange={(e) => setBridgeToken(e.target.value)}
+                                        placeholder="Leave blank if none"
+                                    />
+                                </div>
+                                <div className="drawer-hint">
+                                    Connect to a Production AIO bridge running at the venue.
+                                    The bridge handles all device communication.
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Network (local mode only) */}
+                        {connectionMode === 'local' && (
                         <div className="network-selector-section">
                             <div className="network-selector-header">
                                 <label>Network Interface</label>
@@ -389,7 +623,9 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                                 <div className="drawer-hint">Select the NIC connected to your production network.</div>
                             )}
                         </div>
+                        )}
 
+                        {connectionMode === 'local' && (<>
                         {/* Devices */}
                         <div className="drawer-section-title" style={{ marginTop: '12px' }}>Devices</div>
 
@@ -490,75 +726,16 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                             </div>
                         )}
 
-                        {/* DeckLink Card */}
+                        {/* Video Capture Card */}
                         {visibleSections.decklink && (
-                            <div className={`device-card ${expandedSection === 'decklink' ? 'expanded' : ''}`}>
-                                <div className="device-card-header" onClick={() => toggleSection('decklink')}>
-                                    <span className="device-card-icon">SDI</span>
-                                    <div className="device-card-info">
-                                        <div className="device-card-title">Video Capture</div>
-                                        {expandedSection !== 'decklink' && <div className="device-card-summary">{decklinkSummary()}</div>}
-                                    </div>
-                                    <button className="btn-remove" onClick={(e) => { e.stopPropagation(); handleRemoveDevice('decklink'); }} type="button">&times;</button>
-                                </div>
-                                {expandedSection === 'decklink' && (
-                                    <div className="device-card-body">
-                                        <div className="form-group">
-                                            <label>Device</label>
-                                            <select
-                                                value={formData.decklink?.device || 'DeckLink Duo 2'}
-                                                onChange={(e) => setFormData(prev => ({
-                                                    ...prev,
-                                                    decklink: { ...prev.decklink, device: e.target.value }
-                                                }))}
-                                            >
-                                                <option value="DeckLink Duo 2">DeckLink Duo 2</option>
-                                                <option value="DeckLink Quad 2">DeckLink Quad 2</option>
-                                                <option value="DeckLink Mini Recorder">DeckLink Mini Recorder</option>
-                                                <option value="Intensity Pro 4K">Intensity Pro 4K</option>
-                                            </select>
-                                        </div>
-                                        <div className="decklink-inputs">
-                                            {(formData.decklink?.inputs || []).map((input, idx) => (
-                                                <div key={idx} className="decklink-input-row">
-                                                    <span className="decklink-input-idx">SDI {input.index + 1}</span>
-                                                    <input
-                                                        type="text"
-                                                        placeholder="Label"
-                                                        value={input.label}
-                                                        onChange={(e) => {
-                                                            const inputs = [...formData.decklink.inputs];
-                                                            inputs[idx] = { ...inputs[idx], label: e.target.value };
-                                                            setFormData(prev => ({
-                                                                ...prev,
-                                                                decklink: { ...prev.decklink, inputs }
-                                                            }));
-                                                        }}
-                                                    />
-                                                    <select
-                                                        value={input.type}
-                                                        onChange={(e) => {
-                                                            const inputs = [...formData.decklink.inputs];
-                                                            inputs[idx] = { ...inputs[idx], type: e.target.value };
-                                                            setFormData(prev => ({
-                                                                ...prev,
-                                                                decklink: { ...prev.decklink, inputs }
-                                                            }));
-                                                        }}
-                                                    >
-                                                        <option value="camera_iso">Camera ISO</option>
-                                                        <option value="multiview">Multiview</option>
-                                                        <option value="program">Program</option>
-                                                    </select>
-                                                </div>
-                                            ))}
-                                        </div>
-                                        <div className="drawer-hint" style={{ marginTop: '6px' }}>
-                                            Connect ATEM SDI outputs to DeckLink inputs.
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
+                            <CaptureDeviceCard
+                                formData={formData}
+                                setFormData={setFormData}
+                                expanded={expandedSection === 'decklink'}
+                                onToggle={() => toggleSection('decklink')}
+                                onRemove={() => handleRemoveDevice('decklink')}
+                                summary={decklinkSummary()}
+                            />
                         )}
 
                         {/* Empty state or Add Device */}
@@ -594,6 +771,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                                 </button>
                             )
                         )}
+                        </>)}
 
                         {/* Footer */}
                         <div className="drawer-footer">
