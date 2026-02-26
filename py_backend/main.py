@@ -3,6 +3,17 @@ import json
 import os
 import time
 import traceback
+import argparse
+
+# Parse CLI args for bridge / relay mode
+_parser = argparse.ArgumentParser(description='Production AIO Backend')
+_parser.add_argument('--bridge', action='store_true', help='Enable WebSocket bridge for remote control')
+_parser.add_argument('--bridge-port', type=int, default=8765, help='WebSocket bridge port (default: 8765)')
+_parser.add_argument('--bridge-token', type=str, default=None, help='Auth token for bridge connections')
+_parser.add_argument('--relay-url', type=str, default=None, help='Relay server URL (e.g. wss://productionaio.com/bridge)')
+_parser.add_argument('--relay-token', type=str, default=None, help='Relay auth token')
+_parser.add_argument('--bridge-name', type=str, default='Unnamed Bridge', help='Human-readable name for this bridge')
+_args = _parser.parse_args()
 
 print("🐍 Python backend starting — loading modules...", flush=True)
 
@@ -16,12 +27,13 @@ except ImportError as e:
 try:
     from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc, query_all_channels
     from modules.osc_server import start_osc_meter_server, stop_osc_meter_server
-    from modules.sq_client import initialize_sq_connection, disconnect_sq, send_fader as sq_send_fader, query_channels as sq_query_channels, get_status as sq_get_status
+    from modules.sq_client import initialize_sq_connection, disconnect_sq, send_fader as sq_send_fader, send_mute as sq_send_mute, query_channels as sq_query_channels, get_status as sq_get_status
     from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.stream_server import start_stream_server, stop_stream_server, add_stream, is_running as stream_server_running
-    from modules.decklink_capture import configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink
+    from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices
+    from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -91,6 +103,22 @@ def dispatch_command(cmd_type, data):
         response["message"] = f"Channel {channel} set to {value}"
         response["success"] = success
         publish_event("FADER_CHANGE", {"ch": channel, "val": value})
+
+    elif cmd_type == 'AUDIO_MUTE':
+        channel = data.get('ch')
+        muted = data.get('muted', True)
+        mixer_type = data.get('mixer_type', _active_mixer_type)
+        print(f"🔇 Audio Mute: Channel {channel} -> {'MUTE' if muted else 'UNMUTE'} ({mixer_type})")
+
+        if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
+            success = sq_send_mute(channel, muted)
+        else:
+            # OSC mute not yet implemented for Behringer/Yamaha
+            success = False
+            print(f"  ⚠️  OSC mute not implemented for {mixer_type}")
+
+        response["message"] = f"Channel {channel} {'muted' if muted else 'unmuted'}"
+        response["success"] = success
 
     elif cmd_type == 'PTZ_MOVE':
         camera_id = data.get('camera_id', 'default')
@@ -295,6 +323,7 @@ def dispatch_command(cmd_type, data):
     elif cmd_type == 'STORE_SCENE':
         scene_id = data.get('scene_id', 1)
         scene_data = data.get('scene_data', {})
+        project_name = data.get('project_name', '')
 
         config_path = os.path.join(os.path.dirname(__file__), 'config.json')
         try:
@@ -304,9 +333,6 @@ def dispatch_command(cmd_type, data):
             else:
                 config = {"churches": [], "scenes": []}
 
-            scenes = config.get('scenes', [])
-            existing_idx = next((i for i, s in enumerate(scenes) if s.get('id') == scene_id), None)
-
             scene = {
                 'id': scene_id,
                 'name': data.get('name', f'Scene {scene_id}'),
@@ -314,24 +340,49 @@ def dispatch_command(cmd_type, data):
                 'timestamp': time.time()
             }
 
-            if existing_idx is not None:
-                scenes[existing_idx] = scene
+            # Store per-project if project_name provided
+            if project_name:
+                churches = config.get('churches', [])
+                proj_idx = next((i for i, c in enumerate(churches) if c.get('name') == project_name), None)
+                if proj_idx is not None:
+                    proj_scenes = churches[proj_idx].get('scenes', [])
+                    existing_idx = next((i for i, s in enumerate(proj_scenes) if s.get('id') == scene_id), None)
+                    if existing_idx is not None:
+                        proj_scenes[existing_idx] = scene
+                    else:
+                        proj_scenes.append(scene)
+                    churches[proj_idx]['scenes'] = proj_scenes
+                    config['churches'] = churches
+                else:
+                    # Fallback to global if project not found
+                    scenes = config.get('scenes', [])
+                    existing_idx = next((i for i, s in enumerate(scenes) if s.get('id') == scene_id), None)
+                    if existing_idx is not None:
+                        scenes[existing_idx] = scene
+                    else:
+                        scenes.append(scene)
+                    config['scenes'] = scenes
             else:
-                scenes.append(scene)
-
-            config['scenes'] = scenes
+                scenes = config.get('scenes', [])
+                existing_idx = next((i for i, s in enumerate(scenes) if s.get('id') == scene_id), None)
+                if existing_idx is not None:
+                    scenes[existing_idx] = scene
+                else:
+                    scenes.append(scene)
+                config['scenes'] = scenes
 
             with open(config_path, 'w') as f:
                 json.dump(config, f, indent=2)
 
             response["message"] = f"Scene {scene_id} stored"
-            print(f"💾 Stored scene: {scene_id}")
+            print(f"💾 Stored scene: {scene_id} (project: {project_name or 'global'})")
             publish_event("SCENE_STORED", {"scene_id": scene_id})
         except Exception as e:
             response = {"status": "error", "message": f"Failed to store scene: {str(e)}"}
 
     elif cmd_type == 'RECALL_SCENE':
         scene_id = data.get('scene_id', 1)
+        project_name = data.get('project_name', '')
         config_path = os.path.join(os.path.dirname(__file__), 'config.json')
 
         try:
@@ -339,17 +390,34 @@ def dispatch_command(cmd_type, data):
                 with open(config_path, 'r') as f:
                     config = json.load(f)
 
-                scenes = config.get('scenes', [])
-                scene = next((s for s in scenes if s.get('id') == scene_id), None)
+                # Try per-project scenes first
+                scene = None
+                if project_name:
+                    churches = config.get('churches', [])
+                    proj = next((c for c in churches if c.get('name') == project_name), None)
+                    if proj:
+                        proj_scenes = proj.get('scenes', [])
+                        scene = next((s for s in proj_scenes if s.get('id') == scene_id), None)
+
+                # Fallback to global scenes
+                if not scene:
+                    scenes = config.get('scenes', [])
+                    scene = next((s for s in scenes if s.get('id') == scene_id), None)
 
                 if scene:
                     scene_data = scene.get('data', {})
+                    mixer_type = scene_data.get('mixer_type', _active_mixer_type)
 
+                    # Restore faders via correct protocol
                     faders = scene_data.get('faders', {})
                     for ch, val in faders.items():
-                        mixer_type = scene_data.get('mixer_type', 'behringer')
-                        send_osc_message(int(ch), val, mixer_type)
+                        ch_int = int(ch)
+                        if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
+                            sq_send_fader(ch_int, val)
+                        else:
+                            send_osc_message(ch_int, val, mixer_type)
 
+                    # Restore ATEM program/preview
                     atem_state = scene_data.get('atem', {})
                     if atem_state:
                         atem_id = atem_state.get('atem_id', 'atem1')
@@ -365,6 +433,7 @@ def dispatch_command(cmd_type, data):
                             })
 
                     response["message"] = f"Scene {scene_id} recalled"
+                    response["scene_data"] = scene_data  # Return to frontend for UI state restore
                     print(f"📍 Recalled scene: {scene_id}")
                     publish_event("SCENE_RECALLED", {"scene_id": scene_id})
                 else:
@@ -375,22 +444,99 @@ def dispatch_command(cmd_type, data):
             response = {"status": "error", "message": f"Failed to recall scene: {str(e)}"}
 
     elif cmd_type == 'LOAD_SCENES':
+        project_name = data.get('project_name', '')
         config_path = os.path.join(os.path.dirname(__file__), 'config.json')
         try:
             if os.path.exists(config_path):
                 with open(config_path, 'r') as f:
                     config = json.load(f)
-                response["scenes"] = config.get('scenes', [])
-                response["message"] = f"Loaded {len(response['scenes'])} scenes"
+
+                scenes = []
+                # Try per-project scenes first
+                if project_name:
+                    churches = config.get('churches', [])
+                    proj = next((c for c in churches if c.get('name') == project_name), None)
+                    if proj:
+                        scenes = proj.get('scenes', [])
+
+                # Fallback to global scenes
+                if not scenes:
+                    scenes = config.get('scenes', [])
+
+                response["scenes"] = scenes
+                response["message"] = f"Loaded {len(scenes)} scenes"
             else:
                 response["scenes"] = []
                 response["message"] = "No scenes stored"
         except Exception as e:
             response = {"status": "error", "message": f"Failed to load scenes: {str(e)}"}
 
+    elif cmd_type == 'LIST_CAPTURE_DEVICES':
+        try:
+            devices = list_capture_devices()
+            response["devices"] = devices
+            response["message"] = f"Found {len(devices)} capture device(s)"
+        except Exception as e:
+            response["devices"] = []
+            response["message"] = f"Device scan error: {str(e)}"
+
+    elif cmd_type == 'BRIDGE_STATUS':
+        response["bridge"] = bridge_get_status()
+        response["message"] = "Bridge status"
+
     elif cmd_type == 'PING':
         response["message"] = "pong"
         response["timestamp"] = time.time()
+
+    elif cmd_type == 'PING_DEVICES':
+        import subprocess
+        devices = {}
+        # Ping mixer
+        mixer_ip = data.get('mixer_ip', '')
+        if _is_valid_ip(mixer_ip) and mixer_ip.upper() not in ('SIM', 'SIMULATOR'):
+            try:
+                start = time.time()
+                result = subprocess.run(
+                    ['ping', '-c', '1', '-W', '1', mixer_ip],
+                    capture_output=True, timeout=2
+                )
+                latency = round((time.time() - start) * 1000)
+                devices['mixer'] = {'ip': mixer_ip, 'latency_ms': latency, 'reachable': result.returncode == 0}
+            except Exception:
+                devices['mixer'] = {'ip': mixer_ip, 'latency_ms': -1, 'reachable': False}
+
+        # Ping ATEM
+        atem_ip = data.get('atem_ip', '')
+        if _is_valid_ip(atem_ip) and atem_ip.upper() not in ('SIM', 'SIMULATOR'):
+            try:
+                start = time.time()
+                result = subprocess.run(
+                    ['ping', '-c', '1', '-W', '1', atem_ip],
+                    capture_output=True, timeout=2
+                )
+                latency = round((time.time() - start) * 1000)
+                devices['atem'] = {'ip': atem_ip, 'latency_ms': latency, 'reachable': result.returncode == 0}
+            except Exception:
+                devices['atem'] = {'ip': atem_ip, 'latency_ms': -1, 'reachable': False}
+
+        # Ping cameras
+        for cam in data.get('cameras', []):
+            cam_ip = (cam.get('ip') or '').strip()
+            cam_id = cam.get('id', '')
+            if _is_valid_ip(cam_ip) and cam_ip.upper() not in ('SIM', 'SIMULATOR'):
+                try:
+                    start = time.time()
+                    result = subprocess.run(
+                        ['ping', '-c', '1', '-W', '1', cam_ip],
+                        capture_output=True, timeout=2
+                    )
+                    latency = round((time.time() - start) * 1000)
+                    devices[cam_id] = {'ip': cam_ip, 'latency_ms': latency, 'reachable': result.returncode == 0}
+                except Exception:
+                    devices[cam_id] = {'ip': cam_ip, 'latency_ms': -1, 'reachable': False}
+
+        response["devices"] = devices
+        response["message"] = "Ping complete"
 
     elif cmd_type == 'QUERY_MIXER_CHANNELS':
         mixer_type = data.get('mixer_type', _active_mixer_type)
@@ -430,6 +576,16 @@ def dispatch_command(cmd_type, data):
     return response
 
 
+# Wrap publish_event to also broadcast to WebSocket bridge clients
+_original_publish_event = publish_event
+def _publish_with_bridge(event_type, data):
+    _original_publish_event(event_type, data)
+    try:
+        broadcast_event(event_type, data)
+    except Exception:
+        pass
+publish_event = _publish_with_bridge
+
 # Register dispatch function with the API server and start it
 set_dispatch_fn(dispatch_command)
 try:
@@ -437,6 +593,33 @@ try:
     print("  ✅ API server started on port 8080", flush=True)
 except Exception as e:
     print(f"  ⚠️  API server failed to start: {e} (non-fatal)", flush=True)
+
+# Start WebSocket bridge if requested (direct mode)
+if _args.bridge:
+    try:
+        start_bridge(
+            dispatch_fn=dispatch_command,
+            port=_args.bridge_port,
+            auth_token=_args.bridge_token
+        )
+        print(f"  🌐 Bridge mode enabled on port {_args.bridge_port}", flush=True)
+        if _args.bridge_token:
+            print(f"  🔒 Bridge auth token required", flush=True)
+    except Exception as e:
+        print(f"  ⚠️  Bridge failed to start: {e} (non-fatal)", flush=True)
+
+# Connect to relay server if requested (outbound mode — no port forwarding needed)
+if _args.relay_url:
+    try:
+        start_relay_client(
+            dispatch_fn=dispatch_command,
+            relay_url=_args.relay_url,
+            relay_token=_args.relay_token or '',
+            bridge_name=_args.bridge_name,
+        )
+        print(f"  🔗 Relay mode: connecting to {_args.relay_url}", flush=True)
+    except Exception as e:
+        print(f"  ⚠️  Relay client failed to start: {e} (non-fatal)", flush=True)
 
 print("📡 Ready — waiting for commands...", flush=True)
 

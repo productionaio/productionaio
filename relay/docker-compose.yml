@@ -1,0 +1,16 @@
+version: "3.8"
+
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    environment:
+      - PORT=3100
+      - RELAY_SECRET=${RELAY_SECRET:-changeme}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3100/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

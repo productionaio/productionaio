@@ -116,7 +116,12 @@ def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed
 
         if direction_lower == 'stop':
             client.pantilt(pan_speed=0, tilt_speed=0)
+            client.zoom(0)
             print(f"  📹 VISCA: Camera {camera_id} STOP")
+
+        elif direction_lower == 'zoom_stop':
+            client.zoom(0)
+            print(f"  📹 VISCA: Camera {camera_id} ZOOM STOP")
 
         elif direction_lower == 'left':
             pan_val = max(1, min(24, pan))

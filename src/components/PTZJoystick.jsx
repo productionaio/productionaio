@@ -1,3 +1,43 @@
+// Zoom buttons with window-level mouseup to guarantee stop fires
+function ZoomButtons({ onMove, onStop }) {
+    const zoomingRef = React.useRef(false);
+
+    const startZoom = (direction) => {
+        zoomingRef.current = true;
+        if (onMove) onMove({ direction });
+
+        const handleUp = () => {
+            if (zoomingRef.current) {
+                zoomingRef.current = false;
+                // Send zoom_stop specifically (generic 'stop' only stops pan/tilt)
+                if (onMove) onMove({ direction: 'zoom_stop' });
+            }
+            window.removeEventListener('mouseup', handleUp);
+            window.removeEventListener('touchend', handleUp);
+        };
+        window.addEventListener('mouseup', handleUp);
+        window.addEventListener('touchend', handleUp);
+    };
+
+    return (
+        <div className="ptz-zoom-controls">
+            <button
+                className="ptz-zoom-btn"
+                onMouseDown={() => startZoom('zoom_in')}
+                onTouchStart={(e) => { e.preventDefault(); startZoom('zoom_in'); }}
+                type="button"
+            >+</button>
+            <span className="ptz-zoom-label">ZOOM</span>
+            <button
+                className="ptz-zoom-btn"
+                onMouseDown={() => startZoom('zoom_out')}
+                onTouchStart={(e) => { e.preventDefault(); startZoom('zoom_out'); }}
+                type="button"
+            >−</button>
+        </div>
+    );
+}
+
 function PTZJoystick({ cameraId, onMove, onStop }) {
     const [isActive, setIsActive] = React.useState(false);
     const [position, setPosition] = React.useState({ x: 0, y: 0 });
@@ -20,7 +60,7 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
         }
 
         if (Math.abs(y) > threshold) {
-            tiltDir = y > 0 ? 'down' : 'up';
+            tiltDir = y > 0 ? 'up' : 'down';
             tiltSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(y) * 24)));
         }
 
@@ -182,27 +222,7 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
                     }}
                 />
             </div>
-            <div className="ptz-zoom-controls">
-                <button
-                    className="ptz-zoom-btn"
-                    onMouseDown={() => onMove && onMove({ direction: 'zoom_in' })}
-                    onMouseUp={() => onStop && onStop()}
-                    onMouseLeave={() => onStop && onStop()}
-                    type="button"
-                >
-                    +
-                </button>
-                <span className="ptz-zoom-label">ZOOM</span>
-                <button
-                    className="ptz-zoom-btn"
-                    onMouseDown={() => onMove && onMove({ direction: 'zoom_out' })}
-                    onMouseUp={() => onStop && onStop()}
-                    onMouseLeave={() => onStop && onStop()}
-                    type="button"
-                >
-                    −
-                </button>
-            </div>
+            <ZoomButtons onMove={onMove} onStop={onStop} />
         </div>
     );
 }

@@ -274,18 +274,35 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
                 print(f"  ✂️  ATEM: {atem_id} CUT on ME{me}")
 
         elif command_type == "auto":
+            rate = int(data.get("rate", 0))
+            if rate > 0:
+                try:
+                    switcher.setTransitionRate(me, rate)
+                except Exception as rate_err:
+                    # setTransitionRate may not exist on all PyATEMMax versions
+                    # Try mix-specific rate setter as fallback
+                    try:
+                        switcher.setTransitionMixRate(me, rate)
+                    except Exception:
+                        print(f"  ⚠️  ATEM: Could not set rate: {rate_err}")
             prev_pgm = _read_program_input(switcher, me) if flip_flop else None
             switcher.execAutoME(me)
             if flip_flop and prev_pgm is not None:
                 switcher.setPreviewInputVideoSource(me, prev_pgm)
-                print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me} (PVW -> {prev_pgm})")
+                print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me} rate={rate} (PVW -> {prev_pgm})")
             else:
-                print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me}")
+                print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me} rate={rate}")
 
         elif command_type == "fade":
             rate = int(data.get("rate", 25))
             prev_pgm = _read_program_input(switcher, me) if flip_flop else None
-            switcher.setTransitionRate(me, rate)
+            try:
+                switcher.setTransitionRate(me, rate)
+            except Exception:
+                try:
+                    switcher.setTransitionMixRate(me, rate)
+                except Exception:
+                    pass
             switcher.execAutoME(me)
             if flip_flop and prev_pgm is not None:
                 switcher.setPreviewInputVideoSource(me, prev_pgm)
@@ -315,7 +332,13 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
                     st = switcher._ensure_me(me)
                     st.transition_rate = rate
             else:
-                switcher.setTransitionRate(me, rate)
+                try:
+                    switcher.setTransitionRate(me, rate)
+                except Exception:
+                    try:
+                        switcher.setTransitionMixRate(me, rate)
+                    except Exception:
+                        pass
             print(f"  🎚️  ATEM: {atem_id} Rate ME{me} -> {rate}")
 
         else:
