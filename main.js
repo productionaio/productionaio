@@ -425,7 +425,7 @@ function sendToRemoteBridge(type, data) {
 
 // ────────────────────── Relay Operator Connection ──────────────────────
 
-function connectRelayOperator(relayUrl, token, bridgeId, operatorName) {
+function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode) {
     return new Promise((resolve, reject) => {
         remoteBridgeMode = true;
 
@@ -452,12 +452,18 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName) {
 
         remoteBridgeSocket.on('open', () => {
             safeLog('🔗 WebSocket connected to relay, sending join...');
-            remoteBridgeSocket.send(JSON.stringify({
+            const joinMsg = {
                 type: 'join',
-                token: token,
-                bridgeId: bridgeId || null,
                 name: operatorName || 'Remote Operator',
-            }));
+            };
+            // Join by code (simple) or by token+bridgeId (legacy)
+            if (joinCode) {
+                joinMsg.joinCode = joinCode;
+            } else {
+                joinMsg.token = token;
+                joinMsg.bridgeId = bridgeId || null;
+            }
+            remoteBridgeSocket.send(JSON.stringify(joinMsg));
         });
 
         remoteBridgeSocket.on('message', (rawData) => {
@@ -762,9 +768,9 @@ ipcMain.handle('disconnect-remote-bridge', async () => {
 });
 
 // Relay operator connection
-ipcMain.handle('connect-relay', async (event, { relayUrl, token, bridgeId, operatorName }) => {
+ipcMain.handle('connect-relay', async (event, { relayUrl, token, bridgeId, operatorName, joinCode }) => {
     try {
-        const result = await connectRelayOperator(relayUrl, token, bridgeId, operatorName);
+        const result = await connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode);
         return result;
     } catch (error) {
         return { status: 'error', message: error.message || String(error) };

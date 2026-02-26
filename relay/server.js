@@ -12,9 +12,10 @@
  * No port-forwarding required at either end.
  *
  * Endpoints:
- *   WS  /bridge   — church bridge registers here (long-lived)
- *   WS  /operate  — remote operator connects here, gets proxied to a bridge
- *   GET /          — web dashboard / status page
+ *   WS  /bridge     — church bridge registers here (long-lived)
+ *   WS  /operate    — remote operator connects here, gets proxied to a bridge
+ *   GET /           — web dashboard / status page
+ *   GET /join/:code — join page for operators (shows code + instructions)
  *   GET /api/bridges — list registered bridges (authenticated)
  */
 
@@ -22,56 +23,59 @@ const http = require('http');
 const express = require('express');
 const { WebSocketServer, WebSocket } = require('ws');
 const { v4: uuidv4 } = require('uuid');
-const path = require('path');
-const fs = require('fs');
 
 // ─── Config ─────────────────────────────────────────────────────────
 const PORT = parseInt(process.env.PORT || '3100', 10);
-const RELAY_SECRET = process.env.RELAY_SECRET || 'changeme';  // Admin API key
-const HEARTBEAT_INTERVAL = 30000; // 30s
-const BRIDGE_TIMEOUT = 90000;     // 90s no heartbeat = dead
+const RELAY_SECRET = process.env.RELAY_SECRET || 'changeme';
+const HEARTBEAT_INTERVAL = 30000;
+const BRIDGE_TIMEOUT = 90000;
+
+// ─── Join Code Helpers ──────────────────────────────────────────────
+// Generates codes like "GRACE-7X4K" — bridge name prefix + random suffix
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I/O/0/1 (avoid ambiguity)
+
+function generateJoinCode(bridgeName) {
+  // Take first word of bridge name, uppercase, max 6 chars
+  const prefix = bridgeName.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6) || 'BRIDGE';
+  let suffix = '';
+  for (let i = 0; i < 4; i++) {
+    suffix += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  }
+  return `${prefix}-${suffix}`;
+}
+
+// joinCodes: Map<code, bridgeId>
+const joinCodes = new Map();
+
+function findBridgeByCode(code) {
+  const normalized = code.toUpperCase().trim();
+  const bridgeId = joinCodes.get(normalized);
+  if (bridgeId && bridges.has(bridgeId)) return bridgeId;
+  // Clean up stale code
+  if (bridgeId) joinCodes.delete(normalized);
+  return null;
+}
 
 // ─── State ──────────────────────────────────────────────────────────
-
-/**
- * bridges: Map<bridgeId, {
- *   ws: WebSocket,           // the bridge's WS connection
- *   bridgeId: string,        // unique ID (assigned on registration)
- *   name: string,            // human-readable name (e.g. "Grace Church")
- *   token: string,           // auth token the bridge uses
- *   operators: Set<string>,  // connected operator IDs
- *   lastHeartbeat: number,
- *   connectedAt: number,
- *   metadata: object         // extra info from bridge (version, devices, etc.)
- * }>
- */
 const bridges = new Map();
-
-/**
- * operators: Map<operatorId, {
- *   ws: WebSocket,
- *   operatorId: string,
- *   bridgeId: string,        // which bridge they're connected to
- *   name: string,
- *   connectedAt: number
- * }>
- */
 const operators = new Map();
 
 // ─── Express + HTTP ─────────────────────────────────────────────────
 const app = express();
 app.use(express.json());
 
-// Status page
+function esc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// Dashboard
 app.get('/', (req, res) => {
   const bridgeList = [];
   for (const [id, b] of bridges) {
     bridgeList.push({
-      id,
-      name: b.name,
-      operators: b.operators.size,
-      connectedAt: b.connectedAt,
-      lastHeartbeat: b.lastHeartbeat,
+      id, name: b.name, joinCode: b.joinCode,
+      operators: b.operators.size, connectedAt: b.connectedAt,
     });
   }
   res.send(`<!DOCTYPE html>
@@ -89,7 +93,7 @@ app.get('/', (req, res) => {
          -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 8px; }
     .subtitle { color: #888; font-size: 1.1rem; margin-bottom: 40px; }
     .status-card { background: #141420; border: 1px solid #2a2a3e; border-radius: 12px;
-                   padding: 24px 32px; min-width: 400px; margin-bottom: 20px; }
+                   padding: 24px 32px; min-width: 400px; max-width: 600px; width: 100%; margin-bottom: 20px; }
     .status-row { display: flex; justify-content: space-between; padding: 8px 0;
                   border-bottom: 1px solid #1e1e30; }
     .status-row:last-child { border-bottom: none; }
@@ -100,35 +104,49 @@ app.get('/', (req, res) => {
     .bridge-item { background: #1a1a2e; border-radius: 8px; padding: 16px 20px;
                    margin-bottom: 10px; border-left: 3px solid #6366f1; }
     .bridge-name { font-weight: 600; font-size: 1.1rem; }
+    .bridge-code { font-family: monospace; font-size: 1.2rem; color: #8b5cf6;
+                   background: #1e1e30; padding: 2px 8px; border-radius: 4px; letter-spacing: 2px; }
     .bridge-meta { color: #888; font-size: 0.9rem; margin-top: 4px; }
     .empty { color: #555; font-style: italic; text-align: center; padding: 20px; }
+    .join-box { background: #141420; border: 1px solid #2a2a3e; border-radius: 12px;
+                padding: 24px 32px; min-width: 400px; max-width: 600px; width: 100%;
+                margin-bottom: 20px; text-align: center; }
+    .join-box h3 { margin-bottom: 12px; }
+    .join-input { background: #1a1a2e; border: 1px solid #2a2a3e; border-radius: 8px;
+                  color: #e0e0e0; font-family: monospace; font-size: 1.5rem; padding: 12px 16px;
+                  text-align: center; letter-spacing: 3px; text-transform: uppercase; width: 100%;
+                  outline: none; }
+    .join-input:focus { border-color: #6366f1; }
+    .join-input::placeholder { color: #444; letter-spacing: 1px; font-size: 1rem; }
+    .join-hint { color: #666; font-size: 0.85rem; margin-top: 8px; }
   </style>
 </head>
 <body>
   <h1>ProductionAIO</h1>
   <p class="subtitle">Church Production Relay Server</p>
+
+  <div class="join-box">
+    <h3>Join as Operator</h3>
+    <input class="join-input" type="text" placeholder="Enter join code" maxlength="12"
+           id="joinCode" autocomplete="off" spellcheck="false">
+    <div class="join-hint">Get the join code from your church production team</div>
+  </div>
+
   <div class="status-card">
-    <div class="status-row">
-      <span class="label">Status</span>
-      <span class="value online">Online</span>
-    </div>
-    <div class="status-row">
-      <span class="label">Bridges Connected</span>
-      <span class="value">${bridges.size}</span>
-    </div>
-    <div class="status-row">
-      <span class="label">Operators Connected</span>
-      <span class="value">${operators.size}</span>
-    </div>
+    <div class="status-row"><span class="label">Status</span><span class="value online">Online</span></div>
+    <div class="status-row"><span class="label">Bridges Connected</span><span class="value">${bridges.size}</span></div>
+    <div class="status-row"><span class="label">Operators Connected</span><span class="value">${operators.size}</span></div>
   </div>
   <div class="status-card bridges-list">
     <h3 style="margin-bottom: 12px;">Active Bridges</h3>
     ${bridgeList.length === 0 ? '<div class="empty">No bridges connected</div>' :
       bridgeList.map(b => `
       <div class="bridge-item">
-        <div class="bridge-name">${escapeHtml(b.name)}</div>
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <div class="bridge-name">${esc(b.name)}</div>
+          <span class="bridge-code">${esc(b.joinCode)}</span>
+        </div>
         <div class="bridge-meta">
-          ID: ${b.id.slice(0, 8)}... &bull;
           Operators: ${b.operators} &bull;
           Connected: ${new Date(b.connectedAt).toLocaleString()}
         </div>
@@ -136,6 +154,77 @@ app.get('/', (req, res) => {
   </div>
 </body>
 </html>`);
+});
+
+// Join page — for future web client, currently shows instructions
+app.get('/join/:code', (req, res) => {
+  const code = req.params.code.toUpperCase().trim();
+  const bridgeId = findBridgeByCode(code);
+  const bridge = bridgeId ? bridges.get(bridgeId) : null;
+
+  res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Join ${bridge ? esc(bridge.name) : 'Bridge'} — ProductionAIO</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+           background: #0a0a0f; color: #e0e0e0; min-height: 100vh;
+           display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 20px; }
+    h1 { font-size: 2rem; margin-bottom: 8px; }
+    .code { font-family: monospace; font-size: 2rem; color: #8b5cf6;
+            background: #1e1e30; padding: 8px 20px; border-radius: 8px; letter-spacing: 3px; margin: 16px 0; }
+    .status { font-size: 1.1rem; margin-bottom: 24px; }
+    .online { color: #22c55e; }
+    .offline { color: #ef4444; }
+    .instructions { background: #141420; border: 1px solid #2a2a3e; border-radius: 12px;
+                    padding: 24px; max-width: 500px; text-align: left; }
+    .instructions li { margin: 8px 0; color: #aaa; }
+    .instructions strong { color: #e0e0e0; }
+  </style>
+</head>
+<body>
+  <h1>ProductionAIO</h1>
+  <div class="code">${esc(code)}</div>
+  ${bridge
+    ? `<div class="status online">Bridge "${esc(bridge.name)}" is online</div>`
+    : `<div class="status offline">Bridge not found or offline</div>`}
+  <div class="instructions">
+    <h3 style="margin-bottom: 12px;">How to connect:</h3>
+    <ol>
+      <li>Open the <strong>ProductionAIO</strong> app</li>
+      <li>Go to <strong>Project Setup</strong></li>
+      <li>Select <strong>Cloud Relay</strong></li>
+      <li>Enter join code: <strong>${esc(code)}</strong></li>
+      <li>Click <strong>Connect</strong></li>
+    </ol>
+    <p style="color: #666; margin-top: 16px; font-size: 0.85rem;">
+      Web-based operator interface coming soon.
+    </p>
+  </div>
+</body>
+</html>`);
+});
+
+// API: resolve a join code to bridge info (used by Electron app)
+app.get('/api/join/:code', (req, res) => {
+  const code = req.params.code.toUpperCase().trim();
+  const bridgeId = findBridgeByCode(code);
+  if (!bridgeId) {
+    return res.status(404).json({ error: 'Invalid or expired join code' });
+  }
+  const bridge = bridges.get(bridgeId);
+  if (!bridge) {
+    return res.status(404).json({ error: 'Bridge is offline' });
+  }
+  res.json({
+    bridgeId,
+    name: bridge.name,
+    operators: bridge.operators.size,
+    joinCode: code,
+  });
 });
 
 // API: list bridges (requires relay secret)
@@ -147,61 +236,24 @@ app.get('/api/bridges', (req, res) => {
   const list = [];
   for (const [id, b] of bridges) {
     list.push({
-      id,
-      name: b.name,
-      operators: b.operators.size,
-      connectedAt: b.connectedAt,
-      lastHeartbeat: b.lastHeartbeat,
-      metadata: b.metadata,
+      id, name: b.name, joinCode: b.joinCode, operators: b.operators.size,
+      connectedAt: b.connectedAt, lastHeartbeat: b.lastHeartbeat, metadata: b.metadata,
     });
   }
   res.json({ bridges: list, operators: operators.size });
 });
 
-// API: get specific bridge info
-app.get('/api/bridges/:id', (req, res) => {
-  const auth = req.headers['x-relay-secret'] || req.query.secret;
-  if (auth !== RELAY_SECRET) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-  const bridge = bridges.get(req.params.id);
-  if (!bridge) {
-    return res.status(404).json({ error: 'Bridge not found' });
-  }
-  res.json({
-    id: bridge.bridgeId,
-    name: bridge.name,
-    operators: bridge.operators.size,
-    connectedAt: bridge.connectedAt,
-    lastHeartbeat: bridge.lastHeartbeat,
-    metadata: bridge.metadata,
-  });
-});
-
-function escapeHtml(str) {
-  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
 // ─── HTTP Server + WebSocket Servers ────────────────────────────────
 const server = http.createServer(app);
-
-// Two separate WS servers on different paths
 const bridgeWss = new WebSocketServer({ noServer: true });
 const operatorWss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (request, socket, head) => {
   const url = new URL(request.url, `http://${request.headers.host}`);
-  const pathname = url.pathname;
-
-  if (pathname === '/bridge') {
-    bridgeWss.handleUpgrade(request, socket, head, (ws) => {
-      bridgeWss.emit('connection', ws, request);
-    });
-  } else if (pathname === '/operate') {
-    operatorWss.handleUpgrade(request, socket, head, (ws) => {
-      operatorWss.emit('connection', ws, request);
-    });
+  if (url.pathname === '/bridge') {
+    bridgeWss.handleUpgrade(request, socket, head, ws => bridgeWss.emit('connection', ws, request));
+  } else if (url.pathname === '/operate') {
+    operatorWss.handleUpgrade(request, socket, head, ws => operatorWss.emit('connection', ws, request));
   } else {
     socket.destroy();
   }
@@ -215,109 +267,76 @@ bridgeWss.on('connection', (ws, req) => {
   let bridgeId = null;
   let authenticated = false;
 
-  // Expect registration message within 10s
   const authTimeout = setTimeout(() => {
-    if (!authenticated) {
-      ws.send(JSON.stringify({ type: 'error', message: 'Registration timeout' }));
-      ws.close();
-    }
+    if (!authenticated) { ws.send(JSON.stringify({ type: 'error', message: 'Registration timeout' })); ws.close(); }
   }, 10000);
 
   ws.on('message', (raw) => {
     let msg;
-    try {
-      msg = JSON.parse(raw.toString());
-    } catch {
-      ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON' }));
-      return;
+    try { msg = JSON.parse(raw.toString()); } catch {
+      ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON' })); return;
     }
 
-    // ── Registration (first message) ──
+    // ── Registration ──
     if (!authenticated && msg.type === 'register') {
       clearTimeout(authTimeout);
 
-      const token = msg.token;
-      const name = msg.name || 'Unnamed Bridge';
-      const metadata = msg.metadata || {};
-
-      // Validate token (bridge must provide a token, relay checks it matches RELAY_SECRET
-      // or we could allow per-bridge tokens — for now, use relay secret)
-      if (token !== RELAY_SECRET) {
+      if (msg.token !== RELAY_SECRET) {
         ws.send(JSON.stringify({ type: 'error', message: 'Invalid token' }));
-        ws.close();
-        return;
+        ws.close(); return;
       }
 
       bridgeId = uuidv4();
       authenticated = true;
+      const name = msg.name || 'Unnamed Bridge';
+      const joinCode = generateJoinCode(name);
 
       bridges.set(bridgeId, {
-        ws,
-        bridgeId,
-        name,
-        token,
+        ws, bridgeId, name, joinCode,
+        token: msg.token,
         operators: new Set(),
         lastHeartbeat: Date.now(),
         connectedAt: Date.now(),
-        metadata,
+        metadata: msg.metadata || {},
       });
 
+      joinCodes.set(joinCode, bridgeId);
+
       ws.send(JSON.stringify({
-        type: 'registered',
-        bridgeId,
-        message: `Registered as "${name}"`,
+        type: 'registered', bridgeId, joinCode,
+        message: `Registered as "${name}" — Join code: ${joinCode}`,
       }));
 
-      console.log(`[bridge] Registered: "${name}" (${bridgeId.slice(0, 8)}...)`);
+      console.log(`[bridge] Registered: "${name}" (${bridgeId.slice(0, 8)}...) — code: ${joinCode}`);
       return;
     }
 
-    if (!authenticated) {
-      ws.send(JSON.stringify({ type: 'error', message: 'Not registered' }));
-      return;
-    }
-
+    if (!authenticated) { ws.send(JSON.stringify({ type: 'error', message: 'Not registered' })); return; }
     const bridge = bridges.get(bridgeId);
     if (!bridge) return;
 
-    // ── Heartbeat ──
     if (msg.type === 'heartbeat') {
       bridge.lastHeartbeat = Date.now();
-      ws.send(JSON.stringify({
-        type: 'heartbeat_ack',
-        operators: bridge.operators.size,
-        timestamp: Date.now(),
-      }));
+      ws.send(JSON.stringify({ type: 'heartbeat_ack', operators: bridge.operators.size, timestamp: Date.now() }));
       return;
     }
 
-    // ── Response to operator command (bridge → relay → operator) ──
     if (msg.type === 'response' && msg.operatorId) {
-      const operator = operators.get(msg.operatorId);
-      if (operator && operator.ws.readyState === WebSocket.OPEN) {
-        operator.ws.send(JSON.stringify({
-          type: 'response',
-          id: msg.id,
-          status: msg.status,
-          message: msg.message,
-          ...msg,
-        }));
+      const op = operators.get(msg.operatorId);
+      if (op && op.ws.readyState === WebSocket.OPEN) {
+        op.ws.send(JSON.stringify({ ...msg, type: 'response' }));
       }
       return;
     }
 
-    // ── Broadcast event to all connected operators ──
     if (msg.type === 'event') {
       for (const opId of bridge.operators) {
-        const operator = operators.get(opId);
-        if (operator && operator.ws.readyState === WebSocket.OPEN) {
-          operator.ws.send(JSON.stringify(msg));
-        }
+        const op = operators.get(opId);
+        if (op && op.ws.readyState === WebSocket.OPEN) op.ws.send(JSON.stringify(msg));
       }
       return;
     }
 
-    // ── Metadata update ──
     if (msg.type === 'update_metadata') {
       bridge.metadata = { ...bridge.metadata, ...msg.metadata };
       ws.send(JSON.stringify({ type: 'metadata_updated' }));
@@ -329,14 +348,13 @@ bridgeWss.on('connection', (ws, req) => {
     if (bridgeId) {
       const bridge = bridges.get(bridgeId);
       if (bridge) {
-        // Notify all connected operators that the bridge is gone
+        // Clean up join code
+        if (bridge.joinCode) joinCodes.delete(bridge.joinCode);
+        // Notify operators
         for (const opId of bridge.operators) {
-          const operator = operators.get(opId);
-          if (operator && operator.ws.readyState === WebSocket.OPEN) {
-            operator.ws.send(JSON.stringify({
-              type: 'bridge_disconnected',
-              message: 'Bridge has disconnected',
-            }));
+          const op = operators.get(opId);
+          if (op && op.ws.readyState === WebSocket.OPEN) {
+            op.ws.send(JSON.stringify({ type: 'bridge_disconnected', message: 'Bridge has disconnected' }));
           }
         }
       }
@@ -345,9 +363,7 @@ bridgeWss.on('connection', (ws, req) => {
     }
   });
 
-  ws.on('error', (err) => {
-    console.error(`[bridge] Error: ${err.message}`);
-  });
+  ws.on('error', (err) => console.error(`[bridge] Error: ${err.message}`));
 });
 
 // ─── Operator Connections ───────────────────────────────────────────
@@ -359,130 +375,89 @@ operatorWss.on('connection', (ws, req) => {
   let targetBridgeId = null;
   let authenticated = false;
 
-  // Expect join message within 10s
   const authTimeout = setTimeout(() => {
-    if (!authenticated) {
-      ws.send(JSON.stringify({ type: 'error', message: 'Join timeout' }));
-      ws.close();
-    }
+    if (!authenticated) { ws.send(JSON.stringify({ type: 'error', message: 'Join timeout' })); ws.close(); }
   }, 10000);
 
   ws.on('message', (raw) => {
     let msg;
-    try {
-      msg = JSON.parse(raw.toString());
-    } catch {
-      ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON' }));
-      return;
+    try { msg = JSON.parse(raw.toString()); } catch {
+      ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON' })); return;
     }
 
-    // ── Join (first message) ──
+    // ── Join ──
     if (!authenticated && msg.type === 'join') {
       clearTimeout(authTimeout);
 
-      const requestedBridgeId = msg.bridgeId;
-      const token = msg.token;
-      const name = msg.name || 'Unnamed Operator';
+      // Support join by code OR by token+bridgeId
+      let resolvedBridgeId = null;
 
-      // Validate token
-      if (token !== RELAY_SECRET) {
-        ws.send(JSON.stringify({ type: 'error', message: 'Invalid token' }));
-        ws.close();
-        return;
-      }
-
-      // Find the bridge
-      const bridge = bridges.get(requestedBridgeId);
-      if (!bridge) {
-        // If no bridge ID specified, try to find any available bridge
-        if (!requestedBridgeId && bridges.size === 1) {
-          targetBridgeId = bridges.keys().next().value;
+      if (msg.joinCode) {
+        // Join by code — no token needed, code is the auth
+        resolvedBridgeId = findBridgeByCode(msg.joinCode);
+        if (!resolvedBridgeId) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Invalid or expired join code' }));
+          ws.close(); return;
+        }
+      } else if (msg.token) {
+        // Legacy: join by token + optional bridgeId
+        if (msg.token !== RELAY_SECRET) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Invalid token' }));
+          ws.close(); return;
+        }
+        if (msg.bridgeId) {
+          resolvedBridgeId = msg.bridgeId;
+        } else if (bridges.size === 1) {
+          resolvedBridgeId = bridges.keys().next().value;
         } else {
-          // Send available bridges list
           const available = [];
-          for (const [id, b] of bridges) {
-            available.push({ id, name: b.name, operators: b.operators.size });
-          }
-          ws.send(JSON.stringify({
-            type: 'bridge_list',
-            bridges: available,
-            message: requestedBridgeId
-              ? 'Requested bridge not found'
-              : 'Choose a bridge to connect to',
-          }));
-          // Don't close — let them send another join with a bridge ID
+          for (const [id, b] of bridges) available.push({ id, name: b.name, joinCode: b.joinCode, operators: b.operators.size });
+          ws.send(JSON.stringify({ type: 'bridge_list', bridges: available, message: 'Choose a bridge to connect to' }));
           return;
         }
       } else {
-        targetBridgeId = requestedBridgeId;
+        ws.send(JSON.stringify({ type: 'error', message: 'Provide a join code or token' }));
+        ws.close(); return;
       }
 
-      const targetBridge = bridges.get(targetBridgeId);
+      const targetBridge = bridges.get(resolvedBridgeId);
       if (!targetBridge) {
-        ws.send(JSON.stringify({ type: 'error', message: 'No bridges available' }));
-        ws.close();
-        return;
+        ws.send(JSON.stringify({ type: 'error', message: 'Bridge not found or offline' }));
+        ws.close(); return;
       }
 
+      targetBridgeId = resolvedBridgeId;
       operatorId = uuidv4();
       authenticated = true;
+      const name = msg.name || 'Unnamed Operator';
 
-      operators.set(operatorId, {
-        ws,
-        operatorId,
-        bridgeId: targetBridgeId,
-        name,
-        connectedAt: Date.now(),
-      });
-
+      operators.set(operatorId, { ws, operatorId, bridgeId: targetBridgeId, name, connectedAt: Date.now() });
       targetBridge.operators.add(operatorId);
 
       ws.send(JSON.stringify({
-        type: 'joined',
-        operatorId,
-        bridgeId: targetBridgeId,
+        type: 'joined', operatorId, bridgeId: targetBridgeId,
         bridgeName: targetBridge.name,
         message: `Connected to "${targetBridge.name}"`,
       }));
 
-      // Notify bridge that an operator joined
       if (targetBridge.ws.readyState === WebSocket.OPEN) {
-        targetBridge.ws.send(JSON.stringify({
-          type: 'operator_joined',
-          operatorId,
-          name,
-          totalOperators: targetBridge.operators.size,
-        }));
+        targetBridge.ws.send(JSON.stringify({ type: 'operator_joined', operatorId, name, totalOperators: targetBridge.operators.size }));
       }
 
-      console.log(`[operator] "${name}" joined bridge "${targetBridge.name}"`);
+      console.log(`[operator] "${name}" joined bridge "${targetBridge.name}" ${msg.joinCode ? `(code: ${msg.joinCode})` : ''}`);
       return;
     }
 
-    if (!authenticated) {
-      ws.send(JSON.stringify({ type: 'error', message: 'Not joined' }));
-      return;
-    }
+    if (!authenticated) { ws.send(JSON.stringify({ type: 'error', message: 'Not joined' })); return; }
 
-    // ── Command from operator → relay → bridge ──
+    // ── Command → bridge ──
     if (msg.type && msg.type !== 'join') {
       const bridge = bridges.get(targetBridgeId);
       if (!bridge || bridge.ws.readyState !== WebSocket.OPEN) {
-        ws.send(JSON.stringify({
-          type: 'response',
-          id: msg.id,
-          status: 'error',
-          message: 'Bridge is not connected',
-        }));
+        ws.send(JSON.stringify({ type: 'response', id: msg.id, status: 'error', message: 'Bridge is not connected' }));
         return;
       }
-
-      // Forward to bridge with operator ID for response routing
-      bridge.ws.send(JSON.stringify({
-        ...msg,
-        operatorId,
-      }));
-      return;
+      bridge.ws.send(JSON.stringify({ ...msg, operatorId }));
     }
   });
 
@@ -493,13 +468,8 @@ operatorWss.on('connection', (ws, req) => {
         const bridge = bridges.get(targetBridgeId);
         if (bridge) {
           bridge.operators.delete(operatorId);
-          // Notify bridge
           if (bridge.ws.readyState === WebSocket.OPEN) {
-            bridge.ws.send(JSON.stringify({
-              type: 'operator_left',
-              operatorId,
-              totalOperators: bridge.operators.size,
-            }));
+            bridge.ws.send(JSON.stringify({ type: 'operator_left', operatorId, totalOperators: bridge.operators.size }));
           }
         }
       }
@@ -507,9 +477,7 @@ operatorWss.on('connection', (ws, req) => {
     }
   });
 
-  ws.on('error', (err) => {
-    console.error(`[operator] Error: ${err.message}`);
-  });
+  ws.on('error', (err) => console.error(`[operator] Error: ${err.message}`));
 });
 
 // ─── Heartbeat / Cleanup ────────────────────────────────────────────
@@ -518,6 +486,7 @@ setInterval(() => {
   for (const [id, bridge] of bridges) {
     if (now - bridge.lastHeartbeat > BRIDGE_TIMEOUT) {
       console.log(`[cleanup] Bridge "${bridge.name}" timed out, removing`);
+      if (bridge.joinCode) joinCodes.delete(bridge.joinCode);
       bridge.ws.close();
       bridges.delete(id);
     }
@@ -529,9 +498,10 @@ server.listen(PORT, () => {
   console.log(`\n  ProductionAIO Relay Server`);
   console.log(`  ─────────────────────────`);
   console.log(`  HTTP + WS listening on port ${PORT}`);
-  console.log(`  Dashboard:  http://localhost:${PORT}/`);
-  console.log(`  Bridge WS:  ws://localhost:${PORT}/bridge`);
-  console.log(`  Operator WS: ws://localhost:${PORT}/operate`);
-  console.log(`  API:        http://localhost:${PORT}/api/bridges`);
-  console.log(`\n  Set RELAY_SECRET env var for production (current: ${RELAY_SECRET === 'changeme' ? '⚠️  DEFAULT' : '✅ custom'})\n`);
+  console.log(`  Dashboard:     http://localhost:${PORT}/`);
+  console.log(`  Bridge WS:     ws://localhost:${PORT}/bridge`);
+  console.log(`  Operator WS:   ws://localhost:${PORT}/operate`);
+  console.log(`  Join by code:  http://localhost:${PORT}/join/CODE`);
+  console.log(`  API:           http://localhost:${PORT}/api/bridges`);
+  console.log(`\n  RELAY_SECRET: ${RELAY_SECRET === 'changeme' ? '⚠️  DEFAULT' : '✅ custom'}\n`);
 });

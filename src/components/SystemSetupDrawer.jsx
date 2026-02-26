@@ -196,10 +196,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
     const [connectionMode, setConnectionMode] = React.useState('local'); // 'local' | 'remote' | 'relay'
     const [bridgeUrl, setBridgeUrl] = React.useState('');
     const [bridgeToken, setBridgeToken] = React.useState('');
-    const [relayUrl, setRelayUrl] = React.useState('wss://productionaio.com');
-    const [relayToken, setRelayToken] = React.useState('');
-    const [relayBridgeId, setRelayBridgeId] = React.useState('');
-    const [relayBridges, setRelayBridges] = React.useState(null); // bridge list from relay
+    const [joinCode, setJoinCode] = React.useState('');
+    const [joinError, setJoinError] = React.useState('');
 
     React.useEffect(() => {
         if (isOpen) {
@@ -389,37 +387,27 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
         setLoading(true);
         try {
             if (connectionMode === 'relay') {
-                // Connect via relay server (productionaio.com)
-                if (!relayUrl) {
-                    alert('Please enter the relay server URL.');
+                // Connect via relay server using join code
+                if (!joinCode.trim()) {
+                    setJoinError('Enter the join code from your production team');
                     setLoading(false);
                     return;
                 }
-                const wsUrl = relayUrl.startsWith('ws') ? relayUrl : `wss://${relayUrl}`;
+                setJoinError('');
                 const relayResp = await ipcRenderer.invoke('connect-relay', {
-                    relayUrl: wsUrl,
-                    token: relayToken || '',
-                    bridgeId: relayBridgeId || null,
+                    relayUrl: 'wss://productionaio.com',
+                    joinCode: joinCode.trim().toUpperCase(),
                     operatorName: formData.name || 'Remote Operator',
                 });
-
-                if (relayResp.status === 'bridge_list') {
-                    // Relay returned available bridges — show them for selection
-                    setRelayBridges(relayResp.bridges || []);
-                    setLoading(false);
-                    return;
-                }
 
                 if (relayResp.status === 'ok') {
                     const connectionData = {
                         ...formData,
                         _remote: true,
                         _relay: true,
-                        _relay_url: wsUrl,
                         _bridge_id: relayResp.bridgeId,
                         _bridge_name: relayResp.bridgeName,
                     };
-                    // Send CONNECT_CHURCH through the relay to the bridge
                     const response = await ipcRenderer.invoke('send-command', {
                         type: 'CONNECT_CHURCH',
                         data: connectionData
@@ -431,7 +419,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                         alert('Remote connection failed: ' + (response.message || 'Unknown error'));
                     }
                 } else {
-                    alert('Relay connection failed: ' + (relayResp.message || 'Unknown error'));
+                    setJoinError(relayResp.message || 'Invalid join code or bridge offline');
                 }
 
             } else if (connectionMode === 'remote') {
@@ -631,49 +619,24 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                         {connectionMode === 'relay' && (
                             <div className="remote-bridge-config">
                                 <div className="form-group">
-                                    <label>Relay Server</label>
+                                    <label>Join Code</label>
                                     <input
                                         type="text"
-                                        value={relayUrl}
-                                        onChange={(e) => setRelayUrl(e.target.value)}
-                                        placeholder="wss://productionaio.com"
+                                        value={joinCode}
+                                        onChange={(e) => { setJoinCode(e.target.value.toUpperCase()); setJoinError(''); }}
+                                        placeholder="GRACE-7X4K"
+                                        style={{ fontFamily: 'monospace', fontSize: '16px', letterSpacing: '2px', textTransform: 'uppercase' }}
+                                        maxLength={12}
+                                        autoComplete="off"
+                                        spellCheck={false}
                                     />
                                 </div>
-                                <div className="form-group">
-                                    <label>Access Token</label>
-                                    <input
-                                        type="password"
-                                        value={relayToken}
-                                        onChange={(e) => setRelayToken(e.target.value)}
-                                        placeholder="Relay secret"
-                                    />
-                                </div>
-                                {relayBridges && relayBridges.length > 0 && (
-                                    <div className="form-group">
-                                        <label>Select Bridge</label>
-                                        <div className="relay-bridge-list">
-                                            {relayBridges.map(b => (
-                                                <button
-                                                    key={b.id}
-                                                    type="button"
-                                                    className={`relay-bridge-item ${relayBridgeId === b.id ? 'selected' : ''}`}
-                                                    onClick={() => setRelayBridgeId(b.id)}
-                                                >
-                                                    <span className="relay-bridge-name">{b.name}</span>
-                                                    <span className="relay-bridge-meta">{b.operators} operator{b.operators !== 1 ? 's' : ''}</span>
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                                {relayBridges && relayBridges.length === 0 && (
-                                    <div className="drawer-hint" style={{ color: '#ef4444' }}>
-                                        No bridges online. Make sure the bridge is running at the venue.
-                                    </div>
+                                {joinError && (
+                                    <div className="drawer-hint" style={{ color: '#ef4444' }}>{joinError}</div>
                                 )}
                                 <div className="drawer-hint">
-                                    Connect through productionaio.com relay server. No port forwarding needed
-                                    &mdash; the bridge at the venue connects outbound to the relay.
+                                    Get the join code from your church production team. It connects you
+                                    through productionaio.com &mdash; no setup needed.
                                 </div>
                             </div>
                         )}
