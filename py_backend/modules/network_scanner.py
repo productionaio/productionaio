@@ -1,0 +1,310 @@
+"""Network scanner for discovering production devices on the local network.
+
+Probes the LAN for common audio/video production equipment:
+- Behringer X32/M32 (OSC, UDP 10023)
+- Yamaha QL/CL/TF (OSC, UDP 49280)
+- Allen & Heath SQ (MIDI TCP, port 51325)
+- PTZ Cameras (VISCA TCP, port 52381)
+- ATEM Switchers (TCP, port 9910)
+
+Uses concurrent.futures.ThreadPoolExecutor for fast parallel scanning.
+"""
+
+import socket
+import time
+import ipaddress
+import struct
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import List, Dict, Optional, Any
+
+# ─── Known Device Signatures ─────────────────────────────────────────
+DEVICE_PROBES = {
+    'behringer': {
+        'name': 'Behringer X32/M32',
+        'port': 10023,
+        'protocol': 'udp',
+        'probe_data': b'/info\x00\x00\x00\x00,\x00\x00\x00',  # OSC /info query
+        'timeout': 0.5,
+    },
+    'yamaha': {
+        'name': 'Yamaha QL/CL/TF',
+        'port': 49280,
+        'protocol': 'udp',
+        'probe_data': b'/info\x00\x00\x00\x00,\x00\x00\x00',  # OSC /info query
+        'timeout': 0.5,
+    },
+    'allenheath': {
+        'name': 'Allen & Heath SQ',
+        'port': 51325,
+        'protocol': 'tcp',
+        'probe_data': None,  # TCP connect-only check
+        'timeout': 0.5,
+    },
+    'visca': {
+        'name': 'PTZ Camera (VISCA)',
+        'port': 52381,
+        'protocol': 'tcp',
+        'probe_data': None,  # TCP connect-only check
+        'timeout': 0.5,
+    },
+    'atem': {
+        'name': 'ATEM Switcher',
+        'port': 9910,
+        'protocol': 'tcp',
+        'probe_data': None,  # TCP connect-only check
+        'timeout': 0.5,
+    },
+}
+
+# ─── Public API ───────────────────────────────────────────────────────
+
+def get_local_subnet() -> Optional[str]:
+    """Auto-detect the most likely LAN subnet by finding the default route interface.
+
+    Returns a CIDR string like '192.168.1.0/24' or None if detection fails.
+    """
+    try:
+        # Connect to a public address (no data sent) to find the local IP
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(1)
+        s.connect(('8.8.8.8', 80))
+        local_ip = s.getsockname()[0]
+        s.close()
+
+        # Assume /24 subnet (most common for home/church networks)
+        network = ipaddress.IPv4Network(f"{local_ip}/24", strict=False)
+        return str(network)
+    except Exception:
+        return None
+
+
+def scan_network(subnet: str = None, device_types: List[str] = None,
+                 max_workers: int = 50, timeout: float = 0.5) -> Dict[str, Any]:
+    """Scan the local network for production devices.
+
+    Args:
+        subnet: CIDR notation (e.g., '192.168.1.0/24'). Auto-detected if None.
+        device_types: List of device types to scan for (keys from DEVICE_PROBES).
+                     Scans for all types if None.
+        max_workers: Max concurrent probe threads.
+        timeout: Per-probe timeout in seconds.
+
+    Returns:
+        {
+            'subnet': '192.168.1.0/24',
+            'devices': [
+                {'ip': '192.168.1.50', 'port': 10023, 'device_type': 'behringer',
+                 'device_name': 'Behringer X32/M32', 'response_time_ms': 12},
+                ...
+            ],
+            'scan_time_ms': 3200,
+            'hosts_scanned': 254,
+        }
+    """
+    if not subnet:
+        subnet = get_local_subnet()
+        if not subnet:
+            return {
+                'subnet': None,
+                'devices': [],
+                'scan_time_ms': 0,
+                'hosts_scanned': 0,
+                'error': 'Could not detect local subnet',
+            }
+
+    # Determine which device types to probe
+    if device_types:
+        probes = {k: v for k, v in DEVICE_PROBES.items() if k in device_types}
+    else:
+        probes = DEVICE_PROBES
+
+    # Build list of (ip, device_type) pairs to probe
+    try:
+        network = ipaddress.IPv4Network(subnet, strict=False)
+    except ValueError as e:
+        return {
+            'subnet': subnet,
+            'devices': [],
+            'scan_time_ms': 0,
+            'hosts_scanned': 0,
+            'error': f'Invalid subnet: {e}',
+        }
+
+    hosts = [str(ip) for ip in network.hosts()]
+    tasks = []
+    for ip in hosts:
+        for dev_type, probe_cfg in probes.items():
+            tasks.append((ip, dev_type, probe_cfg))
+
+    # Scan in parallel
+    start_time = time.time()
+    found_devices = []
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = {}
+        for ip, dev_type, probe_cfg in tasks:
+            future = executor.submit(
+                _probe_device,
+                ip,
+                probe_cfg['port'],
+                probe_cfg['protocol'],
+                probe_cfg.get('probe_data'),
+                timeout or probe_cfg.get('timeout', 0.5),
+            )
+            futures[future] = (ip, dev_type, probe_cfg)
+
+        for future in as_completed(futures):
+            ip, dev_type, probe_cfg = futures[future]
+            try:
+                result = future.result()
+                if result['reachable']:
+                    found_devices.append({
+                        'ip': ip,
+                        'port': probe_cfg['port'],
+                        'device_type': dev_type,
+                        'device_name': probe_cfg['name'],
+                        'response_time_ms': result['response_time_ms'],
+                    })
+            except Exception:
+                pass
+
+    scan_time = round((time.time() - start_time) * 1000)
+
+    # Sort by IP then device type
+    found_devices.sort(key=lambda d: (
+        [int(x) for x in d['ip'].split('.')],
+        d['device_type']
+    ))
+
+    return {
+        'subnet': subnet,
+        'devices': found_devices,
+        'scan_time_ms': scan_time,
+        'hosts_scanned': len(hosts),
+    }
+
+
+def test_device(ip: str, port: int = None, device_type: str = None,
+                timeout: float = 1.0) -> Dict[str, Any]:
+    """Test connectivity to a single device.
+
+    Args:
+        ip: Device IP address.
+        port: Port to test. If None, inferred from device_type.
+        device_type: One of the DEVICE_PROBES keys (e.g., 'behringer').
+        timeout: Connection timeout in seconds.
+
+    Returns:
+        {
+            'ip': '192.168.1.50',
+            'port': 10023,
+            'device_type': 'behringer',
+            'device_name': 'Behringer X32/M32',
+            'reachable': True,
+            'response_time_ms': 8,
+        }
+    """
+    probe_cfg = DEVICE_PROBES.get(device_type, {})
+
+    if port is None:
+        port = probe_cfg.get('port')
+        if port is None:
+            return {
+                'ip': ip,
+                'port': None,
+                'device_type': device_type,
+                'device_name': probe_cfg.get('name', 'Unknown'),
+                'reachable': False,
+                'response_time_ms': -1,
+                'error': 'No port specified and unknown device type',
+            }
+
+    protocol = probe_cfg.get('protocol', 'tcp')
+    probe_data = probe_cfg.get('probe_data')
+
+    result = _probe_device(ip, port, protocol, probe_data, timeout)
+
+    return {
+        'ip': ip,
+        'port': port,
+        'device_type': device_type or 'unknown',
+        'device_name': probe_cfg.get('name', 'Unknown Device'),
+        'reachable': result['reachable'],
+        'response_time_ms': result['response_time_ms'],
+    }
+
+
+# ─── Internal Helpers ─────────────────────────────────────────────────
+
+def _probe_device(ip: str, port: int, protocol: str, probe_data: bytes = None,
+                  timeout: float = 0.5) -> Dict[str, Any]:
+    """Probe a single IP:port to see if a device is listening.
+
+    For TCP: attempts a connect().
+    For UDP: sends a probe packet and waits for any response.
+    """
+    start = time.time()
+
+    try:
+        if protocol == 'tcp':
+            return _probe_tcp(ip, port, timeout)
+        elif protocol == 'udp':
+            return _probe_udp(ip, port, probe_data, timeout)
+        else:
+            return {'reachable': False, 'response_time_ms': -1}
+    except Exception:
+        return {'reachable': False, 'response_time_ms': -1}
+
+
+def _probe_tcp(ip: str, port: int, timeout: float) -> Dict[str, Any]:
+    """TCP connect probe — device is reachable if connect() succeeds."""
+    start = time.time()
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+
+    try:
+        s.connect((ip, port))
+        elapsed = round((time.time() - start) * 1000)
+        s.close()
+        return {'reachable': True, 'response_time_ms': elapsed}
+    except (socket.timeout, ConnectionRefusedError, OSError):
+        return {'reachable': False, 'response_time_ms': -1}
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+
+def _probe_udp(ip: str, port: int, probe_data: bytes = None,
+               timeout: float = 0.5) -> Dict[str, Any]:
+    """UDP probe — send a packet and see if we get any response.
+
+    For OSC devices (Behringer, Yamaha), we send an /info query.
+    If the device responds within timeout, it's alive.
+    """
+    start = time.time()
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(timeout)
+
+    try:
+        if probe_data:
+            s.sendto(probe_data, (ip, port))
+        else:
+            # Send an empty packet as a ping
+            s.sendto(b'\x00', (ip, port))
+
+        # Wait for any response
+        try:
+            data, addr = s.recvfrom(1024)
+            elapsed = round((time.time() - start) * 1000)
+            return {'reachable': True, 'response_time_ms': elapsed}
+        except socket.timeout:
+            return {'reachable': False, 'response_time_ms': -1}
+    except OSError:
+        return {'reachable': False, 'response_time_ms': -1}
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass

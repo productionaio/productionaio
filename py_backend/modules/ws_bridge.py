@@ -55,6 +55,7 @@ _relay_url: Optional[str] = None
 _relay_token: Optional[str] = None
 _relay_bridge_name: Optional[str] = None
 _relay_bridge_id: Optional[str] = None
+_relay_join_code: Optional[str] = None
 _relay_dispatch_fn: Optional[Callable] = None
 
 
@@ -135,6 +136,7 @@ def get_status() -> Dict[str, Any]:
             'url': _relay_url,
             'bridge_id': _relay_bridge_id,
             'bridge_name': _relay_bridge_name,
+            'join_code': _relay_join_code,
         },
     }
 
@@ -312,7 +314,7 @@ def _run_relay_client(metadata: Dict[str, Any]):
     asyncio.set_event_loop(_relay_loop)
 
     async def _relay_connection():
-        global _relay_ws, _relay_bridge_id
+        global _relay_ws, _relay_bridge_id, _relay_join_code
 
         reconnect_delay = 2  # Start at 2s, exponential backoff up to 60s
 
@@ -342,9 +344,12 @@ def _run_relay_client(metadata: Dict[str, Any]):
 
                     if reg_msg.get('type') == 'registered':
                         _relay_bridge_id = reg_msg.get('bridgeId')
+                        _relay_join_code = reg_msg.get('joinCode')
                         id_short = _relay_bridge_id[:8] if _relay_bridge_id else '???'
                         print(f"  ✅ Relay: registered as \"{_relay_bridge_name}\" "
                               f"(ID: {id_short}...)", flush=True)
+                        if _relay_join_code:
+                            print(f"  🔑 Join code: {_relay_join_code}", flush=True)
 
                     # Main message loop
                     heartbeat_task = asyncio.ensure_future(_relay_heartbeat(ws))
@@ -364,6 +369,7 @@ def _run_relay_client(metadata: Dict[str, Any]):
             except Exception as e:
                 _relay_ws = None
                 _relay_bridge_id = None
+                _relay_join_code = None
                 if _relay_running:
                     print(f"  ⚠️  Relay: connection lost ({e}), "
                           f"reconnecting in {reconnect_delay}s...", flush=True)
@@ -372,6 +378,7 @@ def _run_relay_client(metadata: Dict[str, Any]):
 
         _relay_ws = None
         _relay_bridge_id = None
+        _relay_join_code = None
 
     try:
         _relay_loop.run_until_complete(_relay_connection())

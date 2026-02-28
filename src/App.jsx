@@ -124,6 +124,10 @@ function App() {
     const [connectionMode, setConnectionMode] = React.useState('local'); // 'local' | 'remote' | 'relay'
     const [isConnecting, setIsConnecting] = React.useState(false);
     const [sceneLoading, setSceneLoading] = React.useState(null); // null | { type: 'store'|'recall', id }
+    const [showSetupWizard, setShowSetupWizard] = React.useState(false);
+    const [showFirstTimeChoice, setShowFirstTimeChoice] = React.useState(false);
+    const [remoteHelpJoinCode, setRemoteHelpJoinCode] = React.useState(null); // null or string join code
+    const [remoteHelpConnecting, setRemoteHelpConnecting] = React.useState(false);
     const KNOBS_PER_PAGE = 8;
 
     const handleCommand = async (type, data) => {
@@ -711,6 +715,108 @@ function App() {
         };
     }, [isModalOpen, connectedChurch, selectedCamera]);
 
+    // First-time detection: if no profiles exist, show the choice screen
+    React.useEffect(() => {
+        const checkFirstTime = async () => {
+            try {
+                const response = await ipcRenderer.invoke('send-command', {
+                    type: 'LOAD_PROFILES', data: {}
+                });
+                if (response.status === 'ok' && (!response.profiles || response.profiles.length === 0)) {
+                    setShowFirstTimeChoice(true);
+                }
+            } catch (e) {
+                // Backend not ready yet, will check later when user connects
+            }
+        };
+        checkFirstTime();
+    }, []);
+
+    // Setup wizard completion handler
+    const handleWizardComplete = async (profileData) => {
+        setShowSetupWizard(false);
+        setShowFirstTimeChoice(false);
+
+        // Save the profile
+        try {
+            await handleCommand('SAVE_PROFILE', { profile: profileData });
+            toast.success('Profile Saved', `${profileData.name} has been saved`);
+        } catch (e) {
+            toast.error('Save Failed', 'Could not save the profile');
+        }
+
+        // Connect with the new profile
+        setIsConnecting(true);
+        try {
+            const response = await handleCommand('CONNECT_CHURCH', profileData);
+            if (response.status === 'ok') {
+                handleConnect(profileData, response);
+                toast.success('Connected', `Connected to ${profileData.name}`);
+            }
+        } catch (e) {
+            setIsConnecting(false);
+            toast.error('Connection Failed', 'Could not connect to devices');
+        }
+    };
+
+    // Remote Help: phone home to get a join code
+    const startRemoteHelp = async () => {
+        setRemoteHelpConnecting(true);
+        try {
+            const response = await handleCommand('START_RELAY_BRIDGE', {
+                relay_url: 'wss://productionaio.com/bridge',
+                relay_token: 'changeme',  // TODO: production token
+                bridge_name: 'New Setup',
+                metadata: { setup_mode: true },
+            });
+
+            if (response.status === 'ok') {
+                // Wait a moment for registration, then fetch join code
+                setTimeout(async () => {
+                    try {
+                        const codeResponse = await handleCommand('GET_JOIN_CODE', {});
+                        if (codeResponse.status === 'ok' && codeResponse.join_code) {
+                            setRemoteHelpJoinCode(codeResponse.join_code);
+                            setShowFirstTimeChoice(false);
+                        } else {
+                            // Retry after another second
+                            setTimeout(async () => {
+                                const retry = await handleCommand('GET_JOIN_CODE', {});
+                                if (retry.status === 'ok' && retry.join_code) {
+                                    setRemoteHelpJoinCode(retry.join_code);
+                                    setShowFirstTimeChoice(false);
+                                } else {
+                                    toast.error('Connection Failed', 'Could not get join code from relay');
+                                    setRemoteHelpConnecting(false);
+                                }
+                            }, 2000);
+                        }
+                    } catch (e) {
+                        toast.error('Connection Failed', 'Could not retrieve join code');
+                        setRemoteHelpConnecting(false);
+                    }
+                }, 2000);
+            } else {
+                toast.error('Relay Failed', response.message || 'Could not connect to relay');
+                setRemoteHelpConnecting(false);
+            }
+        } catch (e) {
+            toast.error('Relay Error', e.message || 'Could not start relay bridge');
+            setRemoteHelpConnecting(false);
+        }
+    };
+
+    const cancelRemoteHelp = async () => {
+        setRemoteHelpJoinCode(null);
+        setRemoteHelpConnecting(false);
+        setShowFirstTimeChoice(true);
+        try {
+            await handleCommand('STOP_RELAY_BRIDGE', {});
+        } catch (e) {
+            // Best effort
+        }
+    };
+
     return (
         <div className="app">
             <header className="app-header">
@@ -732,9 +838,14 @@ function App() {
                             </button>
                         </>
                     ) : (
-                        <button className="btn-connect" onClick={() => setIsModalOpen(true)} disabled={isConnecting}>
-                            {isConnecting ? 'Connecting...' : 'Connect'}
-                        </button>
+                        <>
+                            <button className="btn-setup-wizard" onClick={() => setShowSetupWizard(true)} title="Setup Wizard">
+                                Setup
+                            </button>
+                            <button className="btn-connect" onClick={() => setIsModalOpen(true)} disabled={isConnecting}>
+                                {isConnecting ? 'Connecting...' : 'Connect'}
+                            </button>
+                        </>
                     )}
                     {connectedChurch && (
                         <div className="device-status-bar">
@@ -957,6 +1068,72 @@ function App() {
                 />
             )}
             <ToastContainer />
+
+            {/* Setup Wizard */}
+            {showSetupWizard && (
+                <SetupWizard
+                    onComplete={handleWizardComplete}
+                    onCancel={() => { setShowSetupWizard(false); setShowFirstTimeChoice(false); }}
+                />
+            )}
+
+            {/* First-time choice screen */}
+            {showFirstTimeChoice && !showSetupWizard && !remoteHelpJoinCode && (
+                <div className="wizard-overlay">
+                    <div className="first-time-container">
+                        <div className="first-time-hero">
+                            <h1>Welcome to ProductionAIO</h1>
+                            <p>Your all-in-one church production control system</p>
+                        </div>
+                        <div className="first-time-choices">
+                            <button
+                                className="first-time-card"
+                                onClick={() => { setShowFirstTimeChoice(false); setShowSetupWizard(true); }}
+                            >
+                                <span className="first-time-icon">🖥️</span>
+                                <h3>Set Up Locally</h3>
+                                <p>I'm at the venue and can configure devices myself</p>
+                            </button>
+                            <button
+                                className="first-time-card"
+                                onClick={startRemoteHelp}
+                                disabled={remoteHelpConnecting}
+                            >
+                                <span className="first-time-icon">🌐</span>
+                                <h3>{remoteHelpConnecting ? 'Connecting...' : 'Get Remote Help'}</h3>
+                                <p>Get a code so a remote operator can set up my system</p>
+                            </button>
+                        </div>
+                        <button
+                            className="first-time-skip"
+                            onClick={() => setShowFirstTimeChoice(false)}
+                        >
+                            Skip for now — I'll use Project Setup
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {/* Remote Help: showing join code */}
+            {remoteHelpJoinCode && (
+                <div className="wizard-overlay">
+                    <div className="remote-help-container">
+                        <h2>Remote Setup</h2>
+                        <p>Give this code to your production operator:</p>
+                        <div className="join-code-display">{remoteHelpJoinCode}</div>
+                        <p className="remote-help-hint">
+                            Your operator enters this code at <strong>productionaio.com</strong> or in their ProductionAIO app to connect and configure your devices.
+                        </p>
+                        <div className="remote-help-status">
+                            <div className="remote-help-spinner"></div>
+                            <span>Waiting for operator to connect...</span>
+                        </div>
+                        <button className="wizard-btn wizard-btn-ghost" onClick={cancelRemoteHelp}>
+                            Cancel
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

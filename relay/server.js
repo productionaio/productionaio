@@ -437,6 +437,7 @@ operatorWss.on('connection', (ws, req) => {
       ws.send(JSON.stringify({
         type: 'joined', operatorId, bridgeId: targetBridgeId,
         bridgeName: targetBridge.name,
+        metadata: targetBridge.metadata || {},
         message: `Connected to "${targetBridge.name}"`,
       }));
 

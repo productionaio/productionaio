@@ -1,6 +1,6 @@
 # ProductionAIO — Project Status
 
-> Last updated: 2026-02-26
+> Last updated: 2026-02-27
 > Branch: `main` (merged from `claude/complete-todos-SrDfw`)
 
 ---
@@ -52,8 +52,10 @@
 - [x] **Bridge robustness fixes** — Fixed bare `except:` handlers in osc_server/visca_client, null-safe relay bridge ID, ZMQ receive timeout (10s), bridge disconnect race condition.
 - [x] **Connection mode indicator** — Header badge shows Local (green), Bridge (blue), or Cloud (purple) connection mode. IPC channel for renderer to query mode.
 - [x] **Scene store/recall feedback** — Toast notifications on store/recall success/failure. Loading states with pulse animation on scene buttons.
-- [ ] **Client setup wizard** — Guided onboarding: configure hardware, test connections, enable bridge, auto-register with relay.
-- [ ] **Client setup delegation** — Generate time-limited setup token for operator to configure client hardware remotely.
+- [x] **Client setup wizard** — Step-by-step setup with network auto-detection, device testing, and profile creation. Auto-shows on first launch.
+- [x] **Remote setup delegation** — "Easy mode" remote setup: app phones home for join code, operator connects via relay to scan/configure devices remotely.
+- [x] **Network device scanner** — Python module scans LAN for Behringer, Yamaha, A&H, VISCA cameras, ATEM switchers with parallel probing.
+- [x] **setRelayBridges bug fix** — Added missing state declaration in SystemSetupDrawer.jsx.
 - [ ] **Deploy pipeline polish** — test `relay/deploy.sh` from dev machine (needs SSH key to VPS)
 
 ### Phase 3 — AI Agent

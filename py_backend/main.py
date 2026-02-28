@@ -34,6 +34,7 @@ try:
     from modules.stream_server import start_stream_server, stop_stream_server, add_stream, is_running as stream_server_running
     from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client
+    from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -568,6 +569,59 @@ def dispatch_command(cmd_type, data):
         else:
             response["atem_state"] = None
             response["message"] = f"ATEM {atem_id} not connected"
+
+    elif cmd_type == 'SCAN_NETWORK':
+        subnet = data.get('subnet')  # None = auto-detect
+        device_types = data.get('device_types')  # None = all types
+        try:
+            scan_result = scan_network(subnet=subnet, device_types=device_types)
+            response["scan"] = scan_result
+            response["message"] = f"Found {len(scan_result.get('devices', []))} device(s)"
+        except Exception as e:
+            response = {"status": "error", "message": f"Network scan failed: {str(e)}"}
+
+    elif cmd_type == 'TEST_DEVICE':
+        dev_ip = data.get('ip', '').strip()
+        dev_port = data.get('port')
+        dev_type = data.get('device_type')
+        try:
+            test_result = scanner_test_device(ip=dev_ip, port=dev_port, device_type=dev_type)
+            response["test"] = test_result
+            response["message"] = f"Device {'reachable' if test_result.get('reachable') else 'unreachable'}"
+        except Exception as e:
+            response = {"status": "error", "message": f"Device test failed: {str(e)}"}
+
+    elif cmd_type == 'GET_JOIN_CODE':
+        bridge_status = bridge_get_status()
+        relay_info = bridge_status.get('relay', {})
+        response["join_code"] = relay_info.get('join_code')
+        response["relay_connected"] = relay_info.get('connected', False)
+        response["bridge_name"] = relay_info.get('bridge_name')
+        response["message"] = "Join code retrieved"
+
+    elif cmd_type == 'START_RELAY_BRIDGE':
+        relay_url = data.get('relay_url', 'wss://productionaio.com/bridge')
+        relay_token = data.get('relay_token', '')
+        bridge_name = data.get('bridge_name', 'Unnamed Bridge')
+        metadata = data.get('metadata', {})
+        try:
+            start_relay_client(
+                dispatch_fn=dispatch_command,
+                relay_url=relay_url,
+                relay_token=relay_token,
+                bridge_name=bridge_name,
+                metadata=metadata,
+            )
+            response["message"] = f"Relay bridge starting: {bridge_name}"
+        except Exception as e:
+            response = {"status": "error", "message": f"Failed to start relay bridge: {str(e)}"}
+
+    elif cmd_type == 'STOP_RELAY_BRIDGE':
+        try:
+            stop_relay_client()
+            response["message"] = "Relay bridge stopped"
+        except Exception as e:
+            response = {"status": "error", "message": f"Failed to stop relay bridge: {str(e)}"}
 
     else:
         response = {"status": "error", "message": f"Unknown command type: {cmd_type}"}

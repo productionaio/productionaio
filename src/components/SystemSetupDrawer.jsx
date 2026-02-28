@@ -198,6 +198,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const [bridgeToken, setBridgeToken] = React.useState('');
     const [joinCode, setJoinCode] = React.useState('');
     const [joinError, setJoinError] = React.useState('');
+    const [relayBridges, setRelayBridges] = React.useState(null);
 
     React.useEffect(() => {
         if (isOpen) {
