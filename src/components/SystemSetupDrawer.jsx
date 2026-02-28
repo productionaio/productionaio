@@ -163,7 +163,7 @@ function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove
     );
 }
 
-function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnected }) {
+function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnected, onLaunchWizard }) {
     const [profiles, setProfiles] = React.useState([]);
     const [selectedProfile, setSelectedProfile] = React.useState(null);
     const [formData, setFormData] = React.useState({
@@ -540,9 +540,9 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     return (
         <>
             <div className="drawer-scrim" onClick={onClose} />
-            <div className="drawer" role="dialog" aria-label="Project setup" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer" role="dialog" aria-label="Settings" onClick={(e) => e.stopPropagation()}>
                 <div className="drawer-header">
-                    <div className="drawer-title">Project Setup</div>
+                    <div className="drawer-title">Settings</div>
                     <button className="drawer-close" onClick={onClose} type="button">&times;</button>
                 </div>
 
@@ -571,9 +571,15 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                         </div>
 
                         <div className="drawer-left-actions">
-                            <button className="btn-secondary btn-small" onClick={handleNewProject} type="button">
-                                New
-                            </button>
+                            {onLaunchWizard ? (
+                                <button className="btn-secondary btn-small btn-wizard-launch" onClick={() => { onClose(); onLaunchWizard(); }} type="button">
+                                    + New Project
+                                </button>
+                            ) : (
+                                <button className="btn-secondary btn-small" onClick={handleNewProject} type="button">
+                                    New
+                                </button>
+                            )}
                             <button className="btn-secondary btn-small" onClick={handleSave} disabled={loading || !formData.name} type="button">
                                 Save
                             </button>

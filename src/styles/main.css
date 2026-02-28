@@ -1791,20 +1791,37 @@ select option { background: var(--void); color: var(--text); }
   cursor: wait;
 }
 
-/* ── Setup Wizard Button ──────────────────────────────────────────── */
-.btn-setup-wizard {
+/* ── Settings Gear Button ─────────────────────────────────────────── */
+.btn-settings {
   background: transparent;
-  border: 1px solid rgba(139, 92, 246, 0.4);
-  color: #a78bfa;
-  padding: 6px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #888;
+  padding: 6px 8px;
   border-radius: 6px;
-  font-size: 0.85rem;
   cursor: pointer;
   transition: all 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
-.btn-setup-wizard:hover {
-  background: rgba(139, 92, 246, 0.15);
-  border-color: #8b5cf6;
+.btn-settings:hover {
+  color: #ccc;
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+.btn-settings svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ── New Project (Wizard) Button in Settings Drawer ──────────────── */
+.btn-wizard-launch {
+  background: rgba(99, 102, 241, 0.1) !important;
+  border-color: rgba(99, 102, 241, 0.3) !important;
+  color: #a5b4fc !important;
+}
+.btn-wizard-launch:hover {
+  background: rgba(99, 102, 241, 0.2) !important;
 }
 
 /* ── Wizard Overlay & Container ───────────────────────────────────── */

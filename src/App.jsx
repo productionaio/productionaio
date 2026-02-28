@@ -518,21 +518,14 @@ function App() {
         // Menu bar actions from main process
         const handleMenuAction = (event, action) => {
             switch (action) {
-                case 'setup-wizard':
-                    setShowSetupWizard(true);
-                    break;
-                case 'project-setup':
+                case 'settings':
                     setIsModalOpen(true);
+                    break;
+                case 'new-project':
+                    setShowSetupWizard(true);
                     break;
                 case 'disconnect':
                     if (connectedChurch) handleDisconnect();
-                    break;
-                case 'scan-network':
-                    setShowSetupWizard(true);
-                    // Jump to scan step after a tick
-                    setTimeout(() => {
-                        // The wizard will start at step 0 — user can navigate to scan
-                    }, 0);
                     break;
             }
         };
@@ -651,8 +644,8 @@ function App() {
     // Keyboard Shortcuts
     React.useEffect(() => {
         const handleKeyDown = (e) => {
-            // Cmd/Ctrl+K or Cmd/Ctrl+N: Open connection modal
-            if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K' || e.key === 'n' || e.key === 'N')) {
+            // Cmd/Ctrl+, : Open Settings
+            if ((e.metaKey || e.ctrlKey) && e.key === ',') {
                 e.preventDefault();
                 if (!isModalOpen) {
                     setIsModalOpen(true);
@@ -872,14 +865,23 @@ function App() {
                             <button className={`btn-save-project ${saveFlash ? 'saved' : ''}`} onClick={handleSaveProject}>
                                 Save
                             </button>
+                            <button className="btn-settings" onClick={() => setIsModalOpen(true)} title="Settings">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                    <circle cx="12" cy="12" r="3"></circle>
+                                    <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path>
+                                </svg>
+                            </button>
                             <button className="btn-disconnect" onClick={handleDisconnect}>
                                 Disconnect
                             </button>
                         </>
                     ) : (
                         <>
-                            <button className="btn-setup-wizard" onClick={() => setShowSetupWizard(true)} title="Setup Wizard">
-                                Setup
+                            <button className="btn-settings" onClick={() => setIsModalOpen(true)} title="Settings">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                    <circle cx="12" cy="12" r="3"></circle>
+                                    <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path>
+                                </svg>
                             </button>
                             <button className="btn-connect" onClick={() => setIsModalOpen(true)} disabled={isConnecting}>
                                 {isConnecting ? 'Connecting...' : 'Connect'}
@@ -1097,6 +1099,7 @@ function App() {
                 onConnect={handleConnect}
                 onConnecting={() => setIsConnecting(true)}
                 isConnected={!!connectedChurch}
+                onLaunchWizard={() => setShowSetupWizard(true)}
             />
             {connectedChurch && (
                 <MixerConfigurer

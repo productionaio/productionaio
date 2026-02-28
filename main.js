@@ -883,41 +883,25 @@ app.whenReady().then(() => {
             label: 'File',
             submenu: [
                 {
-                    label: 'Setup Wizard',
-                    accelerator: 'CmdOrCtrl+Shift+W',
+                    label: 'New Project...',
+                    accelerator: 'CmdOrCtrl+Shift+N',
                     click: () => {
                         if (mainWindow && !mainWindow.isDestroyed()) {
-                            mainWindow.webContents.send('menu-action', 'setup-wizard');
+                            mainWindow.webContents.send('menu-action', 'new-project');
                         }
                     }
                 },
                 { type: 'separator' },
                 {
-                    label: 'Project Setup',
-                    accelerator: 'CmdOrCtrl+K',
+                    label: 'Settings',
+                    accelerator: 'CmdOrCtrl+,',
                     click: () => {
                         if (mainWindow && !mainWindow.isDestroyed()) {
-                            mainWindow.webContents.send('menu-action', 'project-setup');
+                            mainWindow.webContents.send('menu-action', 'settings');
                         }
                     }
                 },
                 { type: 'separator' },
-                isMac ? { role: 'close' } : { role: 'quit' },
-            ]
-        },
-        // Connection
-        {
-            label: 'Connection',
-            submenu: [
-                {
-                    label: 'Connect...',
-                    accelerator: 'CmdOrCtrl+N',
-                    click: () => {
-                        if (mainWindow && !mainWindow.isDestroyed()) {
-                            mainWindow.webContents.send('menu-action', 'project-setup');
-                        }
-                    }
-                },
                 {
                     label: 'Disconnect',
                     accelerator: 'CmdOrCtrl+D',
@@ -928,14 +912,7 @@ app.whenReady().then(() => {
                     }
                 },
                 { type: 'separator' },
-                {
-                    label: 'Scan Network',
-                    click: () => {
-                        if (mainWindow && !mainWindow.isDestroyed()) {
-                            mainWindow.webContents.send('menu-action', 'scan-network');
-                        }
-                    }
-                },
+                isMac ? { role: 'close' } : { role: 'quit' },
             ]
         },
         // Edit
