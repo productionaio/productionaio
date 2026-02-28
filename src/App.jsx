@@ -515,6 +515,28 @@ function App() {
             }
         };
 
+        // Menu bar actions from main process
+        const handleMenuAction = (event, action) => {
+            switch (action) {
+                case 'setup-wizard':
+                    setShowSetupWizard(true);
+                    break;
+                case 'project-setup':
+                    setIsModalOpen(true);
+                    break;
+                case 'disconnect':
+                    if (connectedChurch) handleDisconnect();
+                    break;
+                case 'scan-network':
+                    setShowSetupWizard(true);
+                    // Jump to scan step after a tick
+                    setTimeout(() => {
+                        // The wizard will start at step 0 — user can navigate to scan
+                    }, 0);
+                    break;
+            }
+        };
+
         // Listen for updates from main process
         if (ipcRenderer) {
             ipcRenderer.on('audio-meter-update', handleMeterUpdate);
@@ -522,6 +544,7 @@ function App() {
             ipcRenderer.on('channel-name-update', handleChannelName);
             ipcRenderer.on('device-status-update', handleDeviceStatus);
             ipcRenderer.on('device-status-update-all', handleDeviceStatusAll);
+            ipcRenderer.on('menu-action', handleMenuAction);
         }
 
         return () => {
@@ -531,6 +554,7 @@ function App() {
                 ipcRenderer.removeListener('channel-name-update', handleChannelName);
                 ipcRenderer.removeListener('device-status-update', handleDeviceStatus);
                 ipcRenderer.removeListener('device-status-update-all', handleDeviceStatusAll);
+                ipcRenderer.removeListener('menu-action', handleMenuAction);
             }
         };
     }, []);
@@ -546,6 +570,7 @@ function App() {
 
     // Audio-follows-video: auto-mute/unmute mics based on program camera
     const prevProgramRef = React.useRef(null);
+    const ptzKeysHeld = React.useRef(new Set()); // Track held arrow keys for smooth PTZ
     const [audioFollowsVideo, setAudioFollowsVideo] = React.useState(false);
 
     React.useEffect(() => {
@@ -687,31 +712,45 @@ function App() {
             }
 
             // Arrow keys for PTZ control (when connected and camera selected)
+            // Note: up/down are swapped — VISCA 'up' tilts the camera body up,
+            // which moves the image DOWN. ArrowUp should move the view up = VISCA down.
             if (connectedChurch && selectedCamera && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-                let direction = null;
-                if (e.key === 'ArrowLeft') {
-                    direction = 'left';
-                } else if (e.key === 'ArrowRight') {
-                    direction = 'right';
-                } else if (e.key === 'ArrowUp') {
-                    direction = 'up';
-                } else if (e.key === 'ArrowDown') {
-                    direction = 'down';
-                }
+                const arrowMap = {
+                    'ArrowLeft': 'left',
+                    'ArrowRight': 'right',
+                    'ArrowUp': 'down',     // Inverted: ArrowUp → tilt down (view goes up)
+                    'ArrowDown': 'up',     // Inverted: ArrowDown → tilt up (view goes down)
+                };
+                const direction = arrowMap[e.key];
 
                 if (direction) {
                     e.preventDefault();
-                    handlePTZMove(selectedCamera, { direction, speed: 5 });
-                    setTimeout(() => {
-                        handlePTZStop(selectedCamera);
-                    }, 200);
+                    // Track held key — only send move if this is a new press
+                    if (!ptzKeysHeld.current.has(e.key)) {
+                        ptzKeysHeld.current.add(e.key);
+                        handlePTZMove(selectedCamera, { direction, speed: 5 });
+                    }
+                }
+            }
+        };
+
+        const handleKeyUp = (e) => {
+            if (ptzKeysHeld.current.has(e.key)) {
+                ptzKeysHeld.current.delete(e.key);
+                // Only send stop if no other arrow keys are held
+                if (ptzKeysHeld.current.size === 0 && selectedCamera) {
+                    handlePTZStop(selectedCamera);
                 }
             }
         };
 
         window.addEventListener('keydown', handleKeyDown);
+        window.addEventListener('keyup', handleKeyUp);
         return () => {
             window.removeEventListener('keydown', handleKeyDown);
+            window.removeEventListener('keyup', handleKeyUp);
+            // Clean up any held keys on unmount
+            ptzKeysHeld.current.clear();
         };
     }, [isModalOpen, connectedChurch, selectedCamera]);
 
@@ -1090,7 +1129,7 @@ function App() {
                                 className="first-time-card"
                                 onClick={() => { setShowFirstTimeChoice(false); setShowSetupWizard(true); }}
                             >
-                                <span className="first-time-icon">🖥️</span>
+                                <span className="first-time-icon first-time-icon-local"></span>
                                 <h3>Set Up Locally</h3>
                                 <p>I'm at the venue and can configure devices myself</p>
                             </button>
@@ -1099,7 +1138,7 @@ function App() {
                                 onClick={startRemoteHelp}
                                 disabled={remoteHelpConnecting}
                             >
-                                <span className="first-time-icon">🌐</span>
+                                <span className="first-time-icon first-time-icon-remote"></span>
                                 <h3>{remoteHelpConnecting ? 'Connecting...' : 'Get Remote Help'}</h3>
                                 <p>Get a code so a remote operator can set up my system</p>
                             </button>

@@ -19,12 +19,12 @@ const MIXER_TYPES = {
 };
 
 const WIZARD_STEPS = [
-    { id: 'welcome',  label: 'Welcome',  icon: '👋' },
-    { id: 'scan',     label: 'Scan',     icon: '🔍' },
-    { id: 'mixer',    label: 'Mixer',    icon: '🎛️' },
-    { id: 'cameras',  label: 'Cameras',  icon: '📹' },
-    { id: 'atem',     label: 'Switcher', icon: '🎬' },
-    { id: 'review',   label: 'Review',   icon: '✅' },
+    { id: 'welcome',  label: 'Welcome',  icon: '1' },
+    { id: 'scan',     label: 'Scan',     icon: '2' },
+    { id: 'mixer',    label: 'Mixer',    icon: '3' },
+    { id: 'cameras',  label: 'Cameras',  icon: '4' },
+    { id: 'atem',     label: 'Switcher', icon: '5' },
+    { id: 'review',   label: 'Review',   icon: '6' },
 ];
 
 function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile = null }) {

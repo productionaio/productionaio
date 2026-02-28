@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -719,6 +719,7 @@ function startConnectionHealthCheck() {
 // 3. Create Window
 function createWindow() {
     mainWindow = new BrowserWindow({
+        title: 'ProductionAIO',
         width: 1400,
         height: 900,
         minWidth: 1200,
@@ -852,18 +853,138 @@ ipcMain.handle('get-network-interfaces', async () => {
     return interfaces;
 });
 
-// 5. Keyboard Shortcuts
-app.on('ready', () => {
-    // Register global shortcuts
-    const { globalShortcut } = require('electron');
-    
-    // Register shortcuts (will be handled by renderer process)
-    // Global shortcuts can be registered here if needed
-});
-
 // App lifecycle
 app.whenReady().then(() => {
     console.log('🚀 Electron app starting...');
+
+    // Set the app name (shows in macOS menu bar instead of "Electron")
+    app.setName('ProductionAIO');
+
+    // Build custom application menu
+    const isMac = process.platform === 'darwin';
+    const menuTemplate = [
+        // App menu (macOS only)
+        ...(isMac ? [{
+            label: 'ProductionAIO',
+            submenu: [
+                { role: 'about', label: 'About ProductionAIO' },
+                { type: 'separator' },
+                { role: 'services' },
+                { type: 'separator' },
+                { role: 'hide', label: 'Hide ProductionAIO' },
+                { role: 'hideOthers' },
+                { role: 'unhide' },
+                { type: 'separator' },
+                { role: 'quit', label: 'Quit ProductionAIO' },
+            ]
+        }] : []),
+        // File
+        {
+            label: 'File',
+            submenu: [
+                {
+                    label: 'Setup Wizard',
+                    accelerator: 'CmdOrCtrl+Shift+W',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.webContents.send('menu-action', 'setup-wizard');
+                        }
+                    }
+                },
+                { type: 'separator' },
+                {
+                    label: 'Project Setup',
+                    accelerator: 'CmdOrCtrl+K',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.webContents.send('menu-action', 'project-setup');
+                        }
+                    }
+                },
+                { type: 'separator' },
+                isMac ? { role: 'close' } : { role: 'quit' },
+            ]
+        },
+        // Connection
+        {
+            label: 'Connection',
+            submenu: [
+                {
+                    label: 'Connect...',
+                    accelerator: 'CmdOrCtrl+N',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.webContents.send('menu-action', 'project-setup');
+                        }
+                    }
+                },
+                {
+                    label: 'Disconnect',
+                    accelerator: 'CmdOrCtrl+D',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.webContents.send('menu-action', 'disconnect');
+                        }
+                    }
+                },
+                { type: 'separator' },
+                {
+                    label: 'Scan Network',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.webContents.send('menu-action', 'scan-network');
+                        }
+                    }
+                },
+            ]
+        },
+        // Edit
+        {
+            label: 'Edit',
+            submenu: [
+                { role: 'undo' },
+                { role: 'redo' },
+                { type: 'separator' },
+                { role: 'cut' },
+                { role: 'copy' },
+                { role: 'paste' },
+                { role: 'selectAll' },
+            ]
+        },
+        // View
+        {
+            label: 'View',
+            submenu: [
+                { role: 'reload' },
+                { role: 'forceReload' },
+                { role: 'toggleDevTools' },
+                { type: 'separator' },
+                { role: 'resetZoom' },
+                { role: 'zoomIn' },
+                { role: 'zoomOut' },
+                { type: 'separator' },
+                { role: 'togglefullscreen' },
+            ]
+        },
+        // Window
+        {
+            label: 'Window',
+            submenu: [
+                { role: 'minimize' },
+                { role: 'zoom' },
+                ...(isMac ? [
+                    { type: 'separator' },
+                    { role: 'front' },
+                ] : [
+                    { role: 'close' },
+                ]),
+            ]
+        },
+    ];
+
+    const menu = Menu.buildFromTemplate(menuTemplate);
+    Menu.setApplicationMenu(menu);
+
     startPythonBackend();
     createWindow();
 

@@ -1893,7 +1893,8 @@ select option { background: var(--void); color: var(--text); }
 }
 
 .wizard-progress-icon {
-  font-size: 1.1rem;
+  font-size: 0.8rem;
+  font-weight: 600;
   width: 32px;
   height: 32px;
   display: flex;
@@ -1902,17 +1903,20 @@ select option { background: var(--void); color: var(--text); }
   border-radius: 50%;
   background: #1a1a2e;
   border: 2px solid #2a2a3e;
+  color: #555;
   transition: all 0.2s;
 }
 
 .wizard-progress-step.active .wizard-progress-icon {
   border-color: #6366f1;
   background: rgba(99, 102, 241, 0.15);
+  color: #a5b4fc;
 }
 .wizard-progress-step.completed .wizard-progress-icon {
   border-color: #22c55e;
   background: rgba(34, 197, 94, 0.15);
   color: #22c55e;
+  font-size: 0.9rem;
 }
 
 .wizard-progress-label {
@@ -2377,9 +2381,59 @@ select option { background: var(--void); color: var(--text); }
 }
 
 .first-time-icon {
-  font-size: 2.5rem;
   display: block;
-  margin-bottom: 16px;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 16px;
+  border-radius: 12px;
+  position: relative;
+}
+
+/* Local setup icon — monitor shape */
+.first-time-icon-local {
+  background: rgba(99, 102, 241, 0.1);
+  border: 1px solid rgba(99, 102, 241, 0.2);
+}
+.first-time-icon-local::before {
+  content: '';
+  position: absolute;
+  top: 10px; left: 10px; right: 10px; bottom: 16px;
+  border: 2px solid #6366f1;
+  border-radius: 3px;
+}
+.first-time-icon-local::after {
+  content: '';
+  position: absolute;
+  bottom: 8px; left: 50%;
+  transform: translateX(-50%);
+  width: 16px; height: 2px;
+  background: #6366f1;
+  border-radius: 1px;
+}
+
+/* Remote help icon — signal rings */
+.first-time-icon-remote {
+  background: rgba(99, 102, 241, 0.1);
+  border: 1px solid rgba(99, 102, 241, 0.2);
+  overflow: hidden;
+}
+.first-time-icon-remote::before {
+  content: '';
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 16px; height: 16px;
+  border: 2px solid #6366f1;
+  border-radius: 50%;
+}
+.first-time-icon-remote::after {
+  content: '';
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 30px; height: 30px;
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  border-radius: 50%;
 }
 
 .first-time-card h3 {
