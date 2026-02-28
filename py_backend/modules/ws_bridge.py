@@ -342,8 +342,9 @@ def _run_relay_client(metadata: Dict[str, Any]):
 
                     if reg_msg.get('type') == 'registered':
                         _relay_bridge_id = reg_msg.get('bridgeId')
+                        id_short = _relay_bridge_id[:8] if _relay_bridge_id else '???'
                         print(f"  ✅ Relay: registered as \"{_relay_bridge_name}\" "
-                              f"(ID: {_relay_bridge_id[:8]}...)", flush=True)
+                              f"(ID: {id_short}...)", flush=True)
 
                     # Main message loop
                     heartbeat_task = asyncio.ensure_future(_relay_heartbeat(ws))

@@ -129,9 +129,9 @@ def handle_behringer_meter(osc_path, *args):
     # Extract channel number from OSC path: /ch/01/meter -> channel 1
     try:
         channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
-    except:
+    except (ValueError, IndexError):
         channel = None
-    
+
     # Behringer sends meter data as a float (0.0 to 1.0)
     # The dispatcher passes: (address, *args) where args are the OSC message arguments
     if args:
@@ -152,9 +152,9 @@ def handle_yamaha_meter(osc_path, *args):
     # Extract channel number from OSC path: /ch/01/level/meter -> channel 1
     try:
         channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
-    except:
+    except (ValueError, IndexError):
         channel = None
-    
+
     # Yamaha meter format varies, typically sends dB values
     if args:
         db_value = args[0] if len(args) > 0 and isinstance(args[0], (int, float)) else -60.0
@@ -176,9 +176,9 @@ def handle_allenheath_meter(osc_path, *args):
     # Extract channel number from OSC path: /ch/1/meter -> channel 1
     try:
         channel = int(osc_path.split('/')[2]) if len(osc_path.split('/')) > 2 else None
-    except:
+    except (ValueError, IndexError):
         channel = None
-    
+
     # Allen & Heath SQ meter format - typically sends 0.0-1.0 range
     if args:
         meter_data = args[0] if len(args) > 0 and isinstance(args[0], (int, float)) else 0.0

@@ -49,6 +49,9 @@
 - [ ] **Web-based operator client** — lightweight HTML/JS control surface served from productionaio.com so operators don't need the Electron app. Faders, PTZ, scenes. Connect via join code.
 - [x] **OSC mute support** — Behringer X32/M32 (`/ch/XX/mix/on`) and Yamaha QL/CL/TF (`/ch/XX/on`) mute toggle via OSC. Sim mode supported.
 - [x] **Toast notification system** — Replaced all browser `alert()` calls and raw `error.message` exposure with styled toast notifications (success/error/warning/info). Global `toast.*` API available to all components.
+- [x] **Bridge robustness fixes** — Fixed bare `except:` handlers in osc_server/visca_client, null-safe relay bridge ID, ZMQ receive timeout (10s), bridge disconnect race condition.
+- [x] **Connection mode indicator** — Header badge shows Local (green), Bridge (blue), or Cloud (purple) connection mode. IPC channel for renderer to query mode.
+- [x] **Scene store/recall feedback** — Toast notifications on store/recall success/failure. Loading states with pulse animation on scene buttons.
 - [ ] **Client setup wizard** — Guided onboarding: configure hardware, test connections, enable bridge, auto-register with relay.
 - [ ] **Client setup delegation** — Generate time-limited setup token for operator to configure client hardware remotely.
 - [ ] **Deploy pipeline polish** — test `relay/deploy.sh` from dev machine (needs SSH key to VPS)

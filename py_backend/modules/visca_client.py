@@ -255,7 +255,7 @@ def disconnect_visca(camera_id=None):
             if camera_id in _visca_clients:
                 try:
                     _visca_clients[camera_id].close_connection()
-                except:
+                except Exception:
                     pass
                 del _visca_clients[camera_id]
                 print(f"  🔌 VISCA Disconnected: {camera_id}")
@@ -263,7 +263,7 @@ def disconnect_visca(camera_id=None):
             for cam_id, client in list(_visca_clients.items()):
                 try:
                     client.close_connection()
-                except:
+                except Exception:
                     pass
             _visca_clients.clear()
             print("  🔌 VISCA Disconnected: All cameras")

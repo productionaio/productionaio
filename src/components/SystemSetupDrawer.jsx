@@ -163,7 +163,7 @@ function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove
     );
 }
 
-function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
+function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnected }) {
     const [profiles, setProfiles] = React.useState([]);
     const [selectedProfile, setSelectedProfile] = React.useState(null);
     const [formData, setFormData] = React.useState({
@@ -385,6 +385,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
 
     const handleConnect = async () => {
         setLoading(true);
+        if (onConnecting) onConnecting();
         try {
             if (connectionMode === 'relay') {
                 // Connect via relay server using join code

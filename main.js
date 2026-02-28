@@ -626,7 +626,13 @@ async function processQueue() {
             }
 
             await zmqSocket.send(JSON.stringify({ type: request.type, data: request.data }));
-            const [result] = await zmqSocket.receive();
+
+            // Race the ZMQ receive against a timeout so we don't hang forever
+            // if the Python backend stops responding
+            const [result] = await Promise.race([
+                zmqSocket.receive(),
+                new Promise((_, rej) => setTimeout(() => rej(new Error('ZMQ receive timed out (10s)')), 10000))
+            ]);
             const response = JSON.parse(result.toString());
             request.resolve(response);
             break; // Success, exit retry loop
@@ -762,9 +768,12 @@ ipcMain.handle('connect-remote-bridge', async (event, { url, authToken }) => {
 
 ipcMain.handle('disconnect-remote-bridge', async () => {
     disconnectRemoteBridge();
-    // Restart local backend
+    // Restart local backend — notify renderer that we're reconnecting locally
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('backend-status', { status: 'reconnecting', remote: false });
+    }
     startPythonBackend();
-    return { status: 'ok', message: 'Disconnected from remote bridge, local backend restarted' };
+    return { status: 'ok', message: 'Disconnected from remote bridge, local backend restarting' };
 });
 
 // Relay operator connection
@@ -779,8 +788,20 @@ ipcMain.handle('connect-relay', async (event, { relayUrl, token, bridgeId, opera
 
 ipcMain.handle('disconnect-relay', async () => {
     disconnectRemoteBridge(); // Same cleanup — shared socket state
+    // Notify renderer that we're reconnecting locally
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('backend-status', { status: 'reconnecting', remote: false });
+    }
     startPythonBackend();
-    return { status: 'ok', message: 'Disconnected from relay, local backend restarted' };
+    return { status: 'ok', message: 'Disconnected from relay, local backend restarting' };
+});
+
+// Connection mode query — tells renderer if we're local, remote bridge, or relay
+ipcMain.handle('get-connection-mode', async () => {
+    if (remoteBridgeMode && remoteBridgeSocket) {
+        return { mode: 'remote', connected: remoteBridgeSocket.readyState === WebSocket.OPEN };
+    }
+    return { mode: 'local', connected: !!zmqSocket };
 });
 
 // Get network interfaces

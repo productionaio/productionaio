@@ -121,6 +121,9 @@ function App() {
         cameras: {},   // { cam_id: { status, sim } }
     });
     const [devicePings, setDevicePings] = React.useState({}); // { device_key: { latency_ms, reachable } }
+    const [connectionMode, setConnectionMode] = React.useState('local'); // 'local' | 'remote' | 'relay'
+    const [isConnecting, setIsConnecting] = React.useState(false);
+    const [sceneLoading, setSceneLoading] = React.useState(null); // null | { type: 'store'|'recall', id }
     const KNOBS_PER_PAGE = 8;
 
     const handleCommand = async (type, data) => {
@@ -143,7 +146,17 @@ function App() {
     };
 
     const handleConnect = (churchData, response) => {
+        setIsConnecting(false);
         setConnectedChurch(churchData);
+
+        // Determine connection mode from response or churchData
+        if (response?.relay) {
+            setConnectionMode('relay');
+        } else if (response?.remote) {
+            setConnectionMode('remote');
+        } else {
+            setConnectionMode('local');
+        }
         // Only include cameras that have a real IP configured
         const validCameras = (churchData.cameras || []).filter(c =>
             c.ip && c.ip.trim() !== '' && c.ip.trim() !== '0.0.0.0'
@@ -305,6 +318,7 @@ function App() {
         setFaderValues({});
         setDeviceStatus({ mixer: null, atem: {}, cameras: {} });
         setStoredSceneIds([]);
+        setConnectionMode('local');
         setStatus('Ready');
         toast.info('Disconnected', name ? `Disconnected from ${name}` : 'Disconnected');
     };
@@ -352,67 +366,83 @@ function App() {
     };
 
     const handleStoreScene = async (sceneId) => {
-        // Capture current fader values from lifted state
-        const faders = {};
-        configuredChannels.selectedChannels.forEach(ch => {
-            if (faderValues[ch] !== undefined) {
-                faders[ch] = faderValues[ch];
+        setSceneLoading({ type: 'store', id: sceneId });
+        try {
+            // Capture current fader values from lifted state
+            const faders = {};
+            configuredChannels.selectedChannels.forEach(ch => {
+                if (faderValues[ch] !== undefined) {
+                    faders[ch] = faderValues[ch];
+                }
+            });
+
+            // Capture current ATEM state from backend
+            let atemSnapshot = null;
+            if (connectedChurch?.atem_ip) {
+                const atemId = connectedChurch.atem_id || 'atem1';
+                const resp = await handleCommand('QUERY_ATEM_STATE', { atem_id: atemId });
+                if (resp?.status === 'ok' && resp.atem_state?.mes) {
+                    const me0 = resp.atem_state.mes['0'];
+                    atemSnapshot = {
+                        atem_id: atemId,
+                        program: me0?.program,
+                        preview: me0?.preview,
+                        me: 0
+                    };
+                }
             }
-        });
 
-        // Capture current ATEM state from backend
-        let atemSnapshot = null;
-        if (connectedChurch?.atem_ip) {
-            const atemId = connectedChurch.atem_id || 'atem1';
-            const resp = await handleCommand('QUERY_ATEM_STATE', { atem_id: atemId });
-            if (resp?.status === 'ok' && resp.atem_state?.mes) {
-                const me0 = resp.atem_state.mes['0'];
-                atemSnapshot = {
-                    atem_id: atemId,
-                    program: me0?.program,
-                    preview: me0?.preview,
-                    me: 0
-                };
+            // Capture PTZ: which camera is selected
+            const ptz = selectedCamera ? { selected_camera: selectedCamera } : null;
+
+            const sceneData = {
+                faders,
+                mixer_type: connectedChurch?.mixer_type || 'behringer',
+                atem: atemSnapshot,
+                ptz,
+                afv: audioFollowsVideo
+            };
+
+            const resp = await handleCommand('STORE_SCENE', {
+                scene_id: sceneId,
+                name: `Scene ${sceneId}`,
+                scene_data: sceneData,
+                project_name: connectedChurch?.name || ''
+            });
+            if (resp?.status === 'ok') {
+                setStoredSceneIds(prev => prev.includes(sceneId) ? prev : [...prev, sceneId]);
+                toast.success('Scene Stored', `Scene ${sceneId} saved`);
+            } else {
+                toast.error('Store Failed', resp?.message || 'Could not store scene');
             }
-        }
-
-        // Capture PTZ: which camera is selected
-        const ptz = selectedCamera ? { selected_camera: selectedCamera } : null;
-
-        const sceneData = {
-            faders,
-            mixer_type: connectedChurch?.mixer_type || 'behringer',
-            atem: atemSnapshot,
-            ptz,
-            afv: audioFollowsVideo
-        };
-
-        const resp = await handleCommand('STORE_SCENE', {
-            scene_id: sceneId,
-            name: `Scene ${sceneId}`,
-            scene_data: sceneData,
-            project_name: connectedChurch?.name || ''
-        });
-        if (resp?.status === 'ok') {
-            setStoredSceneIds(prev => prev.includes(sceneId) ? prev : [...prev, sceneId]);
+        } finally {
+            setSceneLoading(null);
         }
     };
 
     const handleRecallScene = async (sceneId) => {
-        const resp = await handleCommand('RECALL_SCENE', { scene_id: sceneId, project_name: connectedChurch?.name || '' });
-        // Restore frontend-only state from scene data
-        if (resp?.status === 'ok' && resp.scene_data) {
-            const sd = resp.scene_data;
-            if (sd.ptz?.selected_camera) {
-                setSelectedCamera(sd.ptz.selected_camera);
+        setSceneLoading({ type: 'recall', id: sceneId });
+        try {
+            const resp = await handleCommand('RECALL_SCENE', { scene_id: sceneId, project_name: connectedChurch?.name || '' });
+            // Restore frontend-only state from scene data
+            if (resp?.status === 'ok' && resp.scene_data) {
+                const sd = resp.scene_data;
+                if (sd.ptz?.selected_camera) {
+                    setSelectedCamera(sd.ptz.selected_camera);
+                }
+                if (sd.afv !== undefined) {
+                    setAudioFollowsVideo(sd.afv);
+                }
+                // Update fader values to match recalled scene
+                if (sd.faders) {
+                    setFaderValues(prev => ({ ...prev, ...sd.faders }));
+                }
+                toast.success('Scene Recalled', `Scene ${sceneId} loaded`);
+            } else {
+                toast.error('Recall Failed', resp?.message || 'Could not recall scene');
             }
-            if (sd.afv !== undefined) {
-                setAudioFollowsVideo(sd.afv);
-            }
-            // Update fader values to match recalled scene
-            if (sd.faders) {
-                setFaderValues(prev => ({ ...prev, ...sd.faders }));
-            }
+        } finally {
+            setSceneLoading(null);
         }
     };
 
@@ -689,7 +719,9 @@ function App() {
                     {connectedChurch ? (
                         <>
                             <div className="connection-info">
-                                <span className="connected-badge">● Connected</span>
+                                <span className={`connected-badge mode-${connectionMode}`}>
+                                    ● {connectionMode === 'relay' ? 'Cloud' : connectionMode === 'remote' ? 'Bridge' : 'Local'}
+                                </span>
                                 <span className="church-name">{connectedChurch.name}</span>
                             </div>
                             <button className={`btn-save-project ${saveFlash ? 'saved' : ''}`} onClick={handleSaveProject}>
@@ -700,8 +732,8 @@ function App() {
                             </button>
                         </>
                     ) : (
-                        <button className="btn-connect" onClick={() => setIsModalOpen(true)}>
-                            Connect
+                        <button className="btn-connect" onClick={() => setIsModalOpen(true)} disabled={isConnecting}>
+                            {isConnecting ? 'Connecting...' : 'Connect'}
                         </button>
                     )}
                     {connectedChurch && (
@@ -897,7 +929,7 @@ function App() {
 
                         <section className="scene-section">
                             {connectedChurch ? (
-                                <SceneRecall onRecall={handleRecallScene} onStore={handleStoreScene} storedSceneIds={storedSceneIds} />
+                                <SceneRecall onRecall={handleRecallScene} onStore={handleStoreScene} storedSceneIds={storedSceneIds} sceneLoading={sceneLoading} />
                             ) : (
                                 <div className="empty-state">
                                     <div className="empty-title">Scenes unavailable</div>
@@ -913,6 +945,7 @@ function App() {
                 isOpen={isModalOpen}
                 onClose={() => setIsModalOpen(false)}
                 onConnect={handleConnect}
+                onConnecting={() => setIsConnecting(true)}
                 isConnected={!!connectedChurch}
             />
             {connectedChurch && (

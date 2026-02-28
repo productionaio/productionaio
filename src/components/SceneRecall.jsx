@@ -1,14 +1,14 @@
-function SceneRecall({ onRecall, onStore, storedSceneIds }) {
+function SceneRecall({ onRecall, onStore, storedSceneIds, sceneLoading }) {
     const sceneSlots = [1, 2, 3, 4, 5, 6, 7, 8];
 
     const handleRecall = (sceneId) => {
-        if (storedSceneIds?.includes(sceneId) && onRecall) {
+        if (storedSceneIds?.includes(sceneId) && onRecall && !sceneLoading) {
             onRecall(sceneId);
         }
     };
 
     const handleStore = (sceneId) => {
-        if (onStore) {
+        if (onStore && !sceneLoading) {
             onStore(sceneId);
         }
     };
@@ -21,23 +21,27 @@ function SceneRecall({ onRecall, onStore, storedSceneIds }) {
             <div className="scene-grid">
                 {sceneSlots.map((id) => {
                     const isStored = storedSceneIds?.includes(id);
+                    const isRecalling = sceneLoading?.type === 'recall' && sceneLoading?.id === id;
+                    const isStoring = sceneLoading?.type === 'store' && sceneLoading?.id === id;
+                    const isBusy = !!sceneLoading;
                     return (
-                        <div key={id} className="scene-item">
+                        <div key={id} className={`scene-item ${isRecalling ? 'recalling' : ''} ${isStoring ? 'storing' : ''}`}>
                             <button
-                                className={`scene-recall-btn ${isStored ? 'stored' : 'empty'}`}
+                                className={`scene-recall-btn ${isStored ? 'stored' : 'empty'} ${isRecalling ? 'loading' : ''}`}
                                 onClick={() => handleRecall(id)}
-                                disabled={!isStored}
-                                title={isStored ? `Recall Scene ${id}` : 'No scene stored'}
+                                disabled={!isStored || isBusy}
+                                title={isRecalling ? 'Recalling...' : isStored ? `Recall Scene ${id}` : 'No scene stored'}
                             >
-                                {id}
+                                {isRecalling ? '...' : id}
                             </button>
                             <div className="scene-name">Scene {id}</div>
                             <button
-                                className="scene-store-btn"
+                                className={`scene-store-btn ${isStoring ? 'loading' : ''}`}
                                 onClick={() => handleStore(id)}
-                                title={`Store current state as Scene ${id}`}
+                                disabled={isBusy}
+                                title={isStoring ? 'Storing...' : `Store current state as Scene ${id}`}
                             >
-                                Store
+                                {isStoring ? '...' : 'Store'}
                             </button>
                         </div>
                     );

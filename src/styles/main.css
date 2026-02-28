@@ -1756,3 +1756,37 @@ select option { background: var(--void); color: var(--text); }
 .toast-dismiss:hover {
   color: var(--text-muted);
 }
+
+/* ── Connection Mode Badge ─────────────────────────────────── */
+
+.connected-badge.mode-local {
+  color: #4ade80; /* green */
+}
+
+.connected-badge.mode-remote {
+  color: #60a5fa; /* blue */
+}
+
+.connected-badge.mode-relay {
+  color: #c084fc; /* purple */
+}
+
+/* ── Scene Loading States ──────────────────────────────────── */
+
+.scene-item.recalling .scene-recall-btn.loading,
+.scene-item.storing .scene-store-btn.loading {
+  opacity: 0.6;
+  pointer-events: none;
+  animation: scene-pulse 0.8s ease-in-out infinite;
+}
+
+@keyframes scene-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 0.8; }
+}
+
+/* Connect button loading state */
+.btn-connect:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
