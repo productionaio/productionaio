@@ -357,7 +357,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
 
     const handleSave = async () => {
         if (!formData.name) {
-            alert('Please enter a project name before saving.');
+            toast.warning('Missing Name', 'Enter a project name before saving');
             return;
         }
         setLoading(true);
@@ -372,12 +372,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
             });
             if (response.status === 'ok') {
                 await loadProfiles();
+                toast.success('Saved', `${formData.name} saved`);
             } else {
-                alert('Failed to save: ' + (response.message || 'Unknown error'));
+                toast.error('Save Failed', response.message || 'Could not save the project');
             }
         } catch (error) {
-            const msg = error?.message || (typeof error === 'string' ? error : JSON.stringify(error));
-            alert('Failed to save: ' + msg);
+            toast.error('Save Failed', 'Could not communicate with the backend');
         } finally {
             setLoading(false);
         }
@@ -416,7 +416,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                         if (onConnect) onConnect(connectionData, response);
                         onClose();
                     } else {
-                        alert('Remote connection failed: ' + (response.message || 'Unknown error'));
+                        toast.error('Connection Failed', response.message || 'Could not connect to the remote bridge');
                     }
                 } else {
                     setJoinError(relayResp.message || 'Invalid join code or bridge offline');
@@ -425,7 +425,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
             } else if (connectionMode === 'remote') {
                 // Connect via direct WebSocket bridge
                 if (!bridgeUrl) {
-                    alert('Please enter the bridge URL.');
+                    toast.warning('Missing URL', 'Enter the bridge URL to connect');
                     setLoading(false);
                     return;
                 }
@@ -449,10 +449,10 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                         if (onConnect) onConnect(connectionData, response);
                         onClose();
                     } else {
-                        alert('Remote connection failed: ' + (response.message || 'Unknown error'));
+                        toast.error('Connection Failed', response.message || 'Could not connect to the remote bridge');
                     }
                 } else {
-                    alert('Bridge connection failed: ' + (bridgeResp.message || 'Unknown error'));
+                    toast.error('Bridge Unreachable', bridgeResp.message || 'Could not reach the bridge server');
                 }
             } else {
                 // Local connection (original flow)
@@ -467,17 +467,16 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, isConnected }) {
                 if (response.status === 'ok') {
                     if (response.mixer_connected === false) {
                         const proto = MIXER_DEFAULTS[formData.mixer_type]?.protocol || 'unknown';
-                        alert(`Warning: Mixer did not respond at ${formData.mixer_ip}:${formData.mixer_port} (${proto}).\nThe app will connect anyway — check your mixer IP/port.`);
+                        toast.warning('Mixer Not Responding', `No response at ${formData.mixer_ip}:${formData.mixer_port} (${proto}). Check your mixer IP and port.`);
                     }
                     if (onConnect) onConnect(connectionData, response);
                     onClose();
                 } else {
-                    alert('Connection failed: ' + (response.message || 'Unknown error'));
+                    toast.error('Connection Failed', response.message || 'Could not connect to the hardware');
                 }
             }
         } catch (error) {
-            const msg = error?.message || (typeof error === 'string' ? error : JSON.stringify(error));
-            alert('Connection error: ' + msg);
+            toast.error('Connection Error', 'Could not communicate with the backend');
         } finally {
             setLoading(false);
         }

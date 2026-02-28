@@ -125,17 +125,19 @@ function App() {
 
     const handleCommand = async (type, data) => {
         try {
-            setStatus('Sending command...');
             const response = await ipcRenderer.invoke('send-command', { type, data });
             if (response.status === 'ok') {
-                setStatus(`OK: ${response.message || 'Command sent'}`);
                 return response;
             } else {
-                setStatus(`Error: ${response.message}`);
+                // Only toast for user-initiated commands, not background polls
+                const silentCommands = ['QUERY_ATEM_STATE', 'QUERY_DEVICE_STATUS', 'PING_DEVICES', 'QUERY_MIXER_CHANNELS'];
+                if (!silentCommands.includes(type)) {
+                    toast.error('Command Failed', response.message || 'An unexpected error occurred');
+                }
                 return response;
             }
         } catch (error) {
-            setStatus(`Error: ${error.message}`);
+            toast.error('Command Failed', 'Could not communicate with the backend');
             return { status: 'error', message: error.message };
         }
     };
@@ -169,7 +171,8 @@ function App() {
                 channelNames: demoNames
             });
             setFaderValues(demoFaders);
-            setStatus('Demo Mode — Virtual Soundcheck');
+            setStatus('Demo Mode');
+            toast.info('Demo Mode', 'Virtual soundcheck active — all hardware simulated');
 
             // Try to get live sim data from backend (non-blocking)
             handleCommand('QUERY_MIXER_CHANNELS', {
@@ -252,6 +255,7 @@ function App() {
         }).catch(() => {});
 
         setStatus(`Connected to ${churchData.name}`);
+        toast.success('Connected', `Connected to ${churchData.name}`);
     };
 
     const handleChannelsConfigured = (config) => {
@@ -283,16 +287,17 @@ function App() {
             if (response.status === 'ok') {
                 setSaveFlash(true);
                 setTimeout(() => setSaveFlash(false), 1500);
-                setStatus('Project saved');
+                toast.success('Saved', `${connectedChurch.name} project saved`);
             } else {
-                setStatus(`Save failed: ${response.message}`);
+                toast.error('Save Failed', response.message || 'Could not save the project');
             }
         } catch (error) {
-            setStatus(`Save error: ${error.message}`);
+            toast.error('Save Failed', 'Could not communicate with the backend');
         }
     };
 
     const handleDisconnect = async () => {
+        const name = connectedChurch?.name;
         await handleCommand('DISCONNECT_CHURCH', {});
         setConnectedChurch(null);
         setCameras([]);
@@ -300,7 +305,8 @@ function App() {
         setFaderValues({});
         setDeviceStatus({ mixer: null, atem: {}, cameras: {} });
         setStoredSceneIds([]);
-        setStatus('Disconnected');
+        setStatus('Ready');
+        toast.info('Disconnected', name ? `Disconnected from ${name}` : 'Disconnected');
     };
 
     const handlePTZMove = (cameraId, moveData) => {
@@ -456,9 +462,9 @@ function App() {
                 if (statusData.device === 'mixer') {
                     setDeviceStatus(prev => ({ ...prev, mixer: statusData }));
                     if (statusData.status === 'reconnecting') {
-                        setStatus(`Mixer reconnecting: ${statusData.message || '...'}`);
+                        toast.warning('Mixer Reconnecting', statusData.message || 'Attempting to reconnect...');
                     } else if (statusData.status === 'connected' && statusData.message) {
-                        setStatus(statusData.message);
+                        toast.success('Mixer Connected', statusData.message);
                     }
                 }
             }
@@ -910,13 +916,14 @@ function App() {
                 isConnected={!!connectedChurch}
             />
             {connectedChurch && (
-                <MixerConfigurer 
-                    isOpen={isMixerConfigOpen} 
+                <MixerConfigurer
+                    isOpen={isMixerConfigOpen}
                     onClose={() => setIsMixerConfigOpen(false)}
                     mixerType={connectedChurch.mixer_type || 'behringer'}
                     onChannelsConfigured={handleChannelsConfigured}
                 />
             )}
+            <ToastContainer />
         </div>
     );
 }

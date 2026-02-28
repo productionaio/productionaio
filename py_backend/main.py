@@ -25,7 +25,7 @@ except ImportError as e:
     sys.exit(1)
 
 try:
-    from modules.osc_client import send_osc_message, initialize_osc_connection, disconnect_osc, query_all_channels
+    from modules.osc_client import send_osc_message, send_osc_mute, initialize_osc_connection, disconnect_osc, query_all_channels
     from modules.osc_server import start_osc_meter_server, stop_osc_meter_server
     from modules.sq_client import initialize_sq_connection, disconnect_sq, send_fader as sq_send_fader, send_mute as sq_send_mute, query_channels as sq_query_channels, get_status as sq_get_status
     from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status
@@ -113,12 +113,11 @@ def dispatch_command(cmd_type, data):
         if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
             success = sq_send_mute(channel, muted)
         else:
-            # OSC mute not yet implemented for Behringer/Yamaha
-            success = False
-            print(f"  ⚠️  OSC mute not implemented for {mixer_type}")
+            success = send_osc_mute(channel, muted, mixer_type)
 
         response["message"] = f"Channel {channel} {'muted' if muted else 'unmuted'}"
         response["success"] = success
+        publish_event("MUTE_CHANGE", {"ch": channel, "muted": muted})
 
     elif cmd_type == 'PTZ_MOVE':
         camera_id = data.get('camera_id', 'default')

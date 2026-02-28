@@ -180,7 +180,7 @@ Single-operator, single-venue, all hardware on the same LAN.
 - [x] go2rtc auto-download for WebRTC streaming
 - [ ] **DeckLink hardware testing** — Validate ffmpeg capture pipeline with real DeckLink Duo 2
 - [ ] **PTZ preset thumbnails** — Capture snapshot from DeckLink ISO feed when saving a preset
-- [ ] **Audio-follows-video** — Auto-mute/unmute mixer channels based on which camera is on program
+- [x] **Audio-follows-video** — Auto-mute/unmute mixer channels based on which camera is on program
 - [ ] **Scene snapshots** — Include PTZ positions in scene store/recall
 - [ ] **SQ MIDI feedback** — Guide user to enable MIDI feedback on SQ
 

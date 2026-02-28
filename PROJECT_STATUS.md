@@ -1,7 +1,7 @@
 # ProductionAIO — Project Status
 
 > Last updated: 2026-02-26
-> Branch: `ai-agent-branch` → push to `origin/claude/complete-todos-SrDfw`
+> Branch: `main` (merged from `claude/complete-todos-SrDfw`)
 
 ---
 
@@ -38,6 +38,8 @@
 - [x] VPS deployed: Hetzner CPX11, SSL via certbot, systemd service
 - [x] Deploy workflow: `bash relay/deploy.sh` (SCP + restart)
 - [x] Deployment docs: WORKFLOW.md, VPS-DEPLOY-SOP.md
+- [x] Toast notification system (replaced all `alert()` calls, user-friendly error messages)
+- [x] OSC mute support for Behringer/Yamaha (`send_osc_mute()` in osc_client.py)
 
 ---
 
@@ -45,7 +47,10 @@
 
 ### Phase 2 — Remote Access (remaining)
 - [ ] **Web-based operator client** — lightweight HTML/JS control surface served from productionaio.com so operators don't need the Electron app. Faders, PTZ, scenes. Connect via join code.
-- [ ] **OSC mute support** — Behringer/Yamaha mute toggle (currently only SQ supports mute)
+- [x] **OSC mute support** — Behringer X32/M32 (`/ch/XX/mix/on`) and Yamaha QL/CL/TF (`/ch/XX/on`) mute toggle via OSC. Sim mode supported.
+- [x] **Toast notification system** — Replaced all browser `alert()` calls and raw `error.message` exposure with styled toast notifications (success/error/warning/info). Global `toast.*` API available to all components.
+- [ ] **Client setup wizard** — Guided onboarding: configure hardware, test connections, enable bridge, auto-register with relay.
+- [ ] **Client setup delegation** — Generate time-limited setup token for operator to configure client hardware remotely.
 - [ ] **Deploy pipeline polish** — test `relay/deploy.sh` from dev machine (needs SSH key to VPS)
 
 ### Phase 3 — AI Agent

@@ -133,6 +133,59 @@ def send_osc_message(channel, value, mixer_type='behringer'):
         print(f"  ❌ OSC Error: {e}")
         return False
 
+def send_osc_mute(channel, muted, mixer_type='behringer'):
+    """Send mute/unmute command to a Behringer or Yamaha mixer via OSC.
+
+    Args:
+        channel (int): Channel number (1-based)
+        muted (bool): True to mute, False to unmute
+        mixer_type (str): 'behringer' or 'yamaha'
+
+    Returns:
+        bool: True if command was sent successfully
+    """
+    global _osc_client, _mixer_ip, _is_sim
+
+    if _osc_client is None:
+        print(f"  ⚠️  OSC: Not connected. Channel {channel} mute -> {muted} (dropped)")
+        return False
+
+    if _is_sim:
+        state = 'MUTE' if muted else 'UNMUTE'
+        ch_name = _SIM_CHANNEL_NAMES.get(channel, f'Ch {channel}')
+        print(f"  📻 OSC [SIM]: {ch_name} (Ch {channel}) -> {state}")
+        return True
+
+    try:
+        mt = (mixer_type or 'behringer').lower()
+
+        if mt == 'behringer':
+            # Behringer X32/M32: /ch/XX/mix/on  — 0 = mute, 1 = unmute (ON = not-muted)
+            osc_path = f"/ch/{channel:02d}/mix/on"
+            osc_value = 0 if muted else 1
+            _osc_client.send_message(osc_path, osc_value)
+
+        elif mt == 'yamaha':
+            # Yamaha QL/CL/TF: /ch/XX/on  — 0 = mute, 1 = unmute
+            osc_path = f"/ch/{channel:02d}/on"
+            osc_value = 0 if muted else 1
+            _osc_client.send_message(osc_path, osc_value)
+
+        else:
+            # Generic fallback
+            osc_path = f"/ch/{channel}/mix/on"
+            osc_value = 0 if muted else 1
+            _osc_client.send_message(osc_path, osc_value)
+
+        state = 'MUTED' if muted else 'UNMUTED'
+        print(f"  📻 OSC: {_mixer_ip} Channel {channel} -> {state} [{osc_path} = {osc_value}]")
+        return True
+
+    except Exception as e:
+        print(f"  ❌ OSC Mute Error: {e}")
+        return False
+
+
 def _send_osc_request(address: str):
     """Send a best-effort OSC "query" (empty-args message).
 
