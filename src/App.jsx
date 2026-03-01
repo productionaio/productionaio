@@ -279,36 +279,11 @@ function App() {
         setStatus(`Connected to ${churchData.name}`);
         toast.success('Connected', `Connected to ${churchData.name}`);
 
-        // Auto-register with relay bridge for remote access (client mode only)
+        // Re-register relay bridge with project name (if relay not already connected)
         if (appRole === 'client' && connectionMode !== 'relay') {
-            handleCommand('START_RELAY_BRIDGE', {
-                relay_url: 'wss://bridge.productionaio.com/bridge',
-                relay_token: '',
-                bridge_name: churchData.name || 'ProductionAIO',
-                metadata: { connected_devices: true },
-            }).then(() => {
-                // Poll for join code after a short delay for registration
-                setTimeout(async () => {
-                    try {
-                        const codeResp = await handleCommand('GET_JOIN_CODE', {});
-                        if (codeResp.status === 'ok' && codeResp.join_code) {
-                            setBridgeStatus({
-                                relay: { connected: true, join_code: codeResp.join_code }
-                            });
-                        } else {
-                            // Retry once more
-                            setTimeout(async () => {
-                                const retry = await handleCommand('GET_JOIN_CODE', {});
-                                if (retry.status === 'ok' && retry.join_code) {
-                                    setBridgeStatus({
-                                        relay: { connected: true, join_code: retry.join_code }
-                                    });
-                                }
-                            }, 3000);
-                        }
-                    } catch (e) { /* best effort */ }
-                }, 2000);
-            }).catch(() => { /* best effort — relay is optional */ });
+            if (!bridgeStatus?.relay?.connected) {
+                startRelayBridge(churchData.name || 'ProductionAIO');
+            }
         }
     };
 
@@ -353,8 +328,7 @@ function App() {
     const handleDisconnect = async () => {
         const name = connectedChurch?.name;
         await handleCommand('DISCONNECT_CHURCH', {});
-        // Stop relay bridge if running
-        handleCommand('STOP_RELAY_BRIDGE', {}).catch(() => {});
+        // Keep relay bridge running — join code stays available across project switches
         setConnectedChurch(null);
         setCameras([]);
         setSelectedCamera(null);
@@ -362,7 +336,6 @@ function App() {
         setDeviceStatus({ mixer: null, atem: {}, cameras: {} });
         setStoredSceneIds([]);
         setConnectionMode('local');
-        setBridgeStatus(null);
         setStatus('Ready');
         setCurrentView('dashboard');
         refreshProfiles();
@@ -793,6 +766,34 @@ function App() {
         };
     }, [isModalOpen, connectedChurch, selectedCamera]);
 
+    // Start relay bridge and poll for join code (client mode)
+    const startRelayBridge = React.useCallback(async (bridgeName) => {
+        try {
+            await handleCommand('START_RELAY_BRIDGE', {
+                relay_url: 'wss://bridge.productionaio.com/bridge',
+                relay_token: '',
+                bridge_name: bridgeName || 'ProductionAIO',
+                metadata: {},
+            });
+            // Poll for join code with retries
+            const pollJoinCode = async (retries) => {
+                try {
+                    const resp = await handleCommand('GET_JOIN_CODE', {});
+                    if (resp.status === 'ok' && resp.join_code) {
+                        setBridgeStatus({
+                            relay: { connected: true, join_code: resp.join_code }
+                        });
+                        return;
+                    }
+                } catch (e) { /* ignore */ }
+                if (retries > 0) {
+                    setTimeout(() => pollJoinCode(retries - 1), 2000);
+                }
+            };
+            setTimeout(() => pollJoinCode(3), 2000);
+        } catch (e) { /* relay is optional */ }
+    }, []);
+
     // Startup: load profiles + role, decide initial view
     React.useEffect(() => {
         const startup = async () => {
@@ -813,6 +814,12 @@ function App() {
                     if (!role) {
                         setCurrentView('role-select');
                         return;
+                    }
+
+                    // Client: start relay bridge immediately for join code
+                    if (role === 'client') {
+                        const name = lastProfile || loadedProfiles[0]?.name || 'ProductionAIO';
+                        startRelayBridge(name);
                     }
 
                     // Auto-connect to last profile if it exists
@@ -909,6 +916,10 @@ function App() {
             await handleCommand('SET_APP_CONFIG', { role });
         } catch (e) {
             // Best effort
+        }
+        // Client: start relay bridge immediately for join code
+        if (role === 'client') {
+            startRelayBridge('ProductionAIO');
         }
         setCurrentView('dashboard');
     };
