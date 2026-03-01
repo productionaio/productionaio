@@ -2,7 +2,7 @@
 /**
  * ProductionAIO Relay Server
  *
- * Runs on the VPS at productionaio.com. Bridges connect outbound from the
+ * Runs on the VPS at bridge.productionaio.com. Bridges connect outbound from the
  * church network, and operators connect outbound from anywhere — the relay
  * routes commands and real-time events between them.
  *

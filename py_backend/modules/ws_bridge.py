@@ -6,7 +6,7 @@ Supports two modes:
    Electron clients on a local port. Good for LAN or when port-forwarding.
 
 2. **Relay mode** (--relay-url): Connects outbound to the ProductionAIO relay
-   server at productionaio.com. No port-forwarding needed — the bridge
+   server at bridge.productionaio.com. No port-forwarding needed — the bridge
    registers itself and the relay routes operator commands to it.
 
 Architecture:
@@ -25,7 +25,7 @@ Usage:
 
     # Relay mode
     start_relay_client(dispatch_fn=dispatch_command,
-                       relay_url="wss://productionaio.com/bridge",
+                       relay_url="wss://bridge.productionaio.com/bridge",
                        relay_token="...", bridge_name="Grace Church")
 """
 
@@ -259,7 +259,7 @@ def start_relay_client(dispatch_fn: Callable, relay_url: str,
 
     Args:
         dispatch_fn: The command dispatcher
-        relay_url: WebSocket URL of the relay server (e.g. wss://productionaio.com/bridge)
+        relay_url: WebSocket URL of the relay server (e.g. wss://bridge.productionaio.com/bridge)
         relay_token: Authentication token (matches RELAY_SECRET on the relay)
         bridge_name: Human-readable name for this bridge
         metadata: Optional dict of extra info (version, connected devices, etc.)

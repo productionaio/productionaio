@@ -124,10 +124,15 @@ function App() {
     const [connectionMode, setConnectionMode] = React.useState('local'); // 'local' | 'remote' | 'relay'
     const [isConnecting, setIsConnecting] = React.useState(false);
     const [sceneLoading, setSceneLoading] = React.useState(null); // null | { type: 'store'|'recall', id }
-    const [showSetupWizard, setShowSetupWizard] = React.useState(false);
-    const [showFirstTimeChoice, setShowFirstTimeChoice] = React.useState(false);
-    const [remoteHelpJoinCode, setRemoteHelpJoinCode] = React.useState(null); // null or string join code
-    const [remoteHelpConnecting, setRemoteHelpConnecting] = React.useState(false);
+
+    // View state machine: 'loading' | 'role-select' | 'dashboard' | 'control'
+    const [currentView, setCurrentView] = React.useState('loading');
+    const [appRole, setAppRole] = React.useState(null); // 'client' | 'operator' | null
+    const [profiles, setProfiles] = React.useState([]);
+    const [lastConnectedProfile, setLastConnectedProfile] = React.useState(null);
+    const [showWizard, setShowWizard] = React.useState(false);
+    const [bridgeStatus, setBridgeStatus] = React.useState(null);
+
     const KNOBS_PER_PAGE = 8;
 
     const handleCommand = async (type, data) => {
@@ -324,6 +329,8 @@ function App() {
         setStoredSceneIds([]);
         setConnectionMode('local');
         setStatus('Ready');
+        setCurrentView('dashboard');
+        refreshProfiles();
         toast.info('Disconnected', name ? `Disconnected from ${name}` : 'Disconnected');
     };
 
@@ -522,10 +529,14 @@ function App() {
                     setIsModalOpen(true);
                     break;
                 case 'new-project':
-                    setShowSetupWizard(true);
+                    setShowWizard(true);
                     break;
                 case 'disconnect':
                     if (connectedChurch) handleDisconnect();
+                    break;
+                case 'dashboard':
+                    if (connectedChurch) handleDisconnect();
+                    else setCurrentView('dashboard');
                     break;
             }
         };
@@ -747,27 +758,69 @@ function App() {
         };
     }, [isModalOpen, connectedChurch, selectedCamera]);
 
-    // First-time detection: if no profiles exist, show the choice screen
+    // Startup: load profiles + role, decide initial view
     React.useEffect(() => {
-        const checkFirstTime = async () => {
+        const startup = async () => {
             try {
                 const response = await ipcRenderer.invoke('send-command', {
                     type: 'LOAD_PROFILES', data: {}
                 });
-                if (response.status === 'ok' && (!response.profiles || response.profiles.length === 0)) {
-                    setShowFirstTimeChoice(true);
+                if (response.status === 'ok') {
+                    const loadedProfiles = response.profiles || [];
+                    const role = response.role || null;
+                    const lastProfile = response.last_connected_profile || null;
+
+                    setProfiles(loadedProfiles);
+                    setAppRole(role);
+                    setLastConnectedProfile(lastProfile);
+
+                    // First time — no role set
+                    if (!role) {
+                        setCurrentView('role-select');
+                        return;
+                    }
+
+                    // Auto-connect to last profile if it exists
+                    if (lastProfile && loadedProfiles.length > 0) {
+                        const matchingProfile = loadedProfiles.find(p => p.name === lastProfile);
+                        if (matchingProfile) {
+                            setIsConnecting(true);
+                            setCurrentView('control');
+                            try {
+                                const connectResp = await ipcRenderer.invoke('send-command', {
+                                    type: 'CONNECT_CHURCH', data: matchingProfile
+                                });
+                                if (connectResp.status === 'ok') {
+                                    handleConnect(matchingProfile, connectResp);
+                                } else {
+                                    // Auto-connect failed, go to dashboard
+                                    setIsConnecting(false);
+                                    setCurrentView('dashboard');
+                                }
+                            } catch (e) {
+                                setIsConnecting(false);
+                                setCurrentView('dashboard');
+                            }
+                            return;
+                        }
+                    }
+
+                    // Role set but no last profile — show dashboard
+                    setCurrentView('dashboard');
                 }
             } catch (e) {
-                // Backend not ready yet, will check later when user connects
+                // Backend not ready yet — retry after short delay
+                setTimeout(() => {
+                    setCurrentView('dashboard');
+                }, 2000);
             }
         };
-        checkFirstTime();
+        startup();
     }, []);
 
     // Setup wizard completion handler
     const handleWizardComplete = async (profileData) => {
-        setShowSetupWizard(false);
-        setShowFirstTimeChoice(false);
+        setShowWizard(false);
 
         // Save the profile
         try {
@@ -779,78 +832,212 @@ function App() {
 
         // Connect with the new profile
         setIsConnecting(true);
+        setCurrentView('control');
         try {
             const response = await handleCommand('CONNECT_CHURCH', profileData);
             if (response.status === 'ok') {
                 handleConnect(profileData, response);
                 toast.success('Connected', `Connected to ${profileData.name}`);
+            } else {
+                setIsConnecting(false);
+                setCurrentView('dashboard');
             }
         } catch (e) {
             setIsConnecting(false);
+            setCurrentView('dashboard');
             toast.error('Connection Failed', 'Could not connect to devices');
         }
+
+        // Refresh profiles list
+        refreshProfiles();
     };
 
-    // Remote Help: phone home to get a join code
-    const startRemoteHelp = async () => {
-        setRemoteHelpConnecting(true);
+    // Refresh profiles from backend
+    const refreshProfiles = async () => {
         try {
-            const response = await handleCommand('START_RELAY_BRIDGE', {
-                relay_url: 'wss://productionaio.com/bridge',
-                relay_token: 'changeme',  // TODO: production token
-                bridge_name: 'New Setup',
-                metadata: { setup_mode: true },
+            const response = await ipcRenderer.invoke('send-command', {
+                type: 'LOAD_PROFILES', data: {}
             });
-
             if (response.status === 'ok') {
-                // Wait a moment for registration, then fetch join code
-                setTimeout(async () => {
-                    try {
-                        const codeResponse = await handleCommand('GET_JOIN_CODE', {});
-                        if (codeResponse.status === 'ok' && codeResponse.join_code) {
-                            setRemoteHelpJoinCode(codeResponse.join_code);
-                            setShowFirstTimeChoice(false);
-                        } else {
-                            // Retry after another second
-                            setTimeout(async () => {
-                                const retry = await handleCommand('GET_JOIN_CODE', {});
-                                if (retry.status === 'ok' && retry.join_code) {
-                                    setRemoteHelpJoinCode(retry.join_code);
-                                    setShowFirstTimeChoice(false);
-                                } else {
-                                    toast.error('Connection Failed', 'Could not get join code from relay');
-                                    setRemoteHelpConnecting(false);
-                                }
-                            }, 2000);
-                        }
-                    } catch (e) {
-                        toast.error('Connection Failed', 'Could not retrieve join code');
-                        setRemoteHelpConnecting(false);
-                    }
-                }, 2000);
-            } else {
-                toast.error('Relay Failed', response.message || 'Could not connect to relay');
-                setRemoteHelpConnecting(false);
+                setProfiles(response.profiles || []);
+                setLastConnectedProfile(response.last_connected_profile || null);
             }
-        } catch (e) {
-            toast.error('Relay Error', e.message || 'Could not start relay bridge');
-            setRemoteHelpConnecting(false);
-        }
-    };
-
-    const cancelRemoteHelp = async () => {
-        setRemoteHelpJoinCode(null);
-        setRemoteHelpConnecting(false);
-        setShowFirstTimeChoice(true);
-        try {
-            await handleCommand('STOP_RELAY_BRIDGE', {});
         } catch (e) {
             // Best effort
         }
     };
 
+    // Role selection handler
+    const handleRoleSelect = async (role) => {
+        setAppRole(role);
+        try {
+            await handleCommand('SET_APP_CONFIG', { role });
+        } catch (e) {
+            // Best effort
+        }
+        setCurrentView('dashboard');
+    };
+
+    // Change role (from dashboard header)
+    const handleChangeRole = async () => {
+        setCurrentView('role-select');
+    };
+
+    // Dashboard: select/connect to a profile
+    const handleSelectProfile = async (profile) => {
+        setIsConnecting(true);
+        setCurrentView('control');
+        try {
+            const response = await handleCommand('CONNECT_CHURCH', profile);
+            if (response.status === 'ok') {
+                handleConnect(profile, response);
+            } else {
+                setIsConnecting(false);
+                setCurrentView('dashboard');
+                toast.error('Connection Failed', response.message || 'Could not connect');
+            }
+        } catch (e) {
+            setIsConnecting(false);
+            setCurrentView('dashboard');
+            toast.error('Connection Failed', 'Could not communicate with backend');
+        }
+    };
+
+    // Dashboard: delete a profile
+    const handleDeleteProfile = async (profileName) => {
+        try {
+            await handleCommand('DELETE_PROFILE', { name: profileName });
+            toast.success('Deleted', `${profileName} removed`);
+            refreshProfiles();
+        } catch (e) {
+            toast.error('Delete Failed', 'Could not delete the profile');
+        }
+    };
+
+    // Dashboard: edit a profile (open settings pre-populated)
+    const handleEditProfile = (profile) => {
+        // Set the connected church temporarily so settings drawer can load it
+        setConnectedChurch(profile);
+        setIsModalOpen(true);
+    };
+
+    // Dashboard: operator join via relay
+    const handleOperatorJoin = async (joinCode) => {
+        try {
+            const result = await ipcRenderer.invoke('connect-relay', {
+                relayUrl: 'wss://bridge.productionaio.com',
+                token: '',
+                bridgeId: null,
+                operatorName: 'Operator',
+                joinCode: joinCode,
+            });
+            if (result && result.success) {
+                setConnectionMode('relay');
+                setCurrentView('control');
+                toast.success('Connected', `Connected via join code ${joinCode}`);
+            } else {
+                throw new Error(result?.error || 'Connection failed');
+            }
+        } catch (e) {
+            throw e; // Let DashboardScreen handle the error
+        }
+    };
+
+    // Poll bridge status periodically (for bridge status bar on dashboard)
+    React.useEffect(() => {
+        if (currentView !== 'dashboard' || appRole !== 'client') return;
+        const pollBridge = async () => {
+            try {
+                const resp = await handleCommand('GET_JOIN_CODE', {});
+                if (resp.status === 'ok') {
+                    setBridgeStatus({
+                        relay: {
+                            connected: resp.relay_connected || false,
+                            join_code: resp.join_code || null,
+                        }
+                    });
+                }
+            } catch (e) { /* best effort */ }
+        };
+        pollBridge();
+        const interval = setInterval(pollBridge, 10000);
+        return () => clearInterval(interval);
+    }, [currentView, appRole]);
+
     return (
         <div className="app">
+            {/* Loading Screen */}
+            {currentView === 'loading' && (
+                <div className="loading-screen">
+                    <div className="loading-logo">
+                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="12" cy="12" r="10" />
+                            <polygon points="10,8 16,12 10,16" fill="currentColor" stroke="none" />
+                        </svg>
+                    </div>
+                    <h2>ProductionAIO</h2>
+                    <div className="loading-spinner"></div>
+                </div>
+            )}
+
+            {/* Role Selection Screen */}
+            {currentView === 'role-select' && (
+                <div className="role-select-screen">
+                    <div className="role-select-hero">
+                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="12" cy="12" r="10" />
+                            <polygon points="10,8 16,12 10,16" fill="currentColor" stroke="none" />
+                        </svg>
+                        <h1>Welcome to ProductionAIO</h1>
+                        <p>How will you use this app?</p>
+                    </div>
+                    <div className="role-select-cards">
+                        <button className="role-card" onClick={() => handleRoleSelect('client')}>
+                            <div className="role-card-icon role-icon-client">
+                                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                                    <polyline points="9,22 9,12 15,12 15,22" />
+                                </svg>
+                            </div>
+                            <h3>Client</h3>
+                            <p>I'm at the venue. Set up and control devices locally. Operators can connect remotely to help.</p>
+                        </button>
+                        <button className="role-card" onClick={() => handleRoleSelect('operator')}>
+                            <div className="role-card-icon role-icon-operator">
+                                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                                    <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
+                                    <path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" />
+                                    <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" />
+                                    <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" />
+                                </svg>
+                            </div>
+                            <h3>Operator</h3>
+                            <p>I'm remote. Connect to a client's system via join code and control their devices.</p>
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {/* Dashboard Screen */}
+            {currentView === 'dashboard' && (
+                <DashboardScreen
+                    profiles={profiles}
+                    role={appRole}
+                    lastConnectedProfile={lastConnectedProfile}
+                    onSelectProfile={handleSelectProfile}
+                    onDeleteProfile={handleDeleteProfile}
+                    onEditProfile={handleEditProfile}
+                    onNewProject={() => setShowWizard(true)}
+                    onManualSetup={() => setIsModalOpen(true)}
+                    onOperatorJoin={handleOperatorJoin}
+                    onChangeRole={handleChangeRole}
+                    bridgeStatus={bridgeStatus}
+                />
+            )}
+
+            {/* Control Surface */}
+            {currentView === 'control' && (
+            <>
             <header className="app-header">
                 <h1>Production AIO</h1>
                 <div className="header-controls">
@@ -858,7 +1045,7 @@ function App() {
                         <>
                             <div className="connection-info">
                                 <span className={`connected-badge mode-${connectionMode}`}>
-                                    ● {connectionMode === 'relay' ? 'Cloud' : connectionMode === 'remote' ? 'Bridge' : 'Local'}
+                                    {'\u25CF'} {connectionMode === 'relay' ? 'Cloud' : connectionMode === 'remote' ? 'Bridge' : 'Local'}
                                 </span>
                                 <span className="church-name">{connectedChurch.name}</span>
                             </div>
@@ -1092,14 +1279,26 @@ function App() {
                     </div>
                 </div>
             </main>
+            </>
+            )}
 
+            {/* Settings Drawer — available from any view */}
             <SystemSetupDrawer
                 isOpen={isModalOpen}
-                onClose={() => setIsModalOpen(false)}
-                onConnect={handleConnect}
+                onClose={() => {
+                    setIsModalOpen(false);
+                    // If we were editing from dashboard, clear temporary connectedChurch
+                    if (currentView === 'dashboard' && connectedChurch && !connectedChurch._connected) {
+                        setConnectedChurch(null);
+                    }
+                }}
+                onConnect={(churchData, response) => {
+                    handleConnect(churchData, response);
+                    setCurrentView('control');
+                }}
                 onConnecting={() => setIsConnecting(true)}
-                isConnected={!!connectedChurch}
-                onLaunchWizard={() => setShowSetupWizard(true)}
+                isConnected={!!connectedChurch && currentView === 'control'}
+                onLaunchWizard={() => setShowWizard(true)}
             />
             {connectedChurch && (
                 <MixerConfigurer
@@ -1111,70 +1310,12 @@ function App() {
             )}
             <ToastContainer />
 
-            {/* Setup Wizard */}
-            {showSetupWizard && (
+            {/* Setup Wizard — overlay on any view */}
+            {showWizard && (
                 <SetupWizard
                     onComplete={handleWizardComplete}
-                    onCancel={() => { setShowSetupWizard(false); setShowFirstTimeChoice(false); }}
+                    onCancel={() => setShowWizard(false)}
                 />
-            )}
-
-            {/* First-time choice screen */}
-            {showFirstTimeChoice && !showSetupWizard && !remoteHelpJoinCode && (
-                <div className="wizard-overlay">
-                    <div className="first-time-container">
-                        <div className="first-time-hero">
-                            <h1>Welcome to ProductionAIO</h1>
-                            <p>Your all-in-one church production control system</p>
-                        </div>
-                        <div className="first-time-choices">
-                            <button
-                                className="first-time-card"
-                                onClick={() => { setShowFirstTimeChoice(false); setShowSetupWizard(true); }}
-                            >
-                                <span className="first-time-icon first-time-icon-local"></span>
-                                <h3>Set Up Locally</h3>
-                                <p>I'm at the venue and can configure devices myself</p>
-                            </button>
-                            <button
-                                className="first-time-card"
-                                onClick={startRemoteHelp}
-                                disabled={remoteHelpConnecting}
-                            >
-                                <span className="first-time-icon first-time-icon-remote"></span>
-                                <h3>{remoteHelpConnecting ? 'Connecting...' : 'Get Remote Help'}</h3>
-                                <p>Get a code so a remote operator can set up my system</p>
-                            </button>
-                        </div>
-                        <button
-                            className="first-time-skip"
-                            onClick={() => setShowFirstTimeChoice(false)}
-                        >
-                            Skip for now — I'll use Project Setup
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            {/* Remote Help: showing join code */}
-            {remoteHelpJoinCode && (
-                <div className="wizard-overlay">
-                    <div className="remote-help-container">
-                        <h2>Remote Setup</h2>
-                        <p>Give this code to your production operator:</p>
-                        <div className="join-code-display">{remoteHelpJoinCode}</div>
-                        <p className="remote-help-hint">
-                            Your operator enters this code at <strong>productionaio.com</strong> or in their ProductionAIO app to connect and configure your devices.
-                        </p>
-                        <div className="remote-help-status">
-                            <div className="remote-help-spinner"></div>
-                            <span>Waiting for operator to connect...</span>
-                        </div>
-                        <button className="wizard-btn wizard-btn-ghost" onClick={cancelRemoteHelp}>
-                            Cancel
-                        </button>
-                    </div>
-                </div>
             )}
         </div>
     );

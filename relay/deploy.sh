@@ -80,5 +80,5 @@ fi
 
 echo ""
 echo "  Deploy complete!"
-echo "  Dashboard: https://productionaio.com"
+echo "  Dashboard: https://bridge.productionaio.com"
 echo ""

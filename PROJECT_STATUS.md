@@ -30,7 +30,7 @@
 - [x] go2rtc stream aggregator (RTSP → WebRTC)
 - [x] Video multiview player (WebRTC in Electron)
 - [x] WebSocket bridge — direct mode (port 8765)
-- [x] Relay server on productionaio.com (Node.js, Express, WS)
+- [x] Relay server on bridge.productionaio.com (Node.js, Express, WS)
 - [x] Relay client in Python bridge (outbound WSS, auto-reconnect, heartbeat)
 - [x] Relay operator connection in Electron (main.js)
 - [x] Join code system (e.g. `GRACE-7X4K` — no token needed for operators)
@@ -95,7 +95,7 @@
 │  ├── api_server.py    — REST :8080               │
 │  └── ZMQ PUB on 5556, REQ/REP on 5555           │
 ├──────────────────────────────────────────────────┤
-│ Relay Server (productionaio.com)                 │
+│ Relay Server (bridge.productionaio.com)           │
 │  ├── WS /bridge   ← church bridge registers      │
 │  ├── WS /operate  ← operator joins via code      │
 │  ├── HTTP /       ← dashboard                    │

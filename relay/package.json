@@ -1,7 +1,7 @@
 {
   "name": "productionaio-relay",
   "version": "1.0.0",
-  "description": "ProductionAIO relay server — bridges church hardware to remote operators via productionaio.com",
+  "description": "ProductionAIO relay server — bridges church hardware to remote operators via bridge.productionaio.com",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

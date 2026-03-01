@@ -1,0 +1,295 @@
+/**
+ * DashboardScreen.jsx — Home screen for ProductionAIO
+ *
+ * Shows saved projects as cards (Client mode) or a join code input (Operator mode).
+ * Provides actions: New Project (wizard), Manual Setup (settings drawer), edit/delete profiles.
+ */
+
+function DashboardScreen({
+    profiles,
+    role,
+    lastConnectedProfile,
+    onSelectProfile,
+    onDeleteProfile,
+    onEditProfile,
+    onNewProject,
+    onManualSetup,
+    onOperatorJoin,
+    onChangeRole,
+    bridgeStatus,
+}) {
+    const [deleteConfirm, setDeleteConfirm] = React.useState(null);
+    const [joinCode, setJoinCode] = React.useState('');
+    const [joinError, setJoinError] = React.useState('');
+    const [isJoining, setIsJoining] = React.useState(false);
+    const [connectingProfile, setConnectingProfile] = React.useState(null);
+
+    // Format join code as user types (auto-uppercase, auto-dash)
+    const handleJoinCodeChange = (e) => {
+        let val = e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '');
+        // Auto-insert dash after 4+ chars if not present
+        if (val.length > 4 && !val.includes('-')) {
+            val = val.slice(0, 4) + '-' + val.slice(4);
+        }
+        if (val.length > 9) val = val.slice(0, 9);
+        setJoinCode(val);
+        setJoinError('');
+    };
+
+    const handleJoinSubmit = async () => {
+        if (!joinCode || joinCode.length < 5) {
+            setJoinError('Enter a valid join code');
+            return;
+        }
+        setIsJoining(true);
+        setJoinError('');
+        try {
+            await onOperatorJoin(joinCode);
+        } catch (err) {
+            setJoinError(err.message || 'Failed to connect');
+            setIsJoining(false);
+        }
+    };
+
+    const handleJoinKeyDown = (e) => {
+        if (e.key === 'Enter') handleJoinSubmit();
+    };
+
+    const handleDeleteClick = (e, profileName) => {
+        e.stopPropagation();
+        setDeleteConfirm(profileName);
+    };
+
+    const confirmDelete = () => {
+        if (deleteConfirm) {
+            onDeleteProfile(deleteConfirm);
+            setDeleteConfirm(null);
+        }
+    };
+
+    const handleProfileClick = (profile) => {
+        setConnectingProfile(profile.name);
+        onSelectProfile(profile);
+    };
+
+    // Device summary for a profile card
+    const getDeviceSummary = (profile) => {
+        const items = [];
+        if (profile.mixer_ip && profile.mixer_ip !== '') {
+            const type = (profile.mixer_type || 'behringer').replace('allenheath', 'A&H SQ');
+            items.push({ label: type.charAt(0).toUpperCase() + type.slice(1), icon: 'mixer' });
+        }
+        const camCount = (profile.cameras || []).filter(c => c.ip && c.ip !== '').length;
+        if (camCount > 0) {
+            items.push({ label: `${camCount} Camera${camCount > 1 ? 's' : ''}`, icon: 'camera' });
+        }
+        if (profile.atem_ip && profile.atem_ip !== '') {
+            items.push({ label: 'ATEM', icon: 'atem' });
+        }
+        if (profile.decklink && profile.decklink.enabled) {
+            items.push({ label: 'DeckLink', icon: 'decklink' });
+        }
+        return items;
+    };
+
+    // Sort profiles: last connected first
+    const sortedProfiles = [...(profiles || [])].sort((a, b) => {
+        if (a.name === lastConnectedProfile) return -1;
+        if (b.name === lastConnectedProfile) return 1;
+        return 0;
+    });
+
+    return (
+        <div className="dashboard">
+            {/* Header */}
+            <div className="dashboard-header">
+                <div className="dashboard-title">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="10" />
+                        <polygon points="10,8 16,12 10,16" fill="currentColor" stroke="none" />
+                    </svg>
+                    <h1>ProductionAIO</h1>
+                    <span className={`role-badge role-badge-${role}`}>
+                        {role === 'operator' ? 'Operator' : 'Client'}
+                    </span>
+                </div>
+                <div className="dashboard-header-actions">
+                    <button className="btn-role-switch" onClick={onChangeRole} title="Switch role">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <polyline points="17,1 21,5 17,9" />
+                            <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+                            <polyline points="7,23 3,19 7,15" />
+                            <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+                        </svg>
+                    </button>
+                </div>
+            </div>
+
+            {/* Action Bar */}
+            <div className="dashboard-actions">
+                <button className="btn-dashboard-action btn-new-project" onClick={onNewProject}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <line x1="12" y1="5" x2="12" y2="19" />
+                        <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                    New Project
+                </button>
+                {role === 'client' && (
+                    <button className="btn-dashboard-action btn-manual-setup" onClick={onManualSetup}>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+                            <circle cx="12" cy="12" r="3" />
+                        </svg>
+                        Manual Setup
+                    </button>
+                )}
+            </div>
+
+            {/* Main Content */}
+            <div className="dashboard-content">
+                {role === 'operator' ? (
+                    /* Operator Join Panel */
+                    <div className="operator-join-panel">
+                        <div className="operator-join-header">
+                            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
+                                <path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" />
+                                <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" />
+                                <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" />
+                            </svg>
+                            <h2>Connect to a Client</h2>
+                            <p>Enter the join code displayed on the client's app to remotely control their production setup.</p>
+                        </div>
+                        <div className="operator-join-input-group">
+                            <input
+                                type="text"
+                                className="operator-join-input"
+                                placeholder="XXXX-XXXX"
+                                value={joinCode}
+                                onChange={handleJoinCodeChange}
+                                onKeyDown={handleJoinKeyDown}
+                                maxLength={9}
+                                autoFocus
+                            />
+                            <button
+                                className="btn-join-connect"
+                                onClick={handleJoinSubmit}
+                                disabled={isJoining || joinCode.length < 5}
+                            >
+                                {isJoining ? (
+                                    <span className="btn-spinner"></span>
+                                ) : (
+                                    'Connect'
+                                )}
+                            </button>
+                        </div>
+                        {joinError && <div className="operator-join-error">{joinError}</div>}
+                    </div>
+                ) : (
+                    /* Client Project Cards */
+                    sortedProfiles.length > 0 ? (
+                        <div className="project-cards-grid">
+                            {sortedProfiles.map((profile) => {
+                                const devices = getDeviceSummary(profile);
+                                const isLast = profile.name === lastConnectedProfile;
+                                const isConnecting = profile.name === connectingProfile;
+                                return (
+                                    <div
+                                        key={profile.name}
+                                        className={`project-card ${isLast ? 'project-card-last' : ''} ${isConnecting ? 'project-card-connecting' : ''}`}
+                                        onClick={() => handleProfileClick(profile)}
+                                    >
+                                        {isLast && <div className="project-card-recent-badge">Recent</div>}
+                                        <div className="project-card-name">{profile.name}</div>
+                                        <div className="project-card-devices">
+                                            {devices.length > 0 ? devices.map((d, i) => (
+                                                <span key={i} className={`device-tag device-tag-${d.icon}`}>
+                                                    {d.label}
+                                                </span>
+                                            )) : (
+                                                <span className="device-tag device-tag-empty">No devices</span>
+                                            )}
+                                        </div>
+                                        {profile._demo && <div className="project-card-demo-badge">Demo</div>}
+                                        <div className="project-card-actions">
+                                            <button
+                                                className="btn-card-action btn-card-edit"
+                                                onClick={(e) => { e.stopPropagation(); onEditProfile(profile); }}
+                                                title="Edit project"
+                                            >
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                                                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                                                </svg>
+                                            </button>
+                                            <button
+                                                className="btn-card-action btn-card-delete"
+                                                onClick={(e) => handleDeleteClick(e, profile.name)}
+                                                title="Delete project"
+                                            >
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                                    <polyline points="3 6 5 6 21 6" />
+                                                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                                </svg>
+                                            </button>
+                                        </div>
+                                        {isConnecting && (
+                                            <div className="project-card-connecting-overlay">
+                                                <span className="btn-spinner"></span>
+                                                <span>Connecting...</span>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    ) : (
+                        <div className="dashboard-empty">
+                            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" opacity="0.3">
+                                <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+                                <line x1="8" y1="21" x2="16" y2="21" />
+                                <line x1="12" y1="17" x2="12" y2="21" />
+                            </svg>
+                            <h3>No projects yet</h3>
+                            <p>Create your first project with the Setup Wizard to get started.</p>
+                            <button className="btn-dashboard-action btn-new-project" onClick={onNewProject}>
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <line x1="12" y1="5" x2="12" y2="19" />
+                                    <line x1="5" y1="12" x2="19" y2="12" />
+                                </svg>
+                                Create Project
+                            </button>
+                        </div>
+                    )
+                )}
+            </div>
+
+            {/* Bridge Status Bar */}
+            {bridgeStatus && bridgeStatus.relay && bridgeStatus.relay.connected && (
+                <div className="bridge-status-bar">
+                    <span className="bridge-status-dot bridge-status-connected"></span>
+                    Bridge connected
+                    {bridgeStatus.relay.join_code && (
+                        <span className="bridge-status-code">
+                            Join code: <strong>{bridgeStatus.relay.join_code}</strong>
+                        </span>
+                    )}
+                </div>
+            )}
+
+            {/* Delete Confirmation Modal */}
+            {deleteConfirm && (
+                <div className="dashboard-modal-overlay" onClick={() => setDeleteConfirm(null)}>
+                    <div className="dashboard-modal" onClick={(e) => e.stopPropagation()}>
+                        <h3>Delete Project</h3>
+                        <p>Are you sure you want to delete <strong>{deleteConfirm}</strong>? This cannot be undone.</p>
+                        <div className="dashboard-modal-actions">
+                            <button className="btn-modal-cancel" onClick={() => setDeleteConfirm(null)}>Cancel</button>
+                            <button className="btn-modal-delete" onClick={confirmDelete}>Delete</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}

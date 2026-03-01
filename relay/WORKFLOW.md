@@ -2,7 +2,7 @@
 
 ## Overview
 
-All development happens in this repo. The VPS at `productionaio.com` runs the relay server from `/opt/productionaio-relay/`. Updates are deployed with a single command.
+All development happens in this repo. The VPS at `productionaio.com` runs the relay server (accessible at `bridge.productionaio.com`) from `/opt/productionaio-relay/`. Updates are deployed with a single command.
 
 ## Architecture
 
@@ -24,7 +24,7 @@ All development happens in this repo. The VPS at `productionaio.com` runs the re
                │  bash relay/deploy.sh
                ▼
 ┌─────────────────────────────────────────────┐
-│  VPS (productionaio.com)                    │
+│  VPS (bridge.productionaio.com)              │
 │  /opt/productionaio-relay/                  │
 │  ├── server.js      ← deployed copy        │
 │  ├── package.json   ← deployed copy        │
@@ -72,7 +72,7 @@ git push -u origin ai-agent-branch:claude/complete-todos-SrDfw
 
 ## First-Time VPS Setup
 
-Only needed once (already done for productionaio.com):
+Only needed once (already done for bridge.productionaio.com):
 
 ```bash
 # On the VPS:
@@ -120,7 +120,7 @@ From the church Mac (or any machine with the repo):
 ```bash
 cd py_backend
 source venv/bin/activate
-python3 main.py --relay-url wss://productionaio.com/bridge \
+python3 main.py --relay-url wss://bridge.productionaio.com/bridge \
                 --relay-token <RELAY_SECRET> \
                 --bridge-name "Grace Church"
 ```

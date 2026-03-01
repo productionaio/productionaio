@@ -10,7 +10,7 @@ _parser = argparse.ArgumentParser(description='Production AIO Backend')
 _parser.add_argument('--bridge', action='store_true', help='Enable WebSocket bridge for remote control')
 _parser.add_argument('--bridge-port', type=int, default=8765, help='WebSocket bridge port (default: 8765)')
 _parser.add_argument('--bridge-token', type=str, default=None, help='Auth token for bridge connections')
-_parser.add_argument('--relay-url', type=str, default=None, help='Relay server URL (e.g. wss://productionaio.com/bridge)')
+_parser.add_argument('--relay-url', type=str, default=None, help='Relay server URL (e.g. wss://bridge.productionaio.com/bridge)')
 _parser.add_argument('--relay-token', type=str, default=None, help='Relay auth token')
 _parser.add_argument('--bridge-name', type=str, default='Unnamed Bridge', help='Human-readable name for this bridge')
 _args = _parser.parse_args()
@@ -253,6 +253,18 @@ def dispatch_command(cmd_type, data):
         update_state("atem", {"id": atem_id, "ip": atem_ip, "connected": atem_success})
         publish_event("CONNECTED", {"church": church_name})
 
+        # Auto-save last connected profile
+        try:
+            _config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+            if os.path.exists(_config_path):
+                with open(_config_path, 'r') as _f:
+                    _cfg = json.load(_f)
+                _cfg['last_connected_profile'] = church_name
+                with open(_config_path, 'w') as _f:
+                    json.dump(_cfg, _f, indent=2)
+        except Exception:
+            pass  # Non-critical
+
     elif cmd_type == 'ATEM_COMMAND':
         atem_id = data.get('atem_id', 'atem1')
         command = data.get('command')
@@ -316,9 +328,64 @@ def dispatch_command(cmd_type, data):
             with open(config_path, 'r') as f:
                 config = json.load(f)
             response["profiles"] = config.get('churches', [])
+            response["role"] = config.get('role', None)
+            response["last_connected_profile"] = config.get('last_connected_profile', None)
             response["message"] = f"Loaded {len(response['profiles'])} profiles"
         except Exception as e:
             response = {"status": "error", "message": f"Failed to load profiles: {str(e)}"}
+
+    elif cmd_type == 'SET_APP_CONFIG':
+        config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+        try:
+            if os.path.exists(config_path):
+                with open(config_path, 'r') as f:
+                    config = json.load(f)
+            else:
+                config = {"churches": [], "default_profile": None, "role": None, "last_connected_profile": None}
+
+            # Merge provided keys into config (only known keys)
+            for key in ('role', 'last_connected_profile'):
+                if key in data:
+                    config[key] = data[key]
+
+            with open(config_path, 'w') as f:
+                json.dump(config, f, indent=2)
+
+            response["message"] = "App config updated"
+            response["role"] = config.get('role')
+            response["last_connected_profile"] = config.get('last_connected_profile')
+            print(f"  Config updated: role={config.get('role')}, last_connected={config.get('last_connected_profile')}", flush=True)
+        except Exception as e:
+            response = {"status": "error", "message": f"Failed to update config: {str(e)}"}
+
+    elif cmd_type == 'DELETE_PROFILE':
+        profile_name = data.get('name', '')
+        config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+        try:
+            if os.path.exists(config_path):
+                with open(config_path, 'r') as f:
+                    config = json.load(f)
+            else:
+                config = {"churches": [], "default_profile": None}
+
+            churches = config.get('churches', [])
+            original_count = len(churches)
+            churches = [c for c in churches if c.get('name') != profile_name]
+            config['churches'] = churches
+
+            # Clear last_connected if it was the deleted profile
+            if config.get('last_connected_profile') == profile_name:
+                config['last_connected_profile'] = None
+
+            with open(config_path, 'w') as f:
+                json.dump(config, f, indent=2)
+
+            deleted = original_count - len(churches)
+            response["message"] = f"Deleted {deleted} profile(s)"
+            response["profile_count"] = len(churches)
+            print(f"  Deleted profile: {profile_name}", flush=True)
+        except Exception as e:
+            response = {"status": "error", "message": f"Failed to delete profile: {str(e)}"}
 
     elif cmd_type == 'STORE_SCENE':
         scene_id = data.get('scene_id', 1)
@@ -600,7 +667,7 @@ def dispatch_command(cmd_type, data):
         response["message"] = "Join code retrieved"
 
     elif cmd_type == 'START_RELAY_BRIDGE':
-        relay_url = data.get('relay_url', 'wss://productionaio.com/bridge')
+        relay_url = data.get('relay_url', 'wss://bridge.productionaio.com/bridge')
         relay_token = data.get('relay_token', '')
         bridge_name = data.get('bridge_name', 'Unnamed Bridge')
         metadata = data.get('metadata', {})

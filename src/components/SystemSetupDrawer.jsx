@@ -397,7 +397,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                 }
                 setJoinError('');
                 const relayResp = await ipcRenderer.invoke('connect-relay', {
-                    relayUrl: 'wss://productionaio.com',
+                    relayUrl: 'wss://bridge.productionaio.com',
                     joinCode: joinCode.trim().toUpperCase(),
                     operatorName: formData.name || 'Remote Operator',
                 });
@@ -643,7 +643,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                 )}
                                 <div className="drawer-hint">
                                     Get the join code from your church production team. It connects you
-                                    through productionaio.com &mdash; no setup needed.
+                                    through bridge.productionaio.com &mdash; no setup needed.
                                 </div>
                             </div>
                         )}

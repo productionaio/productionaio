@@ -30,9 +30,9 @@ ssh root@productionaio.com
 apt update && apt install -y nginx certbot python3-certbot-nginx
 
 # Create nginx config
-cat > /etc/nginx/sites-available/productionaio.com << 'EOF'
+cat > /etc/nginx/sites-available/bridge.productionaio.com << 'EOF'
 server {
-    server_name productionaio.com;
+    server_name bridge.productionaio.com;
 
     location / {
         proxy_pass http://127.0.0.1:3100;
@@ -49,12 +49,12 @@ server {
 }
 EOF
 
-ln -sf /etc/nginx/sites-available/productionaio.com /etc/nginx/sites-enabled/
+ln -sf /etc/nginx/sites-available/bridge.productionaio.com /etc/nginx/sites-enabled/
 rm -f /etc/nginx/sites-enabled/default
 nginx -t && systemctl reload nginx
 
 # Get SSL cert
-certbot --nginx -d productionaio.com
+certbot --nginx -d bridge.productionaio.com
 ```
 
 ### 4. Bootstrap the relay service
@@ -88,7 +88,7 @@ This copies `server.js` + `package.json` to the VPS, runs `npm install`, and sta
 ssh root@productionaio.com systemctl status productionaio-relay
 
 # Check dashboard
-curl -s https://productionaio.com/ | head -5
+curl -s https://bridge.productionaio.com/ | head -5
 
 # Check logs
 ssh root@productionaio.com journalctl -u productionaio-relay -n 20
