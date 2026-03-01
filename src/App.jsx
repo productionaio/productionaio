@@ -278,6 +278,38 @@ function App() {
 
         setStatus(`Connected to ${churchData.name}`);
         toast.success('Connected', `Connected to ${churchData.name}`);
+
+        // Auto-register with relay bridge for remote access (client mode only)
+        if (appRole === 'client' && connectionMode !== 'relay') {
+            handleCommand('START_RELAY_BRIDGE', {
+                relay_url: 'wss://bridge.productionaio.com/bridge',
+                relay_token: '',
+                bridge_name: churchData.name || 'ProductionAIO',
+                metadata: { connected_devices: true },
+            }).then(() => {
+                // Poll for join code after a short delay for registration
+                setTimeout(async () => {
+                    try {
+                        const codeResp = await handleCommand('GET_JOIN_CODE', {});
+                        if (codeResp.status === 'ok' && codeResp.join_code) {
+                            setBridgeStatus({
+                                relay: { connected: true, join_code: codeResp.join_code }
+                            });
+                        } else {
+                            // Retry once more
+                            setTimeout(async () => {
+                                const retry = await handleCommand('GET_JOIN_CODE', {});
+                                if (retry.status === 'ok' && retry.join_code) {
+                                    setBridgeStatus({
+                                        relay: { connected: true, join_code: retry.join_code }
+                                    });
+                                }
+                            }, 3000);
+                        }
+                    } catch (e) { /* best effort */ }
+                }, 2000);
+            }).catch(() => { /* best effort — relay is optional */ });
+        }
     };
 
     const handleChannelsConfigured = (config) => {
@@ -321,6 +353,8 @@ function App() {
     const handleDisconnect = async () => {
         const name = connectedChurch?.name;
         await handleCommand('DISCONNECT_CHURCH', {});
+        // Stop relay bridge if running
+        handleCommand('STOP_RELAY_BRIDGE', {}).catch(() => {});
         setConnectedChurch(null);
         setCameras([]);
         setSelectedCamera(null);
@@ -328,6 +362,7 @@ function App() {
         setDeviceStatus({ mixer: null, atem: {}, cameras: {} });
         setStoredSceneIds([]);
         setConnectionMode('local');
+        setBridgeStatus(null);
         setStatus('Ready');
         setCurrentView('dashboard');
         refreshProfiles();
@@ -943,9 +978,10 @@ function App() {
         }
     };
 
-    // Poll bridge status periodically (for bridge status bar on dashboard)
+    // Poll bridge status periodically (for bridge status bar on dashboard + control)
     React.useEffect(() => {
-        if (currentView !== 'dashboard' || appRole !== 'client') return;
+        if (appRole !== 'client') return;
+        if (currentView !== 'dashboard' && currentView !== 'control') return;
         const pollBridge = async () => {
             try {
                 const resp = await handleCommand('GET_JOIN_CODE', {});
@@ -1052,6 +1088,15 @@ function App() {
                             <button className={`btn-save-project ${saveFlash ? 'saved' : ''}`} onClick={handleSaveProject}>
                                 Save
                             </button>
+                            {bridgeStatus?.relay?.join_code && (
+                                <span className="join-code-badge" title="Share this code with a remote operator">
+                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                                    </svg>
+                                    {bridgeStatus.relay.join_code}
+                                </span>
+                            )}
                             <button className="btn-settings" onClick={() => setIsModalOpen(true)} title="Settings">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                     <circle cx="12" cy="12" r="3"></circle>
