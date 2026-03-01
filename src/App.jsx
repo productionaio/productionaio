@@ -767,11 +767,14 @@ function App() {
     }, [isModalOpen, connectedChurch, selectedCamera]);
 
     // Start relay bridge and poll for join code (client mode)
+    // Relay token for bridge.productionaio.com
+    const RELAY_TOKEN = '8b9c1c7ee544ccf15b7670804410e473f400b95a4de877c1341d31c5e55f7c8f';
+
     const startRelayBridge = React.useCallback(async (bridgeName) => {
         try {
             await handleCommand('START_RELAY_BRIDGE', {
                 relay_url: 'wss://bridge.productionaio.com/bridge',
-                relay_token: '',
+                relay_token: RELAY_TOKEN,
                 bridge_name: bridgeName || 'ProductionAIO',
                 metadata: {},
             });
