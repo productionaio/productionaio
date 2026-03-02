@@ -193,6 +193,7 @@ function setupZMQConnection(port) {
             }
         }
         zmqSocket = new zmq.Request();
+        zmqSocket._port = port; // Store port for socket reset after timeout
 
         let connected = false;
         try {
@@ -478,24 +479,16 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode)
                         mainWindow.webContents.send('backend-status', {
                             status: 'connected', remote: true, relay: true,
                             bridgeName: msg.bridgeName, bridgeId: msg.bridgeId,
+                            metadata: msg.metadata || {},
+                            persistentId: msg.persistentId || null,
                         });
                     }
                     resolve({
                         status: 'ok', remote: true, relay: true,
                         bridgeId: msg.bridgeId, bridgeName: msg.bridgeName,
+                        metadata: msg.metadata || {},
+                        persistentId: msg.persistentId || null,
                     });
-                    return;
-                }
-
-                // Bridge list (need to pick one)
-                if (msg.type === 'bridge_list') {
-                    if (!joined) {
-                        resolve({
-                            status: 'bridge_list',
-                            bridges: msg.bridges,
-                            message: msg.message,
-                        });
-                    }
                     return;
                 }
 
@@ -616,36 +609,43 @@ async function processQueue() {
 
     isProcessing = true;
     const request = requestQueue.shift();
-    const maxRetries = 3;
-    let retries = 0;
 
-    while (retries < maxRetries) {
-        try {
-            if (!zmqSocket) {
-                throw new Error('ZMQ socket not initialized');
-            }
+    try {
+        if (!zmqSocket) {
+            throw new Error('ZMQ socket not initialized');
+        }
 
-            await zmqSocket.send(JSON.stringify({ type: request.type, data: request.data }));
+        await zmqSocket.send(JSON.stringify({ type: request.type, data: request.data }));
 
-            // Race the ZMQ receive against a timeout so we don't hang forever
-            // if the Python backend stops responding
-            const [result] = await Promise.race([
-                zmqSocket.receive(),
-                new Promise((_, rej) => setTimeout(() => rej(new Error('ZMQ receive timed out (10s)')), 10000))
-            ]);
-            const response = JSON.parse(result.toString());
-            request.resolve(response);
-            break; // Success, exit retry loop
-        } catch (error) {
-            retries++;
-            console.error(`Error communicating with Python backend (attempt ${retries}/${maxRetries}):`, error);
-            
-            if (retries >= maxRetries) {
-                // All retries failed
-                request.reject({ status: 'error', message: error.message || 'Backend communication failed' });
-            } else {
-                // Wait before retry (exponential backoff)
-                await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, retries - 1)));
+        // Race the ZMQ receive against a timeout so we don't hang forever
+        // if the Python backend stops responding.
+        // NOTE: With ZMQ REQ sockets, after a send() the socket MUST recv()
+        // before it can send() again. If this timeout fires, the socket is in
+        // a broken state. We must close + recreate it before any further use.
+        const [result] = await Promise.race([
+            zmqSocket.receive(),
+            new Promise((_, rej) => setTimeout(() => rej(new Error('ZMQ receive timed out (10s)')), 10000))
+        ]);
+        const response = JSON.parse(result.toString());
+        request.resolve(response);
+    } catch (error) {
+        console.error(`Error communicating with Python backend:`, error.message || error);
+        request.reject({ status: 'error', message: error.message || 'Backend communication failed' });
+
+        // After a timeout, the REQ socket is stuck in "awaiting recv" state.
+        // The only safe recovery is to close and recreate the socket.
+        if (error.message && error.message.includes('timed out')) {
+            console.log('  Resetting ZMQ socket after timeout...');
+            try {
+                const port = zmqSocket._port || 5555;
+                zmqSocket.close();
+                zmqSocket = new zmq.Request();
+                zmqSocket.connect(`tcp://127.0.0.1:${port}`);
+                zmqSocket._port = port;
+                console.log('  ZMQ socket reset successfully');
+            } catch (resetErr) {
+                console.error('  Failed to reset ZMQ socket:', resetErr.message);
+                zmqSocket = null;
             }
         }
     }

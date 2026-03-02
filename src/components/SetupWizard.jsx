@@ -54,6 +54,12 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
     const [atemTestResult, setAtemTestResult] = React.useState(null);
     const [atemTesting, setAtemTesting] = React.useState(false);
 
+    // Network interface state
+    const [networkInterfaces, setNetworkInterfaces] = React.useState([]);
+    const [deviceInterface, setDeviceInterface] = React.useState(existingProfile?.device_interface || null);
+    const [internetInterface, setInternetInterface] = React.useState(existingProfile?.internet_interface || null);
+    const [loadingInterfaces, setLoadingInterfaces] = React.useState(false);
+
     // Auto-populate mixer port when type changes
     React.useEffect(() => {
         const defaults = MIXER_TYPES[mixerType];
@@ -61,6 +67,34 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
             setMixerPort(defaults.port);
         }
     }, [mixerType]);
+
+    // ─── Network Interfaces ───────────────────────────────────────────
+
+    const loadNetworkInterfaces = async () => {
+        setLoadingInterfaces(true);
+        try {
+            const ifaces = await ipcRenderer.invoke('get-network-interfaces');
+            setNetworkInterfaces(ifaces || []);
+            // Auto-select defaults if not already set
+            if (!deviceInterface && ifaces && ifaces.length > 0) {
+                // Pick first external (non-internal) interface for devices
+                const external = ifaces.find(i => !i.internal);
+                if (external) setDeviceInterface(external);
+            }
+        } catch (error) {
+            console.error('Failed to load network interfaces:', error);
+            setNetworkInterfaces([]);
+        } finally {
+            setLoadingInterfaces(false);
+        }
+    };
+
+    // Load interfaces when entering the scan step
+    React.useEffect(() => {
+        if (WIZARD_STEPS[currentStep]?.id === 'scan' && networkInterfaces.length === 0) {
+            loadNetworkInterfaces();
+        }
+    }, [currentStep]);
 
     // ─── Network Scan ────────────────────────────────────────────────
 
@@ -184,7 +218,7 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
     // ─── Final Save ──────────────────────────────────────────────────
 
     const buildProfile = () => {
-        return {
+        const profile = {
             name: profileName,
             mixer_ip: mixerIp,
             mixer_port: parseInt(mixerPort) || MIXER_TYPES[mixerType]?.port || 10023,
@@ -194,6 +228,11 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
             atem_id: 'atem1',
             decklink: { enabled: false },
         };
+        if (deviceInterface) profile.device_interface = deviceInterface;
+        if (internetInterface) profile.internet_interface = internetInterface;
+        // Also store as network_interface for backward compat with CONNECT_CHURCH
+        if (deviceInterface) profile.network_interface = deviceInterface;
+        return profile;
     };
 
     const handleFinish = () => {
@@ -267,10 +306,74 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
         </div>
     );
 
+    const getInterfaceLabel = (iface) => {
+        if (!iface) return '';
+        const addr = iface.addresses?.[0]?.address || 'No IP';
+        return `${iface.name} — ${addr}`;
+    };
+
     const renderScan = () => (
         <div className="wizard-step-content">
-            <h2>Network Scan</h2>
-            <p>Scan your network to automatically find production devices. This checks common ports for mixers, cameras, and switchers.</p>
+            <h2>Network & Scan</h2>
+            <p>Select your network interfaces and scan for production devices.</p>
+
+            {/* Network Interface Selection */}
+            <div className="wizard-network-interfaces">
+                <div className="wizard-form-row">
+                    <div className="wizard-form-group wizard-flex-1">
+                        <label>Device Network</label>
+                        <select
+                            className="wizard-select"
+                            value={deviceInterface?.name || ''}
+                            onChange={(e) => {
+                                const iface = networkInterfaces.find(i => i.name === e.target.value);
+                                setDeviceInterface(iface || null);
+                            }}
+                            disabled={loadingInterfaces}
+                        >
+                            <option value="">
+                                {loadingInterfaces ? 'Loading...' : 'Auto-detect'}
+                            </option>
+                            {networkInterfaces.filter(i => !i.internal).map((iface, idx) => (
+                                <option key={idx} value={iface.name}>
+                                    {getInterfaceLabel(iface)}
+                                </option>
+                            ))}
+                        </select>
+                        <span className="wizard-hint">Network your mixers, cameras & switchers are on</span>
+                    </div>
+                    <div className="wizard-form-group wizard-flex-1">
+                        <label>Internet Network</label>
+                        <select
+                            className="wizard-select"
+                            value={internetInterface?.name || ''}
+                            onChange={(e) => {
+                                const iface = networkInterfaces.find(i => i.name === e.target.value);
+                                setInternetInterface(iface || null);
+                            }}
+                            disabled={loadingInterfaces}
+                        >
+                            <option value="">
+                                {loadingInterfaces ? 'Loading...' : 'Auto-detect (same as device)'}
+                            </option>
+                            {networkInterfaces.filter(i => !i.internal).map((iface, idx) => (
+                                <option key={idx} value={iface.name}>
+                                    {getInterfaceLabel(iface)}
+                                </option>
+                            ))}
+                        </select>
+                        <span className="wizard-hint">Network used for relay / remote operators</span>
+                    </div>
+                </div>
+                <button
+                    className="wizard-btn wizard-btn-small wizard-btn-secondary"
+                    onClick={loadNetworkInterfaces}
+                    disabled={loadingInterfaces}
+                    style={{ alignSelf: 'flex-start', marginBottom: '8px' }}
+                >
+                    {loadingInterfaces ? 'Refreshing...' : 'Refresh Interfaces'}
+                </button>
+            </div>
 
             <div className="wizard-form-group">
                 <label>Subnet (auto-detected)</label>
@@ -500,6 +603,8 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
         if (profile.mixer_ip) configuredDevices.push(`Mixer: ${MIXER_TYPES[profile.mixer_type]?.label} at ${profile.mixer_ip}`);
         if (profile.cameras.length > 0) configuredDevices.push(`${profile.cameras.length} Camera(s)`);
         if (profile.atem_ip) configuredDevices.push(`ATEM at ${profile.atem_ip}`);
+        if (profile.device_interface) configuredDevices.push(`Device Network: ${getInterfaceLabel(profile.device_interface)}`);
+        if (profile.internet_interface) configuredDevices.push(`Internet Network: ${getInterfaceLabel(profile.internet_interface)}`);
 
         return (
             <div className="wizard-step-content">

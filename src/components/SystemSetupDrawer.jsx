@@ -14,6 +14,17 @@ const DEVICE_TYPES = [
     { key: 'decklink', label: 'Video Capture', icon: 'SDI' }
 ];
 
+const DEFAULT_DECKLINK = {
+    enabled: false,
+    device: 'DeckLink Duo 2',
+    inputs: [
+        { index: 0, label: 'PTZ 1', type: 'camera_iso' },
+        { index: 1, label: 'PTZ 2', type: 'camera_iso' },
+        { index: 2, label: 'Multiview', type: 'multiview' },
+        { index: 3, label: 'Program', type: 'program' }
+    ]
+};
+
 // Capture device card with auto-detection
 function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove, summary }) {
     const [detectedDevices, setDetectedDevices] = React.useState([]);
@@ -112,7 +123,7 @@ function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove
                                     ...prev,
                                     decklink: { ...prev.decklink, device: e.target.value }
                                 }))}
-                                placeholder={isGeneric ? '/dev/video0' : 'DeckLink Duo 2'}
+                                placeholder={isGeneric ? '/dev/video0' : DEFAULT_DECKLINK.device}
                             />
                         )}
                     </div>
@@ -164,6 +175,7 @@ function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove
 }
 
 function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnected, onLaunchWizard }) {
+    const { MODE, RELAY } = PAIO;
     const [profiles, setProfiles] = React.useState([]);
     const [selectedProfile, setSelectedProfile] = React.useState(null);
     const [formData, setFormData] = React.useState({
@@ -174,16 +186,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         cameras: [],
         atem_ip: '',
         atem_id: 'atem1',
-        decklink: {
-            enabled: false,
-            device: 'DeckLink Duo 2',
-            inputs: [
-                { index: 0, label: 'PTZ 1', type: 'camera_iso' },
-                { index: 1, label: 'PTZ 2', type: 'camera_iso' },
-                { index: 2, label: 'Multiview', type: 'multiview' },
-                { index: 3, label: 'Program', type: 'program' }
-            ]
-        }
+        decklink: { ...DEFAULT_DECKLINK }
     });
     const [visibleSections, setVisibleSections] = React.useState({
         mixer: false, atem: false, cameras: false, decklink: false
@@ -193,12 +196,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const [loading, setLoading] = React.useState(false);
     const [showNetworkSelector, setShowNetworkSelector] = React.useState(false);
     const [selectedNetworkInterface, setSelectedNetworkInterface] = React.useState(null);
-    const [connectionMode, setConnectionMode] = React.useState('local'); // 'local' | 'remote' | 'relay'
+    const [connectionMode, setConnectionMode] = React.useState(MODE.LOCAL);
     const [bridgeUrl, setBridgeUrl] = React.useState('');
     const [bridgeToken, setBridgeToken] = React.useState('');
     const [joinCode, setJoinCode] = React.useState('');
     const [joinError, setJoinError] = React.useState('');
-    const [relayBridges, setRelayBridges] = React.useState(null);
+
 
     React.useEffect(() => {
         if (isOpen) {
@@ -235,15 +238,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
             })),
             atem_ip: profile.atem_ip || '',
             atem_id: profile.atem_id || 'atem1',
-            decklink: profile.decklink || {
-                enabled: false,
-                device: 'DeckLink Duo 2',
-                inputs: [
-                    { index: 0, label: 'PTZ 1', type: 'camera_iso' },
-                    { index: 1, label: 'PTZ 2', type: 'camera_iso' },
-                    { index: 2, label: 'Multiview', type: 'multiview' },
-                    { index: 3, label: 'Program', type: 'program' }
-                ]
+            decklink: profile.decklink || { ...DEFAULT_DECKLINK
             }
         });
         setVisibleSections({
@@ -266,15 +261,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
             mixer_ip: '', mixer_port: 10023, mixer_type: 'behringer',
             cameras: [],
             atem_ip: '', atem_id: 'atem1',
-            decklink: {
-                enabled: false, device: 'DeckLink Duo 2',
-                inputs: [
-                    { index: 0, label: 'PTZ 1', type: 'camera_iso' },
-                    { index: 1, label: 'PTZ 2', type: 'camera_iso' },
-                    { index: 2, label: 'Multiview', type: 'multiview' },
-                    { index: 3, label: 'Program', type: 'program' }
-                ]
-            }
+            decklink: { ...DEFAULT_DECKLINK }
         });
         setVisibleSections({ mixer: false, atem: false, cameras: false, decklink: false });
         setExpandedSection(null);
@@ -388,7 +375,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         setLoading(true);
         if (onConnecting) onConnecting();
         try {
-            if (connectionMode === 'relay') {
+            if (connectionMode === MODE.RELAY) {
                 // Connect via relay server using join code
                 if (!joinCode.trim()) {
                     setJoinError('Enter the join code from your production team');
@@ -397,7 +384,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                 }
                 setJoinError('');
                 const relayResp = await ipcRenderer.invoke('connect-relay', {
-                    relayUrl: 'wss://bridge.productionaio.com',
+                    relayUrl: RELAY.URL,
                     joinCode: joinCode.trim().toUpperCase(),
                     operatorName: formData.name || 'Remote Operator',
                 });
@@ -424,7 +411,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                     setJoinError(relayResp.message || 'Invalid join code or bridge offline');
                 }
 
-            } else if (connectionMode === 'remote') {
+            } else if (connectionMode === MODE.REMOTE) {
                 // Connect via direct WebSocket bridge
                 if (!bridgeUrl) {
                     toast.warning('Missing URL', 'Enter the bridge URL to connect');
@@ -532,7 +519,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     };
 
     const decklinkSummary = () => {
-        return formData.decklink?.device || 'DeckLink Duo 2';
+        return formData.decklink?.device || DEFAULT_DECKLINK.device;
     };
 
     if (!isOpen) return null;
@@ -601,29 +588,29 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                         {/* Connection Mode */}
                         <div className="connection-mode-toggle">
                             <button
-                                className={`mode-btn ${connectionMode === 'local' ? 'active' : ''}`}
-                                onClick={() => { setConnectionMode('local'); setRelayBridges(null); }}
+                                className={`mode-btn ${connectionMode === MODE.LOCAL ? 'active' : ''}`}
+                                onClick={() => setConnectionMode(MODE.LOCAL)}
                                 type="button"
                             >
                                 Local
                             </button>
                             <button
-                                className={`mode-btn ${connectionMode === 'relay' ? 'active' : ''}`}
-                                onClick={() => { setConnectionMode('relay'); setRelayBridges(null); }}
+                                className={`mode-btn ${connectionMode === MODE.RELAY ? 'active' : ''}`}
+                                onClick={() => setConnectionMode(MODE.RELAY)}
                                 type="button"
                             >
                                 Cloud Relay
                             </button>
                             <button
-                                className={`mode-btn ${connectionMode === 'remote' ? 'active' : ''}`}
-                                onClick={() => { setConnectionMode('remote'); setRelayBridges(null); }}
+                                className={`mode-btn ${connectionMode === MODE.REMOTE ? 'active' : ''}`}
+                                onClick={() => setConnectionMode(MODE.REMOTE)}
                                 type="button"
                             >
                                 Direct Bridge
                             </button>
                         </div>
 
-                        {connectionMode === 'relay' && (
+                        {connectionMode === MODE.RELAY && (
                             <div className="remote-bridge-config">
                                 <div className="form-group">
                                     <label>Join Code</label>
@@ -648,7 +635,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                             </div>
                         )}
 
-                        {connectionMode === 'remote' && (
+                        {connectionMode === MODE.REMOTE && (
                             <div className="remote-bridge-config">
                                 <div className="form-group">
                                     <label>Bridge URL</label>
@@ -676,7 +663,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                         )}
 
                         {/* Network (local mode only) */}
-                        {connectionMode === 'local' && (
+                        {connectionMode === MODE.LOCAL && (
                         <div className="network-selector-section">
                             <div className="network-selector-header">
                                 <label>Network Interface</label>
@@ -701,7 +688,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                         </div>
                         )}
 
-                        {connectionMode === 'local' && (<>
+                        {connectionMode === MODE.LOCAL && (<>
                         {/* Devices */}
                         <div className="drawer-section-title" style={{ marginTop: '12px' }}>Devices</div>
 

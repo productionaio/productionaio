@@ -33,6 +33,7 @@ function ChannelStrip({ channel, name, fader, muted, isSelected, onToggle, onNam
 }
 
 function MixerConfigurer({ isOpen, onClose, mixerType, onChannelsConfigured }) {
+    const { MIXER } = PAIO;
     const [channels, setChannels] = React.useState([]);
     const [selectedChannels, setSelectedChannels] = React.useState([1, 2, 3, 4, 5, 6, 7, 8]);
     const [loading, setLoading] = React.useState(false);
@@ -76,7 +77,7 @@ function MixerConfigurer({ isOpen, onClose, mixerType, onChannelsConfigured }) {
     const loadChannels = async () => {
         setLoading(true);
         try {
-            const maxCh = mixerType === 'allenheath' ? 48 : 32;
+            const maxCh = MIXER.MAX_CHANNELS[mixerType] || 32;
             const response = await ipcRenderer.invoke('send-command', {
                 type: 'QUERY_MIXER_CHANNELS',
                 data: { mixer_type: mixerType, max_channels: maxCh }
@@ -85,18 +86,18 @@ function MixerConfigurer({ isOpen, onClose, mixerType, onChannelsConfigured }) {
             if (response.status === 'ok' && response.channels) {
                 setChannels(response.channels);
             } else {
-                _setPlaceholderChannels(maxCh);
+                setPlaceholderChannels(maxCh);
             }
         } catch (error) {
             console.error('Failed to load channels:', error);
-            const maxCh = mixerType === 'allenheath' ? 48 : 32;
-            _setPlaceholderChannels(maxCh);
+            const maxCh = MIXER.MAX_CHANNELS[mixerType] || 32;
+            setPlaceholderChannels(maxCh);
         } finally {
             setLoading(false);
         }
     };
 
-    const _setPlaceholderChannels = (count) => {
+    const setPlaceholderChannels = (count) => {
         const chs = [];
         for (let i = 1; i <= count; i++) {
             chs.push({ channel: i, name: `Ch ${i.toString().padStart(2, '0')}`, fader: null, muted: false });
@@ -108,7 +109,7 @@ function MixerConfigurer({ isOpen, onClose, mixerType, onChannelsConfigured }) {
         setSyncing(true);
         try {
             // Ask backend to re-query faders from the physical mixer
-            const maxCh = mixerType === 'allenheath' ? 48 : 32;
+            const maxCh = MIXER.MAX_CHANNELS[mixerType] || 32;
             const response = await ipcRenderer.invoke('send-command', {
                 type: 'QUERY_MIXER_CHANNELS',
                 data: { mixer_type: mixerType, max_channels: maxCh, resync: true }

@@ -56,6 +56,7 @@ _relay_token: Optional[str] = None
 _relay_bridge_name: Optional[str] = None
 _relay_bridge_id: Optional[str] = None
 _relay_join_code: Optional[str] = None
+_relay_persistent_id: Optional[str] = None
 _relay_dispatch_fn: Optional[Callable] = None
 
 
@@ -139,6 +140,31 @@ def get_status() -> Dict[str, Any]:
             'join_code': _relay_join_code,
         },
     }
+
+
+def update_relay_metadata(metadata: Dict[str, Any]):
+    """Push updated metadata to the relay server.
+
+    This is sent as an `update_metadata` message over the existing relay
+    WebSocket. The relay stores it and includes it when operators join.
+    Used to send device info (mixer_type, cameras, etc.) after a project
+    connects so remote operators know what's available.
+    """
+    if not _relay_ws or not _relay_loop or not _relay_running:
+        print("  ⚠️  Relay: cannot update metadata — not connected", flush=True)
+        return False
+
+    message = json.dumps({
+        'type': 'update_metadata',
+        'metadata': metadata,
+    })
+    try:
+        asyncio.run_coroutine_threadsafe(_relay_send(message), _relay_loop)
+        print(f"  📤 Relay: metadata updated ({len(metadata)} keys)", flush=True)
+        return True
+    except Exception as e:
+        print(f"  ⚠️  Relay: metadata update failed: {e}", flush=True)
+        return False
 
 
 def _run_bridge():
@@ -251,11 +277,13 @@ def _run_bridge():
 
 def start_relay_client(dispatch_fn: Callable, relay_url: str,
                        relay_token: str, bridge_name: str = 'Unnamed Bridge',
-                       metadata: Dict[str, Any] = None) -> bool:
+                       metadata: Dict[str, Any] = None,
+                       persistent_id: str = None) -> bool:
     """Connect to the ProductionAIO relay server in a background thread.
 
     The bridge registers with the relay and receives operator commands through it.
-    No port-forwarding or public IP needed.
+    No port-forwarding or public IP needed. If already connected, stops the
+    existing connection before starting a new one.
 
     Args:
         dispatch_fn: The command dispatcher
@@ -263,14 +291,24 @@ def start_relay_client(dispatch_fn: Callable, relay_url: str,
         relay_token: Authentication token (matches RELAY_SECRET on the relay)
         bridge_name: Human-readable name for this bridge
         metadata: Optional dict of extra info (version, connected devices, etc.)
+        persistent_id: Stable UUID for this bridge (survives reconnections, enables operator reconnect)
     """
     global _relay_thread, _relay_dispatch_fn, _relay_url, _relay_token
-    global _relay_bridge_name, _relay_running
+    global _relay_bridge_name, _relay_running, _relay_persistent_id
+
+    # Stop any existing relay connection first to prevent duplicate bridges
+    if _relay_running or _relay_ws is not None:
+        print("  🔄 Relay: stopping existing connection before reconnecting...", flush=True)
+        stop_relay_client()
+        # Give the old thread a moment to clean up
+        if _relay_thread and _relay_thread.is_alive():
+            _relay_thread.join(timeout=3)
 
     _relay_dispatch_fn = dispatch_fn
     _relay_url = relay_url
     _relay_token = relay_token
     _relay_bridge_name = bridge_name
+    _relay_persistent_id = persistent_id
     _relay_running = True
 
     _relay_thread = threading.Thread(
@@ -285,10 +323,20 @@ def start_relay_client(dispatch_fn: Callable, relay_url: str,
 
 def stop_relay_client():
     """Disconnect from the relay server."""
-    global _relay_running, _relay_ws, _relay_loop
+    global _relay_running, _relay_ws, _relay_loop, _relay_join_code, _relay_bridge_id
     _relay_running = False
+    # Close the WebSocket if it's open
+    if _relay_ws and _relay_loop and _relay_loop.is_running():
+        try:
+            import asyncio
+            asyncio.run_coroutine_threadsafe(_relay_ws.close(), _relay_loop)
+        except Exception:
+            pass
     if _relay_loop and _relay_loop.is_running():
         _relay_loop.call_soon_threadsafe(_relay_loop.stop)
+    _relay_ws = None
+    _relay_join_code = None
+    _relay_bridge_id = None
 
 
 async def _relay_send(message: str):
@@ -326,12 +374,15 @@ def _run_relay_client(metadata: Dict[str, Any]):
                     reconnect_delay = 2  # Reset on successful connect
 
                     # Register with relay
-                    await ws.send(json.dumps({
+                    reg_payload = {
                         'type': 'register',
                         'token': _relay_token,
                         'name': _relay_bridge_name,
                         'metadata': metadata,
-                    }))
+                    }
+                    if _relay_persistent_id:
+                        reg_payload['persistent_id'] = _relay_persistent_id
+                    await ws.send(json.dumps(reg_payload))
 
                     # Wait for registration response
                     reg_raw = await asyncio.wait_for(ws.recv(), timeout=10)

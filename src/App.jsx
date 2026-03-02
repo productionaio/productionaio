@@ -121,19 +121,22 @@ function App() {
         cameras: {},   // { cam_id: { status, sim } }
     });
     const [devicePings, setDevicePings] = React.useState({}); // { device_key: { latency_ms, reachable } }
-    const [connectionMode, setConnectionMode] = React.useState('local'); // 'local' | 'remote' | 'relay'
+    const [connectionMode, setConnectionMode] = React.useState(MODE.LOCAL);
     const [isConnecting, setIsConnecting] = React.useState(false);
     const [sceneLoading, setSceneLoading] = React.useState(null); // null | { type: 'store'|'recall', id }
 
-    // View state machine: 'loading' | 'role-select' | 'dashboard' | 'control'
-    const [currentView, setCurrentView] = React.useState('loading');
-    const [appRole, setAppRole] = React.useState(null); // 'client' | 'operator' | null
+    // View state machine
+    const [currentView, setCurrentView] = React.useState(VIEW.LOADING);
+    const [appRole, setAppRole] = React.useState(null);
     const [profiles, setProfiles] = React.useState([]);
     const [lastConnectedProfile, setLastConnectedProfile] = React.useState(null);
     const [showWizard, setShowWizard] = React.useState(false);
     const [bridgeStatus, setBridgeStatus] = React.useState(null);
+    const [savedBridges, setSavedBridges] = React.useState(
+        () => { try { return JSON.parse(localStorage.getItem('paio_saved_bridges') || '[]'); } catch { return []; } }
+    );
 
-    const KNOBS_PER_PAGE = 8;
+    const { VIEW, ROLE, MODE, RELAY, POLL, MIXER, SILENT_COMMANDS } = PAIO;
 
     const handleCommand = async (type, data) => {
         try {
@@ -142,8 +145,7 @@ function App() {
                 return response;
             } else {
                 // Only toast for user-initiated commands, not background polls
-                const silentCommands = ['QUERY_ATEM_STATE', 'QUERY_DEVICE_STATUS', 'PING_DEVICES', 'QUERY_MIXER_CHANNELS'];
-                if (!silentCommands.includes(type)) {
+                if (!SILENT_COMMANDS.includes(type)) {
                     toast.error('Command Failed', response.message || 'An unexpected error occurred');
                 }
                 return response;
@@ -160,11 +162,11 @@ function App() {
 
         // Determine connection mode from response or churchData
         if (response?.relay) {
-            setConnectionMode('relay');
+            setConnectionMode(MODE.RELAY);
         } else if (response?.remote) {
-            setConnectionMode('remote');
+            setConnectionMode(MODE.REMOTE);
         } else {
-            setConnectionMode('local');
+            setConnectionMode(MODE.LOCAL);
         }
         // Only include cameras that have a real IP configured
         const validCameras = (churchData.cameras || []).filter(c =>
@@ -176,7 +178,7 @@ function App() {
         }
 
         const mixerType = churchData.mixer_type || 'behringer';
-        const maxCh = mixerType === 'allenheath' ? 48 : 32;
+        const maxCh = MIXER.ALLEN_HEATH_TYPES.includes(mixerType) ? (MIXER.MAX_CHANNELS[mixerType] || 48) : (MIXER.MAX_CHANNELS[mixerType] || 32);
 
         // Demo mode: pre-populate everything for a virtual soundcheck
         if (churchData._demo || churchData.mixer_ip === 'SIM') {
@@ -280,10 +282,21 @@ function App() {
         toast.success('Connected', `Connected to ${churchData.name}`);
 
         // Re-register relay bridge with project name (if relay not already connected)
-        if (appRole === 'client' && connectionMode !== 'relay') {
+        if (appRole === ROLE.CLIENT && connectionMode !== MODE.RELAY) {
             if (!bridgeStatus?.relay?.connected) {
-                startRelayBridge(churchData.name || 'ProductionAIO');
+                startRelayBridge(churchData.name || 'ProductionAIO', churchData.persistent_id);
             }
+            // Push device metadata to relay so operators know what's available
+            handleCommand('UPDATE_RELAY_METADATA', {
+                metadata: {
+                    mixer_type: churchData.mixer_type || null,
+                    mixer_ip: churchData.mixer_ip || null,
+                    atem_ip: churchData.atem_ip || null,
+                    atem_id: churchData.atem_id || 'atem1',
+                    cameras: (churchData.cameras || []).filter(c => c.ip && c.ip.trim()),
+                    channel_config: churchData.channel_config || null,
+                },
+            }).catch(() => {}); // Best effort — relay may not be connected yet
         }
     };
 
@@ -327,18 +340,28 @@ function App() {
 
     const handleDisconnect = async () => {
         const name = connectedChurch?.name;
-        await handleCommand('DISCONNECT_CHURCH', {});
-        // Keep relay bridge running — join code stays available across project switches
+        const isOperatorRelay = connectedChurch?._relay;
+
+        if (isOperatorRelay) {
+            // Operator: disconnect from relay, restart local backend
+            await ipcRenderer.invoke('disconnect-relay');
+        } else {
+            // Client: disconnect from local hardware
+            await handleCommand('DISCONNECT_CHURCH', {});
+        }
+
+        // Keep relay bridge running for clients — join code stays available across project switches
         setConnectedChurch(null);
         setCameras([]);
         setSelectedCamera(null);
         setFaderValues({});
+        setMeterLevels({});
         setDeviceStatus({ mixer: null, atem: {}, cameras: {} });
         setStoredSceneIds([]);
-        setConnectionMode('local');
+        setConnectionMode(MODE.LOCAL);
         setStatus('Ready');
-        setCurrentView('dashboard');
-        refreshProfiles();
+        setCurrentView(VIEW.DASHBOARD);
+        if (!isOperatorRelay) refreshProfiles();
         toast.info('Disconnected', name ? `Disconnected from ${name}` : 'Disconnected');
     };
 
@@ -544,8 +567,25 @@ function App() {
                     break;
                 case 'dashboard':
                     if (connectedChurch) handleDisconnect();
-                    else setCurrentView('dashboard');
+                    else setCurrentView(VIEW.DASHBOARD);
                     break;
+            }
+        };
+
+        // Bridge disconnection handler (operator mode — relay bridge went offline)
+        const handleBackendStatus = (event, data) => {
+            if (data.status === 'bridge_disconnected' || (data.status === 'disconnected' && data.relay)) {
+                toast.error('Bridge Disconnected', 'The remote bridge has gone offline');
+                // Clean up operator state
+                setConnectedChurch(null);
+                setCameras([]);
+                setSelectedCamera(null);
+                setFaderValues({});
+                setMeterLevels({});
+                setDeviceStatus({ mixer: null, atem: {}, cameras: {} });
+                setConnectionMode(MODE.LOCAL);
+                setStatus('Ready');
+                setCurrentView(VIEW.DASHBOARD);
             }
         };
 
@@ -557,6 +597,7 @@ function App() {
             ipcRenderer.on('device-status-update', handleDeviceStatus);
             ipcRenderer.on('device-status-update-all', handleDeviceStatusAll);
             ipcRenderer.on('menu-action', handleMenuAction);
+            ipcRenderer.on('backend-status', handleBackendStatus);
         }
 
         return () => {
@@ -567,6 +608,7 @@ function App() {
                 ipcRenderer.removeListener('device-status-update', handleDeviceStatus);
                 ipcRenderer.removeListener('device-status-update-all', handleDeviceStatusAll);
                 ipcRenderer.removeListener('menu-action', handleMenuAction);
+                ipcRenderer.removeListener('backend-status', handleBackendStatus);
             }
         };
     }, []);
@@ -632,7 +674,7 @@ function App() {
         };
 
         poll(); // initial
-        const interval = setInterval(poll, 2000);
+        const interval = setInterval(poll, POLL.ATEM);
         return () => clearInterval(interval);
     }, [connectedChurch?.atem_ip, connectedChurch?.atem_id]);
 
@@ -656,7 +698,7 @@ function App() {
         };
 
         pingDevices();
-        const interval = setInterval(pingDevices, 5000); // Every 5 seconds
+        const interval = setInterval(pingDevices, POLL.DEVICE_PING);
         return () => clearInterval(interval);
     }, [connectedChurch]);
 
@@ -767,17 +809,16 @@ function App() {
     }, [isModalOpen, connectedChurch, selectedCamera]);
 
     // Start relay bridge and poll for join code (client mode)
-    // Relay token for bridge.productionaio.com
-    const RELAY_TOKEN = '8b9c1c7ee544ccf15b7670804410e473f400b95a4de877c1341d31c5e55f7c8f';
-
-    const startRelayBridge = React.useCallback(async (bridgeName) => {
+    const startRelayBridge = React.useCallback(async (bridgeName, persistentId) => {
         try {
-            await handleCommand('START_RELAY_BRIDGE', {
-                relay_url: 'wss://bridge.productionaio.com/bridge',
-                relay_token: RELAY_TOKEN,
+            const bridgeData = {
+                relay_url: RELAY.WS,
+                relay_token: RELAY.TOKEN,
                 bridge_name: bridgeName || 'ProductionAIO',
                 metadata: {},
-            });
+            };
+            if (persistentId) bridgeData.persistent_id = persistentId;
+            await handleCommand('START_RELAY_BRIDGE', bridgeData);
             // Poll for join code with retries
             const pollJoinCode = async (retries) => {
                 try {
@@ -790,10 +831,10 @@ function App() {
                     }
                 } catch (e) { /* ignore */ }
                 if (retries > 0) {
-                    setTimeout(() => pollJoinCode(retries - 1), 2000);
+                    setTimeout(() => pollJoinCode(retries - 1), POLL.JOIN_CODE);
                 }
             };
-            setTimeout(() => pollJoinCode(3), 2000);
+            setTimeout(() => pollJoinCode(3), POLL.JOIN_CODE);
         } catch (e) { /* relay is optional */ }
     }, []);
 
@@ -815,48 +856,54 @@ function App() {
 
                     // First time — no role set
                     if (!role) {
-                        setCurrentView('role-select');
+                        setCurrentView(VIEW.ROLE_SELECT);
                         return;
                     }
 
                     // Client: start relay bridge immediately for join code
-                    if (role === 'client') {
-                        const name = lastProfile || loadedProfiles[0]?.name || 'ProductionAIO';
-                        startRelayBridge(name);
+                    if (role === ROLE.CLIENT) {
+                        const matchProfile = loadedProfiles.find(p => p.name === lastProfile) || loadedProfiles[0];
+                        const name = matchProfile?.name || 'ProductionAIO';
+                        startRelayBridge(name, matchProfile?.persistent_id);
                     }
 
-                    // Auto-connect to last profile if it exists
+                    // Auto-connect: find the best profile to connect
+                    let autoProfile = null;
                     if (lastProfile && loadedProfiles.length > 0) {
-                        const matchingProfile = loadedProfiles.find(p => p.name === lastProfile);
-                        if (matchingProfile) {
-                            setIsConnecting(true);
-                            setCurrentView('control');
-                            try {
-                                const connectResp = await ipcRenderer.invoke('send-command', {
-                                    type: 'CONNECT_CHURCH', data: matchingProfile
-                                });
-                                if (connectResp.status === 'ok') {
-                                    handleConnect(matchingProfile, connectResp);
-                                } else {
-                                    // Auto-connect failed, go to dashboard
-                                    setIsConnecting(false);
-                                    setCurrentView('dashboard');
-                                }
-                            } catch (e) {
-                                setIsConnecting(false);
-                                setCurrentView('dashboard');
-                            }
-                            return;
-                        }
+                        autoProfile = loadedProfiles.find(p => p.name === lastProfile);
+                    }
+                    // For clients: if no last profile but only one exists, use it
+                    if (!autoProfile && role === ROLE.CLIENT && loadedProfiles.length === 1) {
+                        autoProfile = loadedProfiles[0];
                     }
 
-                    // Role set but no last profile — show dashboard
-                    setCurrentView('dashboard');
+                    if (autoProfile) {
+                        setIsConnecting(true);
+                        setCurrentView(VIEW.CONTROL);
+                        try {
+                            const connectResp = await ipcRenderer.invoke('send-command', {
+                                type: 'CONNECT_CHURCH', data: autoProfile
+                            });
+                            if (connectResp.status === 'ok') {
+                                handleConnect(autoProfile, connectResp);
+                            } else {
+                                setIsConnecting(false);
+                                setCurrentView(VIEW.DASHBOARD);
+                            }
+                        } catch (e) {
+                            setIsConnecting(false);
+                            setCurrentView(VIEW.DASHBOARD);
+                        }
+                        return;
+                    }
+
+                    // Role set but no profile to auto-connect — show dashboard
+                    setCurrentView(VIEW.DASHBOARD);
                 }
             } catch (e) {
                 // Backend not ready yet — retry after short delay
                 setTimeout(() => {
-                    setCurrentView('dashboard');
+                    setCurrentView(VIEW.DASHBOARD);
                 }, 2000);
             }
         };
@@ -867,17 +914,16 @@ function App() {
     const handleWizardComplete = async (profileData) => {
         setShowWizard(false);
 
-        // Save the profile
+        // Save the profile (best effort — CONNECT_CHURCH also auto-saves as fallback)
         try {
             await handleCommand('SAVE_PROFILE', { profile: profileData });
-            toast.success('Profile Saved', `${profileData.name} has been saved`);
         } catch (e) {
-            toast.error('Save Failed', 'Could not save the profile');
+            console.warn('SAVE_PROFILE failed, will auto-save on connect:', e.message || e);
         }
 
         // Connect with the new profile
         setIsConnecting(true);
-        setCurrentView('control');
+        setCurrentView(VIEW.CONTROL);
         try {
             const response = await handleCommand('CONNECT_CHURCH', profileData);
             if (response.status === 'ok') {
@@ -885,11 +931,11 @@ function App() {
                 toast.success('Connected', `Connected to ${profileData.name}`);
             } else {
                 setIsConnecting(false);
-                setCurrentView('dashboard');
+                setCurrentView(VIEW.DASHBOARD);
             }
         } catch (e) {
             setIsConnecting(false);
-            setCurrentView('dashboard');
+            setCurrentView(VIEW.DASHBOARD);
             toast.error('Connection Failed', 'Could not connect to devices');
         }
 
@@ -921,33 +967,33 @@ function App() {
             // Best effort
         }
         // Client: start relay bridge immediately for join code
-        if (role === 'client') {
+        if (role === ROLE.CLIENT) {
             startRelayBridge('ProductionAIO');
         }
-        setCurrentView('dashboard');
+        setCurrentView(VIEW.DASHBOARD);
     };
 
     // Change role (from dashboard header)
     const handleChangeRole = async () => {
-        setCurrentView('role-select');
+        setCurrentView(VIEW.ROLE_SELECT);
     };
 
     // Dashboard: select/connect to a profile
     const handleSelectProfile = async (profile) => {
         setIsConnecting(true);
-        setCurrentView('control');
+        setCurrentView(VIEW.CONTROL);
         try {
             const response = await handleCommand('CONNECT_CHURCH', profile);
             if (response.status === 'ok') {
                 handleConnect(profile, response);
             } else {
                 setIsConnecting(false);
-                setCurrentView('dashboard');
+                setCurrentView(VIEW.DASHBOARD);
                 toast.error('Connection Failed', response.message || 'Could not connect');
             }
         } catch (e) {
             setIsConnecting(false);
-            setCurrentView('dashboard');
+            setCurrentView(VIEW.DASHBOARD);
             toast.error('Connection Failed', 'Could not communicate with backend');
         }
     };
@@ -971,21 +1017,102 @@ function App() {
     };
 
     // Dashboard: operator join via relay
-    const handleOperatorJoin = async (joinCode) => {
+    const handleOperatorJoin = async (joinCode, operatorName) => {
         try {
             const result = await ipcRenderer.invoke('connect-relay', {
-                relayUrl: 'wss://bridge.productionaio.com',
+                relayUrl: RELAY.URL,
                 token: '',
                 bridgeId: null,
-                operatorName: 'Operator',
+                operatorName: operatorName || 'Operator',
                 joinCode: joinCode,
             });
-            if (result && result.success) {
-                setConnectionMode('relay');
-                setCurrentView('control');
-                toast.success('Connected', `Connected via join code ${joinCode}`);
+            if (result && result.status === 'ok') {
+                // Build virtual connectedChurch from relay metadata
+                const meta = result.metadata || {};
+                const virtualChurch = {
+                    name: result.bridgeName || 'Remote Bridge',
+                    mixer_type: meta.mixer_type || null,
+                    mixer_ip: meta.mixer_ip || null,
+                    atem_ip: meta.atem_ip || null,
+                    atem_id: meta.atem_id || 'atem1',
+                    cameras: meta.cameras || [],
+                    channel_config: meta.channel_config || null,
+                    _remote: true,
+                    _relay: true,
+                    _bridgeId: result.bridgeId,
+                    _persistentId: result.persistentId,
+                };
+
+                setConnectedChurch(virtualChurch);
+                setConnectionMode(MODE.RELAY);
+
+                // Set up cameras from metadata
+                const validCameras = (virtualChurch.cameras || []).filter(c =>
+                    c.ip && c.ip.trim() !== '' && c.ip.trim() !== '0.0.0.0'
+                );
+                setCameras(validCameras);
+                if (validCameras.length > 0) setSelectedCamera(validCameras[0].id);
+
+                // Set initial channel config from metadata (if available)
+                if (virtualChurch.channel_config) {
+                    setConfiguredChannels(virtualChurch.channel_config);
+                } else {
+                    setConfiguredChannels({ selectedChannels: [1, 2, 3, 4, 5, 6, 7, 8], channelNames: {} });
+                }
+
+                // Seed device status from metadata
+                setDeviceStatus({
+                    mixer: virtualChurch.mixer_ip ? { device: 'mixer', status: 'connected', ip: virtualChurch.mixer_ip } : null,
+                    atem: virtualChurch.atem_ip ? { [virtualChurch.atem_id]: { status: 'connected' } } : {},
+                    cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'connected' }; return acc; }, {}),
+                });
+
+                setCurrentView(VIEW.CONTROL);
+                setStatus(`Remote: ${virtualChurch.name}`);
+                toast.success('Connected', `Joined "${result.bridgeName}" as operator`);
+
+                // Query live state from remote bridge (routes through relay automatically)
+                if (virtualChurch.mixer_ip) {
+                    const mixerType = virtualChurch.mixer_type || 'behringer';
+                    const maxCh = MIXER.ALLEN_HEATH_TYPES.includes(mixerType) ? MIXER.MAX_CHANNELS[mixerType] || 32 : 32;
+                    handleCommand('QUERY_MIXER_CHANNELS', { mixer_type: mixerType, max_channels: maxCh })
+                        .then(resp => {
+                            if (resp?.status === 'ok' && Array.isArray(resp.channels)) {
+                                const names = resp.channels.reduce((acc, ch) => { acc[ch.channel] = ch.name; return acc; }, {});
+                                const faders = {};
+                                resp.channels.forEach(ch => { if (ch.fader != null) faders[ch.channel] = ch.fader; });
+                                setConfiguredChannels(prev => ({ ...prev, channelNames: { ...(prev.channelNames || {}), ...names } }));
+                                setFaderValues(prev => ({ ...prev, ...faders }));
+                            }
+                        }).catch(() => {});
+                }
+                if (virtualChurch.atem_ip) {
+                    handleCommand('QUERY_ATEM_STATE', { atem_id: virtualChurch.atem_id })
+                        .catch(() => {});
+                }
+
+                // Save this bridge for future reconnection (localStorage)
+                try {
+                    const newBridge = {
+                        name: result.bridgeName,
+                        persistentId: result.persistentId,
+                        joinCode: joinCode,
+                        lastConnected: new Date().toISOString(),
+                    };
+                    const existing = JSON.parse(localStorage.getItem('paio_saved_bridges') || '[]');
+                    // Update or add — deduplicate by persistentId or name
+                    const filtered = existing.filter(b =>
+                        (newBridge.persistentId && b.persistentId !== newBridge.persistentId) ||
+                        (!newBridge.persistentId && b.name !== newBridge.name)
+                    );
+                    filtered.unshift(newBridge); // Most recent first
+                    const trimmed = filtered.slice(0, 10); // Keep max 10
+                    localStorage.setItem('paio_saved_bridges', JSON.stringify(trimmed));
+                    setSavedBridges(trimmed);
+                } catch (e) { /* best effort */ }
+
             } else {
-                throw new Error(result?.error || 'Connection failed');
+                throw new Error(result?.message || result?.error || 'Connection failed');
             }
         } catch (e) {
             throw e; // Let DashboardScreen handle the error
@@ -994,8 +1121,8 @@ function App() {
 
     // Poll bridge status periodically (for bridge status bar on dashboard + control)
     React.useEffect(() => {
-        if (appRole !== 'client') return;
-        if (currentView !== 'dashboard' && currentView !== 'control') return;
+        if (appRole !== ROLE.CLIENT) return;
+        if (currentView !== VIEW.DASHBOARD && currentView !== VIEW.CONTROL) return;
         const pollBridge = async () => {
             try {
                 const resp = await handleCommand('GET_JOIN_CODE', {});
@@ -1010,14 +1137,14 @@ function App() {
             } catch (e) { /* best effort */ }
         };
         pollBridge();
-        const interval = setInterval(pollBridge, 10000);
+        const interval = setInterval(pollBridge, POLL.BRIDGE);
         return () => clearInterval(interval);
     }, [currentView, appRole]);
 
     return (
         <div className="app">
             {/* Loading Screen */}
-            {currentView === 'loading' && (
+            {currentView === VIEW.LOADING && (
                 <div className="loading-screen">
                     <div className="loading-logo">
                         <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -1031,7 +1158,7 @@ function App() {
             )}
 
             {/* Role Selection Screen */}
-            {currentView === 'role-select' && (
+            {currentView === VIEW.ROLE_SELECT && (
                 <div className="role-select-screen">
                     <div className="role-select-hero">
                         <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -1042,7 +1169,7 @@ function App() {
                         <p>How will you use this app?</p>
                     </div>
                     <div className="role-select-cards">
-                        <button className="role-card" onClick={() => handleRoleSelect('client')}>
+                        <button className="role-card" onClick={() => handleRoleSelect(ROLE.CLIENT)}>
                             <div className="role-card-icon role-icon-client">
                                 <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                                     <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -1052,7 +1179,7 @@ function App() {
                             <h3>Client</h3>
                             <p>I'm at the venue. Set up and control devices locally. Operators can connect remotely to help.</p>
                         </button>
-                        <button className="role-card" onClick={() => handleRoleSelect('operator')}>
+                        <button className="role-card" onClick={() => handleRoleSelect(ROLE.OPERATOR)}>
                             <div className="role-card-icon role-icon-operator">
                                 <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                                     <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
@@ -1069,7 +1196,7 @@ function App() {
             )}
 
             {/* Dashboard Screen */}
-            {currentView === 'dashboard' && (
+            {currentView === VIEW.DASHBOARD && (
                 <DashboardScreen
                     profiles={profiles}
                     role={appRole}
@@ -1082,11 +1209,12 @@ function App() {
                     onOperatorJoin={handleOperatorJoin}
                     onChangeRole={handleChangeRole}
                     bridgeStatus={bridgeStatus}
+                    savedBridges={savedBridges}
                 />
             )}
 
             {/* Control Surface */}
-            {currentView === 'control' && (
+            {currentView === VIEW.CONTROL && (
             <>
             <header className="app-header">
                 <h1>Production AIO</h1>
@@ -1095,13 +1223,15 @@ function App() {
                         <>
                             <div className="connection-info">
                                 <span className={`connected-badge mode-${connectionMode}`}>
-                                    {'\u25CF'} {connectionMode === 'relay' ? 'Cloud' : connectionMode === 'remote' ? 'Bridge' : 'Local'}
+                                    {'\u25CF'} {connectionMode === MODE.RELAY ? 'Cloud' : connectionMode === MODE.REMOTE ? 'Bridge' : 'Local'}
                                 </span>
                                 <span className="church-name">{connectedChurch.name}</span>
                             </div>
-                            <button className={`btn-save-project ${saveFlash ? 'saved' : ''}`} onClick={handleSaveProject}>
-                                Save
-                            </button>
+                            {!connectedChurch._relay && (
+                                <button className={`btn-save-project ${saveFlash ? 'saved' : ''}`} onClick={handleSaveProject}>
+                                    Save
+                                </button>
+                            )}
                             {bridgeStatus?.relay?.join_code && (
                                 <span className="join-code-badge" title="Share this code with a remote operator">
                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -1111,12 +1241,14 @@ function App() {
                                     {bridgeStatus.relay.join_code}
                                 </span>
                             )}
-                            <button className="btn-settings" onClick={() => setIsModalOpen(true)} title="Settings">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <circle cx="12" cy="12" r="3"></circle>
-                                    <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path>
-                                </svg>
-                            </button>
+                            {!connectedChurch._relay && (
+                                <button className="btn-settings" onClick={() => setIsModalOpen(true)} title="Settings">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <circle cx="12" cy="12" r="3"></circle>
+                                        <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path>
+                                    </svg>
+                                </button>
+                            )}
                             <button className="btn-disconnect" onClick={handleDisconnect}>
                                 Disconnect
                             </button>
@@ -1251,9 +1383,9 @@ function App() {
                         <section className="audio-section">
                             {(() => {
                                 const allChs = configuredChannels.selectedChannels;
-                                const totalPages = Math.ceil(allChs.length / KNOBS_PER_PAGE);
+                                const totalPages = Math.ceil(allChs.length / MIXER.KNOBS_PER_PAGE);
                                 const safePage = Math.min(knobPage, totalPages - 1);
-                                const pageChs = allChs.slice(safePage * KNOBS_PER_PAGE, (safePage + 1) * KNOBS_PER_PAGE);
+                                const pageChs = allChs.slice(safePage * MIXER.KNOBS_PER_PAGE, (safePage + 1) * MIXER.KNOBS_PER_PAGE);
                                 const needsPaging = totalPages > 1;
 
                                 return (
@@ -1347,16 +1479,16 @@ function App() {
                 onClose={() => {
                     setIsModalOpen(false);
                     // If we were editing from dashboard, clear temporary connectedChurch
-                    if (currentView === 'dashboard' && connectedChurch && !connectedChurch._connected) {
+                    if (currentView === VIEW.DASHBOARD && connectedChurch && !connectedChurch._connected) {
                         setConnectedChurch(null);
                     }
                 }}
                 onConnect={(churchData, response) => {
                     handleConnect(churchData, response);
-                    setCurrentView('control');
+                    setCurrentView(VIEW.CONTROL);
                 }}
                 onConnecting={() => setIsConnecting(true)}
-                isConnected={!!connectedChurch && currentView === 'control'}
+                isConnected={!!connectedChurch && currentView === VIEW.CONTROL}
                 onLaunchWizard={() => setShowWizard(true)}
             />
             {connectedChurch && (

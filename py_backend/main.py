@@ -4,6 +4,7 @@ import os
 import time
 import traceback
 import argparse
+import uuid
 
 # Parse CLI args for bridge / relay mode
 _parser = argparse.ArgumentParser(description='Production AIO Backend')
@@ -33,8 +34,8 @@ try:
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.stream_server import start_stream_server, stop_stream_server, add_stream, is_running as stream_server_running
     from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices
-    from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client
-    from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet
+    from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata
+    from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -253,15 +254,28 @@ def dispatch_command(cmd_type, data):
         update_state("atem", {"id": atem_id, "ip": atem_ip, "connected": atem_success})
         publish_event("CONNECTED", {"church": church_name})
 
-        # Auto-save last connected profile
+        # Auto-save last connected profile + ensure profile exists in config
         try:
             _config_path = os.path.join(os.path.dirname(__file__), 'config.json')
             if os.path.exists(_config_path):
                 with open(_config_path, 'r') as _f:
                     _cfg = json.load(_f)
-                _cfg['last_connected_profile'] = church_name
-                with open(_config_path, 'w') as _f:
-                    json.dump(_cfg, _f, indent=2)
+            else:
+                _cfg = {"churches": [], "default_profile": None, "role": None, "last_connected_profile": None}
+            _cfg['last_connected_profile'] = church_name
+            # Defense-in-depth: if this profile doesn't exist yet, save it now
+            # (covers case where SAVE_PROFILE command failed due to ZMQ timeout)
+            _churches = _cfg.get('churches', [])
+            _existing = next((c for c in _churches if c.get('name') == church_name), None)
+            if not _existing:
+                _profile = dict(data)  # full connect data IS the profile
+                if not _profile.get('persistent_id'):
+                    _profile['persistent_id'] = str(uuid.uuid4())
+                _churches.append(_profile)
+                _cfg['churches'] = _churches
+                print(f"  💾 Auto-saved new profile: {church_name}", flush=True)
+            with open(_config_path, 'w') as _f:
+                json.dump(_cfg, _f, indent=2)
         except Exception:
             pass  # Non-critical
 
@@ -327,7 +341,20 @@ def dispatch_command(cmd_type, data):
         try:
             with open(config_path, 'r') as f:
                 config = json.load(f)
-            response["profiles"] = config.get('churches', [])
+            churches = config.get('churches', [])
+
+            # Auto-generate persistent_id for any profile missing one
+            needs_save = False
+            for church in churches:
+                if not church.get('persistent_id'):
+                    church['persistent_id'] = str(uuid.uuid4())
+                    needs_save = True
+            if needs_save:
+                config['churches'] = churches
+                with open(config_path, 'w') as f:
+                    json.dump(config, f, indent=2)
+
+            response["profiles"] = churches
             response["role"] = config.get('role', None)
             response["last_connected_profile"] = config.get('last_connected_profile', None)
             response["message"] = f"Loaded {len(response['profiles'])} profiles"
@@ -637,6 +664,14 @@ def dispatch_command(cmd_type, data):
             response["atem_state"] = None
             response["message"] = f"ATEM {atem_id} not connected"
 
+    elif cmd_type == 'GET_NETWORK_INTERFACES':
+        try:
+            ifaces = get_network_interfaces()
+            response["interfaces"] = ifaces
+            response["message"] = f"Found {len(ifaces)} interface(s)"
+        except Exception as e:
+            response = {"status": "error", "message": f"Failed to list interfaces: {str(e)}"}
+
     elif cmd_type == 'SCAN_NETWORK':
         subnet = data.get('subnet')  # None = auto-detect
         device_types = data.get('device_types')  # None = all types
@@ -671,6 +706,7 @@ def dispatch_command(cmd_type, data):
         relay_token = data.get('relay_token', '')
         bridge_name = data.get('bridge_name', 'Unnamed Bridge')
         metadata = data.get('metadata', {})
+        persistent_id = data.get('persistent_id', None)
         try:
             start_relay_client(
                 dispatch_fn=dispatch_command,
@@ -678,10 +714,22 @@ def dispatch_command(cmd_type, data):
                 relay_token=relay_token,
                 bridge_name=bridge_name,
                 metadata=metadata,
+                persistent_id=persistent_id,
             )
             response["message"] = f"Relay bridge starting: {bridge_name}"
         except Exception as e:
             response = {"status": "error", "message": f"Failed to start relay bridge: {str(e)}"}
+
+    elif cmd_type == 'UPDATE_RELAY_METADATA':
+        try:
+            metadata = data.get('metadata', {})
+            success = update_relay_metadata(metadata)
+            if success:
+                response["message"] = "Relay metadata updated"
+            else:
+                response = {"status": "error", "message": "Relay not connected — metadata not sent"}
+        except Exception as e:
+            response = {"status": "error", "message": f"Failed to update relay metadata: {str(e)}"}
 
     elif cmd_type == 'STOP_RELAY_BRIDGE':
         try:

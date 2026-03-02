@@ -1,11 +1,16 @@
+const TBAR_MAX = 10000;
+const TBAR_COMPLETE_THRESHOLD = 9500;
+const ATEM_FPS = 30;
+const MIN_RATE_FRAMES = 1;
+const MAX_RATE_FRAMES = 250;
+
 function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState }) {
     const [me, setMe] = React.useState(0);
-    const [transitionRate, setTransitionRate] = React.useState(30);
+    const [transitionRate, setTransitionRate] = React.useState(ATEM_FPS);
     const [flipFlop, setFlipFlop] = React.useState(false);
     const [tBarPosition, setTBarPosition] = React.useState(0);
     const [tBarActive, setTBarActive] = React.useState(false);
     const [tBarReversed, setTBarReversed] = React.useState(false);
-    const fps = 30;
 
     // Derive program/preview from live ATEM state, fall back to local tracking
     const meState = atemState?.mes?.[String(me)];
@@ -48,21 +53,21 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState }) {
     };
 
     const handleRateChange = (seconds) => {
-        const frames = Math.round(seconds * fps);
-        const clamped = Math.max(1, Math.min(250, frames));
+        const frames = Math.round(seconds * ATEM_FPS);
+        const clamped = Math.max(MIN_RATE_FRAMES, Math.min(MAX_RATE_FRAMES, frames));
         setTransitionRate(clamped);
         if (onCommand) {
             onCommand({ command: 'set_rate', me, rate: clamped });
         }
     };
 
-    // T-bar handlers — flip-flop: drag 0→10000, then next time 10000→0
+    // T-bar handlers — flip-flop: drag 0→TBAR_MAX, then next time TBAR_MAX→0
     const handleTBarChange = (e) => {
         const raw = parseInt(e.target.value);
         setTBarPosition(raw);
         setTBarActive(true);
         // Map slider value to ATEM position based on direction
-        const atemPos = tBarReversed ? (10000 - raw) : raw;
+        const atemPos = tBarReversed ? (TBAR_MAX - raw) : raw;
         if (onCommand) {
             onCommand({ command: 'transition_position', me, position: atemPos });
         }
@@ -70,16 +75,16 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState }) {
 
     const handleTBarRelease = () => {
         setTBarActive(false);
-        const atemPos = tBarReversed ? (10000 - tBarPosition) : tBarPosition;
-        if (atemPos >= 9500) {
+        const atemPos = tBarReversed ? (TBAR_MAX - tBarPosition) : tBarPosition;
+        if (atemPos >= TBAR_COMPLETE_THRESHOLD) {
             // Transition complete — flip direction, stay at end
-            setTBarPosition(tBarReversed ? 0 : 10000);
+            setTBarPosition(tBarReversed ? 0 : TBAR_MAX);
             setTBarReversed(!tBarReversed);
         }
         // Otherwise stay where user left it (no snap-back)
     };
 
-    const rateInSeconds = (transitionRate / fps).toFixed(1);
+    const rateInSeconds = (transitionRate / ATEM_FPS).toFixed(1);
 
     if (!connected) {
         return (
@@ -177,7 +182,7 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState }) {
                     <input
                         type="range"
                         min="0"
-                        max="10000"
+                        max={TBAR_MAX}
                         value={tBarPosition}
                         onChange={handleTBarChange}
                         onMouseUp={handleTBarRelease}

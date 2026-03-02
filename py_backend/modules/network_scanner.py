@@ -58,6 +58,82 @@ DEVICE_PROBES = {
 
 # ─── Public API ───────────────────────────────────────────────────────
 
+def get_network_interfaces() -> List[Dict[str, Any]]:
+    """List all network interfaces with their IPv4 addresses.
+
+    Returns a list of dicts like:
+        [
+            {
+                'name': 'en0',
+                'display_name': 'en0 - 192.168.1.100',
+                'addresses': ['192.168.1.100'],
+                'is_up': True,
+                'is_loopback': False,
+            },
+            ...
+        ]
+
+    Filters out loopback and link-local addresses. Prioritises interfaces
+    that have a default-route-reachable address.
+    """
+    try:
+        import psutil
+    except ImportError:
+        print("  ⚠️  psutil not installed — network interface list unavailable", flush=True)
+        print("     Install with: pip install psutil", flush=True)
+        return []
+
+    interfaces = []
+    stats = psutil.net_if_stats()  # {name: snicstats}
+    addrs = psutil.net_if_addrs()  # {name: [snicaddr]}
+
+    # Determine the "default" IP so we can mark it
+    default_ip = None
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(1)
+        s.connect(('8.8.8.8', 80))
+        default_ip = s.getsockname()[0]
+        s.close()
+    except Exception:
+        pass
+
+    for iface_name, addr_list in addrs.items():
+        stat = stats.get(iface_name)
+        is_up = stat.isup if stat else False
+
+        ipv4_addrs = []
+        for addr in addr_list:
+            # AF_INET = IPv4
+            if addr.family == socket.AF_INET:
+                ip = addr.address
+                # Skip loopback and link-local
+                if ip.startswith('127.') or ip.startswith('169.254.'):
+                    continue
+                ipv4_addrs.append(ip)
+
+        if not ipv4_addrs:
+            continue
+
+        is_default = default_ip in ipv4_addrs if default_ip else False
+        display = f"{iface_name} — {', '.join(ipv4_addrs)}"
+        if is_default:
+            display += ' (default)'
+
+        interfaces.append({
+            'name': iface_name,
+            'display_name': display,
+            'addresses': ipv4_addrs,
+            'is_up': is_up,
+            'is_loopback': False,
+            'is_default': is_default,
+        })
+
+    # Sort: default first, then up interfaces, then by name
+    interfaces.sort(key=lambda x: (not x['is_default'], not x['is_up'], x['name']))
+    return interfaces
+
+
 def get_local_subnet() -> Optional[str]:
     """Auto-detect the most likely LAN subnet by finding the default route interface.
 
