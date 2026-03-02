@@ -100,6 +100,8 @@ function AudioKnob({ channelID, label, value, onSlide, meterLevel }) {
 
 // Main App Component
 function App() {
+    const { VIEW, ROLE, MODE, RELAY, POLL, MIXER, SILENT_COMMANDS } = PAIO;
+
     const [status, setStatus] = React.useState('Ready');
     const [isModalOpen, setIsModalOpen] = React.useState(false);
     const [isMixerConfigOpen, setIsMixerConfigOpen] = React.useState(false);
@@ -135,8 +137,6 @@ function App() {
     const [savedBridges, setSavedBridges] = React.useState(
         () => { try { return JSON.parse(localStorage.getItem('paio_saved_bridges') || '[]'); } catch { return []; } }
     );
-
-    const { VIEW, ROLE, MODE, RELAY, POLL, MIXER, SILENT_COMMANDS } = PAIO;
 
     const handleCommand = async (type, data) => {
         try {
