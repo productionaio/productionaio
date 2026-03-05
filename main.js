@@ -66,29 +66,50 @@ function killZombiePython() {
 
 // 1. Spawn Python Backend
 function startPythonBackend() {
-    // In production builds, py_backend is in resources, otherwise it's in the project root
     const isPackaged = app.isPackaged;
-    const pyBackendDir = isPackaged
-        ? path.join(process.resourcesPath, 'py_backend')
-        : path.join(__dirname, 'py_backend');
-
-    // Use virtual environment Python if it exists, otherwise fall back to system Python
-    const venvPython = process.platform === 'win32'
-        ? path.join(pyBackendDir, 'venv', 'Scripts', 'python.exe')
-        : path.join(pyBackendDir, 'venv', 'bin', 'python3');
-
-    const systemPython = process.platform === 'win32' ? 'python' : 'python3';
-    const pythonPath = fs.existsSync(venvPython) ? venvPython : systemPython;
-
-    const scriptPath = path.join(pyBackendDir, 'main.py');
 
     // Kill any zombie Python backend from a previous run
     killZombiePython();
 
-    pythonProcess = spawn(pythonPath, ['-u', scriptPath], {
-        cwd: pyBackendDir,
-        stdio: ['ignore', 'pipe', 'pipe']
-    });
+    if (isPackaged) {
+        // ── Packaged mode: spawn the PyInstaller-built binary ──
+        const pyDistDir = path.join(process.resourcesPath, 'py_backend_dist', 'paio-backend');
+        const binaryName = process.platform === 'win32' ? 'paio-backend.exe' : 'paio-backend';
+        const binaryPath = path.join(pyDistDir, binaryName);
+
+        if (!fs.existsSync(binaryPath)) {
+            safeLog(`❌ FATAL: Python backend binary not found at: ${binaryPath}`, true);
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('backend-error', {
+                    message: `Backend binary missing: ${binaryPath}`,
+                    fatal: true
+                });
+            }
+            return;
+        }
+
+        safeLog(`🐍 Launching packaged backend: ${binaryPath}`);
+        pythonProcess = spawn(binaryPath, [], {
+            cwd: pyDistDir,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1' }
+        });
+    } else {
+        // ── Development mode: use venv or system Python ──
+        const pyBackendDir = path.join(__dirname, 'py_backend');
+        const venvPython = process.platform === 'win32'
+            ? path.join(pyBackendDir, 'venv', 'Scripts', 'python.exe')
+            : path.join(pyBackendDir, 'venv', 'bin', 'python3');
+        const systemPython = process.platform === 'win32' ? 'python' : 'python3';
+        const pythonPath = fs.existsSync(venvPython) ? venvPython : systemPython;
+        const scriptPath = path.join(pyBackendDir, 'main.py');
+
+        safeLog(`🐍 Launching dev backend: ${pythonPath} ${scriptPath}`);
+        pythonProcess = spawn(pythonPath, ['-u', scriptPath], {
+            cwd: pyBackendDir,
+            stdio: ['ignore', 'pipe', 'pipe']
+        });
+    }
 
     let zmqConnected = false;
 
@@ -115,15 +136,16 @@ function startPythonBackend() {
         safeLog(`Python Error: ${data.toString()}`, true);
     });
 
-    pythonProcess.on('close', (code) => {
-        safeLog(`Python process exited with code ${code}`);
+    pythonProcess.on('close', (code, signal) => {
+        safeLog(`Python process exited with code ${code}${signal ? `, signal ${signal}` : ''}`);
         zmqConnected = false;
-        if (code !== 0 && code !== null) {
-            safeLog('Python backend crashed. Attempting to restart...', true);
-            restartPythonBackend();
-        } else {
-            // Normal exit, reset restart counter
+        if (code === 0) {
+            // Clean exit — reset restart counter
             pythonRestartAttempts = 0;
+        } else {
+            // Crashed (non-zero code) or killed by signal (code null + signal set)
+            safeLog(`Python backend crashed${signal ? ` (${signal})` : ''}. Attempting to restart...`, true);
+            restartPythonBackend();
         }
     });
 

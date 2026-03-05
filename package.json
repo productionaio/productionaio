@@ -10,11 +10,13 @@
   "scripts": {
     "start": "electron .",
     "dev": "concurrently \"react-scripts start\" \"electron .\"",
+    "build:py": "cd py_backend && pyinstaller paio-backend.spec --clean --noconfirm",
+    "prebuild:mac": "npm run build:py",
+    "prebuild:win": "npm run build:py",
     "build": "electron-builder",
     "build:mac": "electron-builder --mac",
     "build:win": "electron-builder --win",
-    "build:linux": "electron-builder --linux",
-    "dist": "npm run build"
+    "dist": "npm run build:py && npm run build"
   },
   "dependencies": {
     "react": "^18.2.0",
@@ -50,7 +52,6 @@
     "files": [
       "main.js",
       "src/**/*",
-      "py_backend/**/*",
       "node_modules/**/*",
       "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}",
       "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}",
@@ -82,28 +83,14 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64", "ia32"]
+          "arch": ["x64"]
         },
         {
           "target": "portable",
-          "arch": ["x64", "ia32"]
+          "arch": ["x64"]
         }
       ],
       "icon": "build/icon.ico"
-    },
-    "linux": {
-      "target": [
-        {
-          "target": "AppImage",
-          "arch": ["x64"]
-        },
-        {
-          "target": "deb",
-          "arch": ["x64"]
-        }
-      ],
-      "category": "Utility",
-      "icon": "build/icon.png"
     },
     "nsis": {
       "oneClick": false,
@@ -113,14 +100,9 @@
     },
     "extraResources": [
       {
-        "from": "py_backend",
-        "to": "py_backend",
-        "filter": [
-          "**/*",
-          "!venv/**/*",
-          "!__pycache__/**/*",
-          "!*.pyc"
-        ]
+        "from": "py_backend/dist/paio-backend",
+        "to": "py_backend_dist/paio-backend",
+        "filter": ["**/*"]
       }
     ]
   }

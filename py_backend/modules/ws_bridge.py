@@ -322,18 +322,34 @@ def start_relay_client(dispatch_fn: Callable, relay_url: str,
 
 
 def stop_relay_client():
-    """Disconnect from the relay server."""
+    """Disconnect from the relay server.
+
+    Captures references to the WebSocket and event loop locally before
+    clearing globals, to avoid race conditions with the relay thread.
+    """
     global _relay_running, _relay_ws, _relay_loop, _relay_join_code, _relay_bridge_id
     _relay_running = False
+
+    # Capture refs locally — the relay thread may clear them concurrently
+    ws = _relay_ws
+    loop = _relay_loop
+
     # Close the WebSocket if it's open
-    if _relay_ws and _relay_loop and _relay_loop.is_running():
+    if ws and loop:
         try:
-            import asyncio
-            asyncio.run_coroutine_threadsafe(_relay_ws.close(), _relay_loop)
+            if loop.is_running():
+                asyncio.run_coroutine_threadsafe(ws.close(), loop)
         except Exception:
             pass
-    if _relay_loop and _relay_loop.is_running():
-        _relay_loop.call_soon_threadsafe(_relay_loop.stop)
+
+    # Stop the event loop so the relay thread can exit
+    if loop:
+        try:
+            if loop.is_running():
+                loop.call_soon_threadsafe(loop.stop)
+        except Exception:
+            pass
+
     _relay_ws = None
     _relay_join_code = None
     _relay_bridge_id = None

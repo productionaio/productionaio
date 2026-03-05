@@ -5,6 +5,23 @@ import time
 import traceback
 import argparse
 import uuid
+import signal
+
+# Log and exit cleanly on SIGTERM/SIGINT so Electron sees a real exit code
+# instead of `code null`. This helps diagnose unexpected kills.
+def _signal_handler(sig, frame):
+    sig_name = signal.Signals(sig).name if hasattr(signal, 'Signals') else str(sig)
+    print(f"🛑 Python received {sig_name} — exiting", flush=True)
+    sys.exit(128 + sig)
+
+signal.signal(signal.SIGTERM, _signal_handler)
+signal.signal(signal.SIGINT, _signal_handler)
+
+# PyInstaller support: when frozen, modules are bundled inside _MEIPASS
+if getattr(sys, 'frozen', False):
+    _base_path = sys._MEIPASS
+    if _base_path not in sys.path:
+        sys.path.insert(0, _base_path)
 
 # Parse CLI args for bridge / relay mode
 _parser = argparse.ArgumentParser(description='Production AIO Backend')

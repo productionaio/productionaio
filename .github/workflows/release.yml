@@ -4,66 +4,133 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build-mac:
-    runs-on: macos-latest
+  build-mac-arm64:
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
-      - run: npm ci
-      - run: npm run build:mac
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies & PyInstaller
+        run: |
+          cd py_backend
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Python backend (arm64)
+        run: |
+          cd py_backend
+          pyinstaller paio-backend.spec --clean --noconfirm
+          file dist/paio-backend/paio-backend
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Build Electron app (mac arm64)
+        run: npx electron-builder --mac --arm64
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - uses: actions/upload-artifact@v4
         with:
-          name: mac-build
-          path: dist/*.dmg
+          name: mac-arm64-build
+          path: |
+            dist/*.dmg
+            dist/*.zip
+
+  build-mac-x64:
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies & PyInstaller
+        run: |
+          cd py_backend
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Python backend (x64)
+        run: |
+          cd py_backend
+          pyinstaller paio-backend.spec --clean --noconfirm
+          file dist/paio-backend/paio-backend
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Build Electron app (mac x64)
+        run: npx electron-builder --mac --x64
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-x64-build
+          path: |
+            dist/*.dmg
+            dist/*.zip
 
   build-win:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
-      - run: npm ci
-      - run: npm run build:win
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies & PyInstaller
+        run: |
+          cd py_backend
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Python backend (Windows x64)
+        run: |
+          cd py_backend
+          pyinstaller paio-backend.spec --clean --noconfirm
+          dir dist\paio-backend\
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Build Electron app (Windows x64)
+        run: npx electron-builder --win --x64
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - uses: actions/upload-artifact@v4
         with:
           name: win-build
-          path: dist/*.exe
-
-  build-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-      - run: npm ci
-      - run: npm run build:linux
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-build
           path: |
-            dist/*.AppImage
-            dist/*.deb
+            dist/*.exe
 
   create-release:
-    needs: [build-mac, build-win, build-linux]
+    needs: [build-mac-arm64, build-mac-x64, build-win]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -76,7 +143,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          prerelease: true
+          name: "ProductionAIO ${{ github.ref_name }} (Beta)"
           files: |
-            artifacts/mac-build/*
+            artifacts/mac-arm64-build/*
+            artifacts/mac-x64-build/*
             artifacts/win-build/*
-            artifacts/linux-build/*

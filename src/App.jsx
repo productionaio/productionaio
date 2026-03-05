@@ -281,12 +281,10 @@ function App() {
         setStatus(`Connected to ${churchData.name}`);
         toast.success('Connected', `Connected to ${churchData.name}`);
 
-        // Re-register relay bridge with project name (if relay not already connected)
+        // Push device metadata to relay so operators know what's available
+        // NOTE: relay bridge is started once at app startup — don't restart it here
+        // to avoid a stop/start race condition that can crash the Python backend
         if (appRole === ROLE.CLIENT && connectionMode !== MODE.RELAY) {
-            if (!bridgeStatus?.relay?.connected) {
-                startRelayBridge(churchData.name || 'ProductionAIO', churchData.persistent_id);
-            }
-            // Push device metadata to relay so operators know what's available
             handleCommand('UPDATE_RELAY_METADATA', {
                 metadata: {
                     mixer_type: churchData.mixer_type || null,

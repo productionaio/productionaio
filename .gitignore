@@ -6,8 +6,12 @@ py_backend/**/__pycache__/
 
 # Build outputs
 dist/
-build/
 *.log
+
+# PyInstaller output
+py_backend/dist/
+py_backend/build/
+py_backend/build_venv/
 
 # Downloaded binaries (auto-installed by stream_server.py)
 py_backend/bin/
