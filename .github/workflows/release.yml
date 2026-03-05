@@ -39,16 +39,9 @@ jobs:
         run: npm install
 
       - name: Build Electron app (mac arm64)
-        run: npx electron-builder --mac --arm64
+        run: npx electron-builder --mac --arm64 --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mac-arm64-build
-          path: |
-            dist/*.dmg
-            dist/*.zip
 
   build-win:
     runs-on: windows-latest
@@ -79,32 +72,19 @@ jobs:
         run: npm install
 
       - name: Build Electron app (Windows x64)
-        run: npx electron-builder --win --x64
+        run: npx electron-builder --win --x64 --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: win-build
-          path: |
-            dist/*.exe
-
-  create-release:
+  finalize-release:
     needs: [build-mac-arm64, build-win]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Create GitHub Release
+      - name: Update release notes
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          prerelease: true
-          name: "ProductionAIO ${{ github.ref_name }} (Beta)"
-          files: |
-            artifacts/mac-arm64-build/*
-            artifacts/win-build/*
+          prerelease: false
+          name: "ProductionAIO ${{ github.ref_name }}"
