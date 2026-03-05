@@ -36,7 +36,7 @@ jobs:
           file dist/paio-backend/paio-backend
 
       - name: Install Node dependencies
-        run: npm ci
+        run: npm install
 
       - name: Build Electron app (mac arm64)
         run: npx electron-builder --mac --arm64
@@ -76,7 +76,7 @@ jobs:
           dir dist\paio-backend\
 
       - name: Install Node dependencies
-        run: npm ci
+        run: npm install
 
       - name: Build Electron app (Windows x64)
         run: npx electron-builder --win --x64
