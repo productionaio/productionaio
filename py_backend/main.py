@@ -31,7 +31,16 @@ _parser.add_argument('--bridge-token', type=str, default=None, help='Auth token 
 _parser.add_argument('--relay-url', type=str, default=None, help='Relay server URL (e.g. wss://bridge.productionaio.com/bridge)')
 _parser.add_argument('--relay-token', type=str, default=None, help='Relay auth token')
 _parser.add_argument('--bridge-name', type=str, default='Unnamed Bridge', help='Human-readable name for this bridge')
+_parser.add_argument('--config-dir', type=str, default=None, help='Directory for config.json (defaults to script dir)')
 _args = _parser.parse_args()
+
+# Resolve config path: use --config-dir if provided (packaged mode uses Electron userData),
+# otherwise fall back to the script directory (dev mode).
+if _args.config_dir:
+    os.makedirs(_args.config_dir, exist_ok=True)
+    CONFIG_PATH = os.path.join(_args.config_dir, 'config.json')
+else:
+    CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')
 
 print("🐍 Python backend starting — loading modules...", flush=True)
 
@@ -43,9 +52,6 @@ except ImportError as e:
     sys.exit(1)
 
 try:
-    from modules.osc_client import send_osc_message, send_osc_mute, initialize_osc_connection, disconnect_osc, query_all_channels
-    from modules.osc_server import start_osc_meter_server, stop_osc_meter_server
-    from modules.sq_client import initialize_sq_connection, disconnect_sq, send_fader as sq_send_fader, send_mute as sq_send_mute, query_channels as sq_query_channels, get_status as sq_get_status
     from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
@@ -58,9 +64,6 @@ except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
     traceback.print_exc()
     sys.exit(1)
-
-# Track which mixer protocol is active so AUDIO_FADER routes correctly
-_active_mixer_type = 'behringer'
 
 # Setup ZeroMQ Context (Listening for Electron)
 context = zmq.Context()
@@ -105,40 +108,9 @@ def dispatch_command(cmd_type, data):
 
     Used by both the ZMQ loop and the REST API server.
     """
-    global _active_mixer_type
     response = {"status": "ok"}
 
-    if cmd_type == 'AUDIO_FADER':
-        channel = data.get('ch')
-        value = data.get('val')
-        mixer_type = data.get('mixer_type', _active_mixer_type)
-        print(f"🎚️  Audio Fader: Channel {channel} -> {value} ({mixer_type})")
-
-        if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
-            success = sq_send_fader(channel, value)
-        else:
-            success = send_osc_message(channel, value, mixer_type)
-
-        response["message"] = f"Channel {channel} set to {value}"
-        response["success"] = success
-        publish_event("FADER_CHANGE", {"ch": channel, "val": value})
-
-    elif cmd_type == 'AUDIO_MUTE':
-        channel = data.get('ch')
-        muted = data.get('muted', True)
-        mixer_type = data.get('mixer_type', _active_mixer_type)
-        print(f"🔇 Audio Mute: Channel {channel} -> {'MUTE' if muted else 'UNMUTE'} ({mixer_type})")
-
-        if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
-            success = sq_send_mute(channel, muted)
-        else:
-            success = send_osc_mute(channel, muted, mixer_type)
-
-        response["message"] = f"Channel {channel} {'muted' if muted else 'unmuted'}"
-        response["success"] = success
-        publish_event("MUTE_CHANGE", {"ch": channel, "muted": muted})
-
-    elif cmd_type == 'PTZ_MOVE':
+    if cmd_type == 'PTZ_MOVE':
         camera_id = data.get('camera_id', 'default')
         direction = data.get('direction') or data.get('pan', 'stop')
         speed = data.get('speed', 5)
@@ -170,50 +142,9 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'CONNECT_CHURCH':
         church_name = data.get('name', 'Unknown')
-        mixer_ip = data.get('mixer_ip')
-        mixer_port = data.get('mixer_port', 10023)
         cameras = data.get('cameras', [])
 
         print(f"🏛️  Connecting to church: {church_name}")
-
-        mixer_type = data.get('mixer_type', 'behringer')
-        _active_mixer_type = mixer_type
-        mixer_success = False
-
-        if _is_valid_ip(mixer_ip):
-            if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
-                # A&H SQ: MIDI over TCP
-                sq_port = mixer_port if mixer_port else 51325
-                mixer_success = initialize_sq_connection(mixer_ip, sq_port)
-                if mixer_success:
-                    print(f"  📡 SQ connected via MIDI TCP on port {sq_port}")
-            else:
-                # Behringer / Yamaha: OSC over UDP
-                mixer_success = initialize_osc_connection(mixer_ip, mixer_port, mixer_type=mixer_type)
-                meter_port = data.get('meter_port', 10000)
-
-                import socket as pysocket
-                local_ip = None
-                try:
-                    ni = data.get('network_interface') or {}
-                    addrs = ni.get('addresses') or []
-                    if addrs and isinstance(addrs, list):
-                        local_ip = addrs[0].get('address')
-                except Exception:
-                    local_ip = None
-
-                if not local_ip:
-                    try:
-                        s = pysocket.socket(pysocket.AF_INET, pysocket.SOCK_DGRAM)
-                        s.connect((mixer_ip, 80))
-                        local_ip = s.getsockname()[0]
-                        s.close()
-                    except Exception:
-                        local_ip = "127.0.0.1"
-
-                start_osc_meter_server(port=meter_port, mixer_type=mixer_type, zmq_pub_port=5556)
-        else:
-            print(f"  ⏭️  Mixer IP blank or invalid — skipping mixer connection")
 
         visca_successes = {}
         for camera in cameras:
@@ -258,24 +189,20 @@ def dispatch_command(cmd_type, data):
             print(f"  ⏭️  ATEM IP blank or invalid — skipping ATEM connection")
 
         response["message"] = f"Connected to {church_name}"
-        response["osc_connected"] = mixer_success
-        response["mixer_connected"] = mixer_success
         response["cameras"] = visca_successes
         response["atem_connected"] = atem_success
 
         # Update API state cache
         update_state("connected", True)
         update_state("church_name", church_name)
-        update_state("mixer", {"type": mixer_type, "ip": mixer_ip, "connected": mixer_success})
         update_state("cameras", visca_successes)
         update_state("atem", {"id": atem_id, "ip": atem_ip, "connected": atem_success})
         publish_event("CONNECTED", {"church": church_name})
 
         # Auto-save last connected profile + ensure profile exists in config
         try:
-            _config_path = os.path.join(os.path.dirname(__file__), 'config.json')
-            if os.path.exists(_config_path):
-                with open(_config_path, 'r') as _f:
+            if os.path.exists(CONFIG_PATH):
+                with open(CONFIG_PATH, 'r') as _f:
                     _cfg = json.load(_f)
             else:
                 _cfg = {"churches": [], "default_profile": None, "role": None, "last_connected_profile": None}
@@ -291,7 +218,7 @@ def dispatch_command(cmd_type, data):
                 _churches.append(_profile)
                 _cfg['churches'] = _churches
                 print(f"  💾 Auto-saved new profile: {church_name}", flush=True)
-            with open(_config_path, 'w') as _f:
+            with open(CONFIG_PATH, 'w') as _f:
                 json.dump(_cfg, _f, indent=2)
         except Exception:
             pass  # Non-critical
@@ -306,9 +233,6 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'DISCONNECT_CHURCH':
         print("🔌 Disconnecting from church...")
-        disconnect_osc()
-        stop_osc_meter_server()
-        disconnect_sq()
         disconnect_visca()
         disconnect_atem()
         stop_decklink()
@@ -320,7 +244,7 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'SAVE_PROFILE':
         profile = data.get('profile', {})
-        config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+        config_path = CONFIG_PATH
 
         try:
             if os.path.exists(config_path):
@@ -354,7 +278,7 @@ def dispatch_command(cmd_type, data):
             traceback.print_exc()
 
     elif cmd_type == 'LOAD_PROFILES':
-        config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+        config_path = CONFIG_PATH
         try:
             with open(config_path, 'r') as f:
                 config = json.load(f)
@@ -379,7 +303,7 @@ def dispatch_command(cmd_type, data):
             response = {"status": "error", "message": f"Failed to load profiles: {str(e)}"}
 
     elif cmd_type == 'SET_APP_CONFIG':
-        config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+        config_path = CONFIG_PATH
         try:
             if os.path.exists(config_path):
                 with open(config_path, 'r') as f:
@@ -404,7 +328,7 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'DELETE_PROFILE':
         profile_name = data.get('name', '')
-        config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+        config_path = CONFIG_PATH
         try:
             if os.path.exists(config_path):
                 with open(config_path, 'r') as f:
@@ -436,7 +360,7 @@ def dispatch_command(cmd_type, data):
         scene_data = data.get('scene_data', {})
         project_name = data.get('project_name', '')
 
-        config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+        config_path = CONFIG_PATH
         try:
             if os.path.exists(config_path):
                 with open(config_path, 'r') as f:
@@ -494,7 +418,7 @@ def dispatch_command(cmd_type, data):
     elif cmd_type == 'RECALL_SCENE':
         scene_id = data.get('scene_id', 1)
         project_name = data.get('project_name', '')
-        config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+        config_path = CONFIG_PATH
 
         try:
             if os.path.exists(config_path):
@@ -517,16 +441,6 @@ def dispatch_command(cmd_type, data):
 
                 if scene:
                     scene_data = scene.get('data', {})
-                    mixer_type = scene_data.get('mixer_type', _active_mixer_type)
-
-                    # Restore faders via correct protocol
-                    faders = scene_data.get('faders', {})
-                    for ch, val in faders.items():
-                        ch_int = int(ch)
-                        if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
-                            sq_send_fader(ch_int, val)
-                        else:
-                            send_osc_message(ch_int, val, mixer_type)
 
                     # Restore ATEM program/preview
                     atem_state = scene_data.get('atem', {})
@@ -556,7 +470,7 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'LOAD_SCENES':
         project_name = data.get('project_name', '')
-        config_path = os.path.join(os.path.dirname(__file__), 'config.json')
+        config_path = CONFIG_PATH
         try:
             if os.path.exists(config_path):
                 with open(config_path, 'r') as f:
@@ -602,19 +516,6 @@ def dispatch_command(cmd_type, data):
     elif cmd_type == 'PING_DEVICES':
         import subprocess
         devices = {}
-        # Ping mixer
-        mixer_ip = data.get('mixer_ip', '')
-        if _is_valid_ip(mixer_ip) and mixer_ip.upper() not in ('SIM', 'SIMULATOR'):
-            try:
-                start = time.time()
-                result = subprocess.run(
-                    ['ping', '-c', '1', '-W', '1', mixer_ip],
-                    capture_output=True, timeout=2
-                )
-                latency = round((time.time() - start) * 1000)
-                devices['mixer'] = {'ip': mixer_ip, 'latency_ms': latency, 'reachable': result.returncode == 0}
-            except Exception:
-                devices['mixer'] = {'ip': mixer_ip, 'latency_ms': -1, 'reachable': False}
 
         # Ping ATEM
         atem_ip = data.get('atem_ip', '')
@@ -649,23 +550,8 @@ def dispatch_command(cmd_type, data):
         response["devices"] = devices
         response["message"] = "Ping complete"
 
-    elif cmd_type == 'QUERY_MIXER_CHANNELS':
-        mixer_type = data.get('mixer_type', _active_mixer_type)
-        max_channels = data.get('max_channels', 32)
-        resync = data.get('resync', False)
-
-        if mixer_type.lower() in ('allenheath', 'allen_heath', 'sq'):
-            channels = sq_query_channels(max_channels, resync=resync)
-        else:
-            channels = query_all_channels(mixer_type, max_channels)
-
-        response["channels"] = channels
-        response["message"] = f"Queried {len(channels)} channels"
-
     elif cmd_type == 'QUERY_DEVICE_STATUS':
-        mixer_status = sq_get_status() if _active_mixer_type.lower() in ('allenheath', 'allen_heath', 'sq') else {"status": "connected" if _active_mixer_type else "disconnected"}
         response["devices"] = {
-            "mixer": mixer_status,
             "atem": atem_get_status(),
             "cameras": visca_get_status(),
         }

@@ -1,14 +1,6 @@
 const { ipcRenderer } = require('electron');
 
-// Default ports and protocol info per mixer type
-const MIXER_DEFAULTS = {
-    behringer:  { port: 10023, protocol: 'OSC (UDP)', label: 'Behringer X32/M32' },
-    yamaha:     { port: 49280, protocol: 'OSC (UDP)', label: 'Yamaha QL/CL/TF' },
-    allenheath: { port: 51325, protocol: 'MIDI (TCP)', label: 'Allen & Heath SQ' }
-};
-
 const DEVICE_TYPES = [
-    { key: 'mixer', label: 'Audio Mixer', icon: 'MIX' },
     { key: 'atem', label: 'Video Switcher', icon: 'ATEM' },
     { key: 'cameras', label: 'PTZ Cameras', icon: 'PTZ' },
     { key: 'decklink', label: 'Video Capture', icon: 'SDI' }
@@ -180,16 +172,13 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const [selectedProfile, setSelectedProfile] = React.useState(null);
     const [formData, setFormData] = React.useState({
         name: '',
-        mixer_ip: '',
-        mixer_port: 10023,
-        mixer_type: 'behringer',
         cameras: [],
         atem_ip: '',
         atem_id: 'atem1',
         decklink: { ...DEFAULT_DECKLINK }
     });
     const [visibleSections, setVisibleSections] = React.useState({
-        mixer: false, atem: false, cameras: false, decklink: false
+        atem: false, cameras: false, decklink: false
     });
     const [expandedSection, setExpandedSection] = React.useState(null);
     const [showAddDevice, setShowAddDevice] = React.useState(false);
@@ -225,24 +214,17 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
 
     const handleProfileSelect = (profile) => {
         setSelectedProfile(profile);
-        const mtype = profile.mixer_type || 'behringer';
         setFormData({
             name: profile.name || '',
-            mixer_ip: profile.mixer_ip || '',
-            mixer_port: profile.mixer_port || MIXER_DEFAULTS[mtype]?.port || 10023,
-            mixer_type: mtype,
             cameras: (profile.cameras || []).map(c => ({
                 ...c,
                 atem_input: c.atem_input || '',
-                mic_channel: c.mic_channel || ''
             })),
             atem_ip: profile.atem_ip || '',
             atem_id: profile.atem_id || 'atem1',
-            decklink: profile.decklink || { ...DEFAULT_DECKLINK
-            }
+            decklink: profile.decklink || { ...DEFAULT_DECKLINK }
         });
         setVisibleSections({
-            mixer: !!profile.mixer_ip,
             atem: !!profile.atem_ip,
             cameras: (profile.cameras || []).length > 0,
             decklink: !!profile.decklink?.enabled
@@ -258,28 +240,18 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         setSelectedProfile(null);
         setFormData({
             name: '',
-            mixer_ip: '', mixer_port: 10023, mixer_type: 'behringer',
             cameras: [],
             atem_ip: '', atem_id: 'atem1',
             decklink: { ...DEFAULT_DECKLINK }
         });
-        setVisibleSections({ mixer: false, atem: false, cameras: false, decklink: false });
+        setVisibleSections({ atem: false, cameras: false, decklink: false });
         setExpandedSection(null);
         setShowAddDevice(false);
         setSelectedNetworkInterface(null);
     };
 
     const handleInputChange = (field, value) => {
-        setFormData(prev => {
-            const next = { ...prev, [field]: value };
-            if (field === 'mixer_type') {
-                const knownPorts = Object.values(MIXER_DEFAULTS).map(d => d.port);
-                if (knownPorts.includes(prev.mixer_port) || !prev.mixer_port) {
-                    next.mixer_port = MIXER_DEFAULTS[value]?.port || prev.mixer_port;
-                }
-            }
-            return next;
-        });
+        setFormData(prev => ({ ...prev, [field]: value }));
     };
 
     const handleCameraChange = (index, field, value) => {
@@ -293,7 +265,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const addCamera = () => {
         setFormData(prev => ({
             ...prev,
-            cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381, atem_input: '', mic_channel: '' }]
+            cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381, atem_input: '' }]
         }));
     };
 
@@ -311,7 +283,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         if (deviceType === 'cameras' && formData.cameras.length === 0) {
             setFormData(prev => ({
                 ...prev,
-                cameras: [{ id: 'cam1', ip: '', port: 52381, atem_input: '', mic_channel: '' }]
+                cameras: [{ id: 'cam1', ip: '', port: 52381, atem_input: '' }]
             }));
         }
         if (deviceType === 'decklink') {
@@ -325,9 +297,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const handleRemoveDevice = (deviceType) => {
         setVisibleSections(prev => ({ ...prev, [deviceType]: false }));
         if (expandedSection === deviceType) setExpandedSection(null);
-        if (deviceType === 'mixer') {
-            setFormData(prev => ({ ...prev, mixer_ip: '', mixer_port: 10023, mixer_type: 'behringer' }));
-        } else if (deviceType === 'atem') {
+        if (deviceType === 'atem') {
             setFormData(prev => ({ ...prev, atem_ip: '', atem_id: 'atem1' }));
         } else if (deviceType === 'cameras') {
             setFormData(prev => ({ ...prev, cameras: [] }));
@@ -454,10 +424,6 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                     data: connectionData
                 });
                 if (response.status === 'ok') {
-                    if (response.mixer_connected === false) {
-                        const proto = MIXER_DEFAULTS[formData.mixer_type]?.protocol || 'unknown';
-                        toast.warning('Mixer Not Responding', `No response at ${formData.mixer_ip}:${formData.mixer_port} (${proto}). Check your mixer IP and port.`);
-                    }
                     if (onConnect) onConnect(connectionData, response);
                     onClose();
                 } else {
@@ -475,12 +441,9 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         setLoading(true);
         const demoData = {
             name: 'Demo Project',
-            mixer_ip: 'SIM',
-            mixer_port: 9000,
-            mixer_type: 'behringer',
             cameras: [
-                { id: 'cam1', ip: 'SIM', port: 52381, atem_input: 1, mic_channel: 1 },
-                { id: 'cam2', ip: 'SIM', port: 52381, atem_input: 2, mic_channel: 2 }
+                { id: 'cam1', ip: 'SIM', port: 52381, atem_input: 1 },
+                { id: 'cam2', ip: 'SIM', port: 52381, atem_input: 2 }
             ],
             atem_ip: 'SIM',
             atem_id: 'atem1',
@@ -501,11 +464,6 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const hasAnyDevice = Object.values(visibleSections).some(Boolean);
 
     // Summary helpers
-    const mixerSummary = () => {
-        if (!formData.mixer_ip) return 'Not configured';
-        return `${MIXER_DEFAULTS[formData.mixer_type]?.label || formData.mixer_type} \u2022 ${formData.mixer_ip}:${formData.mixer_port}`;
-    };
-
     const atemSummary = () => {
         if (!formData.atem_ip) return 'Not configured';
         return formData.atem_ip;
@@ -549,8 +507,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                     >
                                         <div className="drawer-list-name">{profile.name}</div>
                                         <div className="drawer-list-sub">
-                                            {profile.mixer_type ? (MIXER_DEFAULTS[profile.mixer_type]?.label || profile.mixer_type) : ''}
-                                            {profile.cameras?.length ? ` \u2022 ${profile.cameras.length} cam` : ''}
+                                            {profile.atem_ip ? 'ATEM' : ''}
+                                            {profile.cameras?.length ? `${profile.atem_ip ? ' \u2022 ' : ''}${profile.cameras.length} cam` : ''}
                                         </div>
                                     </button>
                                 ))
@@ -692,42 +650,6 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                         {/* Devices */}
                         <div className="drawer-section-title" style={{ marginTop: '12px' }}>Devices</div>
 
-                        {/* Mixer Card */}
-                        {visibleSections.mixer && (
-                            <div className={`device-card ${expandedSection === 'mixer' ? 'expanded' : ''}`}>
-                                <div className="device-card-header" onClick={() => toggleSection('mixer')}>
-                                    <span className="device-card-icon">MIX</span>
-                                    <div className="device-card-info">
-                                        <div className="device-card-title">Audio Mixer</div>
-                                        {expandedSection !== 'mixer' && <div className="device-card-summary">{mixerSummary()}</div>}
-                                    </div>
-                                    <button className="btn-remove" onClick={(e) => { e.stopPropagation(); handleRemoveDevice('mixer'); }} type="button">&times;</button>
-                                </div>
-                                {expandedSection === 'mixer' && (
-                                    <div className="device-card-body">
-                                        <div className="drawer-grid-2">
-                                            <div className="form-group">
-                                                <label>Type</label>
-                                                <select value={formData.mixer_type} onChange={(e) => handleInputChange('mixer_type', e.target.value)}>
-                                                    <option value="behringer">Behringer X32/M32</option>
-                                                    <option value="yamaha">Yamaha QL/CL/TF</option>
-                                                    <option value="allenheath">Allen &amp; Heath SQ</option>
-                                                </select>
-                                            </div>
-                                            <div className="form-group">
-                                                <label>IP Address</label>
-                                                <input type="text" value={formData.mixer_ip} onChange={(e) => handleInputChange('mixer_ip', e.target.value)} placeholder="192.168.1.100" />
-                                            </div>
-                                            <div className="form-group">
-                                                <label>Port <span className="form-hint-inline">{MIXER_DEFAULTS[formData.mixer_type]?.protocol || ''}</span></label>
-                                                <input type="number" value={formData.mixer_port} onChange={(e) => handleInputChange('mixer_port', parseInt(e.target.value))} />
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
                         {/* ATEM Card */}
                         {visibleSections.atem && (
                             <div className={`device-card ${expandedSection === 'atem' ? 'expanded' : ''}`}>
@@ -768,7 +690,6 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                             <span>VISCA IP</span>
                                             <span>Port</span>
                                             <span>ATEM</span>
-                                            <span>Mic</span>
                                             <span></span>
                                         </div>
                                         {formData.cameras.map((camera, idx) => (
@@ -777,7 +698,6 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                                 <input type="text" placeholder="192.168.1.50" value={camera.ip} onChange={(e) => handleCameraChange(idx, 'ip', e.target.value)} />
                                                 <input type="number" placeholder="52381" value={camera.port} onChange={(e) => handleCameraChange(idx, 'port', parseInt(e.target.value))} className="camera-port-input" />
                                                 <input type="number" placeholder="#" value={camera.atem_input} onChange={(e) => handleCameraChange(idx, 'atem_input', e.target.value ? parseInt(e.target.value) : '')} min="1" max="8" className="camera-atem-input" title="ATEM input number (1-8)" />
-                                                <input type="number" placeholder="#" value={camera.mic_channel} onChange={(e) => handleCameraChange(idx, 'mic_channel', e.target.value ? parseInt(e.target.value) : '')} min="1" max="48" className="camera-mic-input" title="Audio channel for AFV" />
                                                 {formData.cameras.length > 1 && (
                                                     <button className="btn-remove" onClick={() => removeCamera(idx)} type="button">&times;</button>
                                                 )}

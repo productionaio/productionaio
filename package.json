@@ -19,6 +19,7 @@
     "dist": "npm run build:py && npm run build"
   },
   "dependencies": {
+    "electron-updater": "^6.1.0",
     "ws": "^8.16.0",
     "zeromq": "^6.0.0"
   },
@@ -93,6 +94,11 @@
     "dmg": {
       "artifactName": "${productName}-${version}-Mac-${arch}.${ext}"
     },
+    "publish": [{
+      "provider": "github",
+      "owner": "augusteye",
+      "repo": "productionaio"
+    }],
     "extraResources": [
       {
         "from": "py_backend/dist/paio-backend",

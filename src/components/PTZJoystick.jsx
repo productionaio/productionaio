@@ -38,7 +38,8 @@ function ZoomButtons({ onMove, onStop }) {
     );
 }
 
-function PTZJoystick({ cameraId, onMove, onStop }) {
+function PTZJoystick({ cameraId, onMove, onStop, speedMultiplier }) {
+    const speedScale = speedMultiplier || 1.0;
     const [isActive, setIsActive] = React.useState(false);
     const [position, setPosition] = React.useState({ x: 0, y: 0 });
     const joystickRef = React.useRef(null);
@@ -56,12 +57,12 @@ function PTZJoystick({ cameraId, onMove, onStop }) {
 
         if (Math.abs(x) > threshold) {
             panDir = x > 0 ? 'right' : 'left';
-            panSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(x) * 24)));
+            panSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(x) * 24 * speedScale)));
         }
 
         if (Math.abs(y) > threshold) {
             tiltDir = y > 0 ? 'up' : 'down';
-            tiltSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(y) * 24)));
+            tiltSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(y) * 24 * speedScale)));
         }
 
         return { panDir, tiltDir, panSpeed, tiltSpeed };

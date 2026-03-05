@@ -3,8 +3,8 @@
  *
  * Usage from any component:
  *   window.showToast({ type: 'success', title: 'Saved', message: 'Project saved successfully' });
- *   window.showToast({ type: 'error', title: 'Connection Failed', message: 'Check your mixer IP' });
- *   window.showToast({ type: 'warning', title: 'Mixer Offline', message: 'Audio mixer did not respond' });
+ *   window.showToast({ type: 'error', title: 'Connection Failed', message: 'Check your ATEM IP' });
+ *   window.showToast({ type: 'warning', title: 'Device Offline', message: 'ATEM did not respond' });
  *   window.showToast({ type: 'info', message: 'Connecting to relay...' });
  */
 

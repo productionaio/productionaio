@@ -34,9 +34,6 @@ def test_backend():
         "data": {
             "profile": {
                 "name": "Test Church",
-                "mixer_ip": "127.0.0.1",
-                "mixer_port": 9000,
-                "mixer_type": "behringer",
                 "cameras": [
                     {"id": "cam1", "ip": "127.0.0.1", "port": 52381}
                 ]
@@ -45,16 +42,13 @@ def test_backend():
     }))
     response = json.loads(socket.recv_string())
     print(f"   Response: {response}\n")
-    
+
     # Test 3: Connect to Church
     print("Test 3: Connecting to church...")
     socket.send_string(json.dumps({
         "type": "CONNECT_CHURCH",
         "data": {
             "name": "Test Church",
-            "mixer_ip": "127.0.0.1",
-            "mixer_port": 9000,
-            "mixer_type": "behringer",
             "cameras": [
                 {"id": "cam1", "ip": "127.0.0.1", "port": 52381}
             ]
@@ -62,22 +56,9 @@ def test_backend():
     }))
     response = json.loads(socket.recv_string())
     print(f"   Response: {response}\n")
-    
-    # Test 4: Audio Fader
-    print("Test 4: Sending audio fader command...")
-    socket.send_string(json.dumps({
-        "type": "AUDIO_FADER",
-        "data": {
-            "ch": 1,
-            "val": 0.75,
-            "mixer_type": "behringer"
-        }
-    }))
-    response = json.loads(socket.recv_string())
-    print(f"   Response: {response}\n")
-    
-    # Test 5: PTZ Move
-    print("Test 5: Sending PTZ move command...")
+
+    # Test 4: PTZ Move
+    print("Test 4: Sending PTZ move command...")
     socket.send_string(json.dumps({
         "type": "PTZ_MOVE",
         "data": {
@@ -89,8 +70,8 @@ def test_backend():
     response = json.loads(socket.recv_string())
     print(f"   Response: {response}\n")
     
-    # Test 6: Disconnect
-    print("Test 6: Disconnecting...")
+    # Test 5: Disconnect
+    print("Test 5: Disconnecting...")
     socket.send_string(json.dumps({
         "type": "DISCONNECT_CHURCH",
         "data": {}

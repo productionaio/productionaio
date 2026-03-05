@@ -36,7 +36,6 @@ const PAIO = {
 
     // ─── Device Types ────────────────────────────────────────────
     DEVICE: {
-        MIXER:    'mixer',
         ATEM:     'atem',
         CAMERA:   'camera',
         DECKLINK: 'decklink',
@@ -47,7 +46,6 @@ const PAIO = {
         'QUERY_ATEM_STATE',
         'QUERY_DEVICE_STATUS',
         'PING_DEVICES',
-        'QUERY_MIXER_CHANNELS',
         'GET_JOIN_CODE',
         'UPDATE_RELAY_METADATA',
         'GET_NETWORK_INTERFACES',
@@ -59,13 +57,6 @@ const PAIO = {
         DEVICE_PING:  5000,
         BRIDGE:      10000,
         JOIN_CODE:    2000,
-    },
-
-    // ─── Mixer Defaults ──────────────────────────────────────────
-    MIXER: {
-        KNOBS_PER_PAGE: 8,
-        ALLEN_HEATH_TYPES: ['allenheath', 'allen_heath', 'sq'],
-        MAX_CHANNELS: { allenheath: 48, behringer: 32, yamaha: 32 },
     },
 };
 

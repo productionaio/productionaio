@@ -97,8 +97,9 @@ function startPythonBackend() {
             }
         }
 
-        safeLog(`🐍 Launching packaged backend: ${binaryPath}`);
-        pythonProcess = spawn(binaryPath, [], {
+        const configDir = app.getPath('userData');
+        safeLog(`🐍 Launching packaged backend: ${binaryPath} (config: ${configDir})`);
+        pythonProcess = spawn(binaryPath, ['--config-dir', configDir], {
             cwd: pyDistDir,
             stdio: ['ignore', 'pipe', 'pipe'],
             env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1' }
@@ -269,16 +270,7 @@ async function setupMeterSubscription() {
                         const data = JSON.parse(messageStr);
                         
                         if (mainWindow && !mainWindow.isDestroyed()) {
-                            if (data.type === 'AUDIO_METER') {
-                                // Forward meter update to renderer process
-                                mainWindow.webContents.send('audio-meter-update', data.data);
-                            } else if (data.type === 'FADER_POSITION') {
-                                // Forward fader position update
-                                mainWindow.webContents.send('fader-position-update', data.data);
-                            } else if (data.type === 'CHANNEL_NAME') {
-                                // Forward channel name update
-                                mainWindow.webContents.send('channel-name-update', data.data);
-                            } else if (data.type === 'DEVICE_STATUS') {
+                            if (data.type === 'DEVICE_STATUS') {
                                 // Forward device status update (connection state changes)
                                 mainWindow.webContents.send('device-status-update', data.data);
                             }
@@ -378,13 +370,7 @@ function connectRemoteBridge(url, authToken) {
                     const eventType = msg.event;
                     const eventData = msg.data;
 
-                    if (eventType === 'AUDIO_METER') {
-                        mainWindow.webContents.send('audio-meter-update', eventData);
-                    } else if (eventType === 'FADER_POSITION') {
-                        mainWindow.webContents.send('fader-position-update', eventData);
-                    } else if (eventType === 'CHANNEL_NAME') {
-                        mainWindow.webContents.send('channel-name-update', eventData);
-                    } else if (eventType === 'DEVICE_STATUS') {
+                    if (eventType === 'DEVICE_STATUS') {
                         mainWindow.webContents.send('device-status-update', eventData);
                     }
                     return;
@@ -556,13 +542,7 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode)
                     const eventType = msg.event;
                     const eventData = msg.data;
 
-                    if (eventType === 'AUDIO_METER') {
-                        mainWindow.webContents.send('audio-meter-update', eventData);
-                    } else if (eventType === 'FADER_POSITION') {
-                        mainWindow.webContents.send('fader-position-update', eventData);
-                    } else if (eventType === 'CHANNEL_NAME') {
-                        mainWindow.webContents.send('channel-name-update', eventData);
-                    } else if (eventType === 'DEVICE_STATUS') {
+                    if (eventType === 'DEVICE_STATUS') {
                         mainWindow.webContents.send('device-status-update', eventData);
                     }
                     return;
@@ -837,6 +817,16 @@ ipcMain.handle('get-connection-mode', async () => {
 });
 
 // Get network interfaces
+ipcMain.handle('restart-backend', async () => {
+    safeLog('🔄 Manual backend restart requested');
+    pythonRestartAttempts = 0;
+    if (pythonProcess) {
+        try { pythonProcess.kill(); } catch (e) {}
+    }
+    setTimeout(() => startPythonBackend(), 500);
+    return { status: 'ok' };
+});
+
 ipcMain.handle('get-network-interfaces', async () => {
     const os = require('os');
     const networkInterfaces = os.networkInterfaces();
@@ -995,6 +985,36 @@ app.whenReady().then(() => {
 
     startPythonBackend();
     createWindow();
+
+    // Auto-updater — check for updates on launch (packaged builds only)
+    if (app.isPackaged) {
+        try {
+            const { autoUpdater } = require('electron-updater');
+            autoUpdater.autoDownload = false; // Don't auto-download (no code signing yet)
+            autoUpdater.autoInstallOnAppQuit = false;
+
+            autoUpdater.on('update-available', (info) => {
+                safeLog(`📦 Update available: v${info.version}`);
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('update-available', {
+                        version: info.version,
+                        releaseNotes: info.releaseNotes || '',
+                    });
+                }
+            });
+
+            autoUpdater.on('error', (err) => {
+                safeLog(`⚠️ Auto-updater error: ${err.message}`);
+            });
+
+            // Check after a brief delay so the UI has time to load
+            setTimeout(() => {
+                autoUpdater.checkForUpdates().catch(() => {});
+            }, 5000);
+        } catch (e) {
+            safeLog(`⚠️ Auto-updater not available: ${e.message}`);
+        }
+    }
 
     app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) {

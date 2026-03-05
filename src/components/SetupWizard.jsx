@@ -6,25 +6,17 @@ const { ipcRenderer } = require('electron');
  * Steps:
  *  1. Welcome / Profile Name
  *  2. Network Scan (auto-detect devices)
- *  3. Audio Mixer configuration + test
- *  4. PTZ Cameras configuration + test
- *  5. ATEM Switcher configuration + test
- *  6. Review & Save
+ *  3. PTZ Cameras configuration + test
+ *  4. ATEM Switcher configuration + test
+ *  5. Review & Save
  */
-
-const MIXER_TYPES = {
-    behringer: { port: 10023, label: 'Behringer X32/M32', protocol: 'OSC (UDP)' },
-    yamaha:    { port: 49280, label: 'Yamaha QL/CL/TF',  protocol: 'OSC (UDP)' },
-    allenheath:{ port: 51325, label: 'Allen & Heath SQ',  protocol: 'MIDI (TCP)' },
-};
 
 const WIZARD_STEPS = [
     { id: 'welcome',  label: 'Welcome',  icon: '1' },
     { id: 'scan',     label: 'Scan',     icon: '2' },
-    { id: 'mixer',    label: 'Mixer',    icon: '3' },
-    { id: 'cameras',  label: 'Cameras',  icon: '4' },
-    { id: 'atem',     label: 'Switcher', icon: '5' },
-    { id: 'review',   label: 'Review',   icon: '6' },
+    { id: 'cameras',  label: 'Cameras',  icon: '3' },
+    { id: 'atem',     label: 'Switcher', icon: '4' },
+    { id: 'review',   label: 'Review',   icon: '5' },
 ];
 
 function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile = null }) {
@@ -36,13 +28,6 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
     const [scanning, setScanning] = React.useState(false);
     const [scanSubnet, setScanSubnet] = React.useState('');
     const [scanError, setScanError] = React.useState('');
-
-    // Mixer state
-    const [mixerType, setMixerType] = React.useState(existingProfile?.mixer_type || 'behringer');
-    const [mixerIp, setMixerIp] = React.useState(existingProfile?.mixer_ip || '');
-    const [mixerPort, setMixerPort] = React.useState(existingProfile?.mixer_port || 10023);
-    const [mixerTestResult, setMixerTestResult] = React.useState(null);
-    const [mixerTesting, setMixerTesting] = React.useState(false);
 
     // Camera state
     const [cameras, setCameras] = React.useState(existingProfile?.cameras || []);
@@ -59,14 +44,6 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
     const [deviceInterface, setDeviceInterface] = React.useState(existingProfile?.device_interface || null);
     const [internetInterface, setInternetInterface] = React.useState(existingProfile?.internet_interface || null);
     const [loadingInterfaces, setLoadingInterfaces] = React.useState(false);
-
-    // Auto-populate mixer port when type changes
-    React.useEffect(() => {
-        const defaults = MIXER_TYPES[mixerType];
-        if (defaults && !existingProfile) {
-            setMixerPort(defaults.port);
-        }
-    }, [mixerType]);
 
     // ─── Network Interfaces ───────────────────────────────────────────
 
@@ -129,12 +106,7 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
 
     const applyScannedDevice = (device) => {
         const type = device.device_type;
-        if (type === 'behringer' || type === 'yamaha' || type === 'allenheath') {
-            setMixerType(type);
-            setMixerIp(device.ip);
-            setMixerPort(device.port);
-            if (window.showToast) window.showToast(`Mixer set to ${device.ip}`, 'success');
-        } else if (type === 'visca') {
+        if (type === 'visca') {
             // Add camera if not already in list
             const existing = cameras.find(c => c.ip === device.ip);
             if (!existing) {
@@ -168,15 +140,6 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
         } catch (e) {
             return { reachable: false, response_time_ms: -1, error: e.message };
         }
-    };
-
-    const testMixer = async () => {
-        if (!mixerIp) return;
-        setMixerTesting(true);
-        setMixerTestResult(null);
-        const result = await testDevice(mixerIp, mixerPort, mixerType);
-        setMixerTestResult(result);
-        setMixerTesting(false);
     };
 
     const testCamera = async (camId, ip, port) => {
@@ -220,9 +183,6 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
     const buildProfile = () => {
         const profile = {
             name: profileName,
-            mixer_ip: mixerIp,
-            mixer_port: parseInt(mixerPort) || MIXER_TYPES[mixerType]?.port || 10023,
-            mixer_type: mixerType,
             cameras: cameras.filter(c => c.ip),
             atem_ip: atemIp,
             atem_id: 'atem1',
@@ -246,7 +206,6 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
         switch (WIZARD_STEPS[currentStep].id) {
             case 'welcome': return profileName.trim().length > 0;
             case 'scan': return true; // Scan is optional
-            case 'mixer': return true; // Mixer is optional (can skip)
             case 'cameras': return true; // Cameras optional
             case 'atem': return true; // ATEM optional
             case 'review': return true;
@@ -340,7 +299,7 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
                                 </option>
                             ))}
                         </select>
-                        <span className="wizard-hint">Network your mixers, cameras & switchers are on</span>
+                        <span className="wizard-hint">Network your cameras & switchers are on</span>
                     </div>
                     <div className="wizard-form-group wizard-flex-1">
                         <label>Internet Network</label>
@@ -435,59 +394,6 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
                     <p>No devices found. You can manually enter device IPs in the next steps.</p>
                 </div>
             )}
-        </div>
-    );
-
-    const renderMixer = () => (
-        <div className="wizard-step-content">
-            <h2>Audio Mixer</h2>
-            <p>Configure your audio mixer connection. Skip this step if you don't have a network-connected mixer.</p>
-
-            <div className="wizard-form-group">
-                <label>Mixer Type</label>
-                <select
-                    className="wizard-select"
-                    value={mixerType}
-                    onChange={(e) => setMixerType(e.target.value)}
-                >
-                    {Object.entries(MIXER_TYPES).map(([key, cfg]) => (
-                        <option key={key} value={key}>{cfg.label}</option>
-                    ))}
-                </select>
-            </div>
-
-            <div className="wizard-form-group">
-                <label>Mixer IP Address</label>
-                <input
-                    type="text"
-                    className="wizard-input"
-                    placeholder="e.g. 192.168.1.50"
-                    value={mixerIp}
-                    onChange={(e) => setMixerIp(e.target.value)}
-                />
-            </div>
-
-            <div className="wizard-form-group">
-                <label>Port</label>
-                <input
-                    type="number"
-                    className="wizard-input wizard-input-short"
-                    value={mixerPort}
-                    onChange={(e) => setMixerPort(e.target.value)}
-                />
-                <span className="wizard-hint">{MIXER_TYPES[mixerType]?.protocol || 'Unknown'}</span>
-            </div>
-
-            <div className="wizard-test-row">
-                <button
-                    className="wizard-btn wizard-btn-secondary"
-                    onClick={testMixer}
-                    disabled={!mixerIp || mixerTesting}
-                >
-                    {mixerTesting ? 'Testing...' : 'Test Connection'}
-                </button>
-                <TestBadge result={mixerTestResult} testing={mixerTesting} />
-            </div>
         </div>
     );
 
@@ -600,7 +506,6 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
     const renderReview = () => {
         const profile = buildProfile();
         const configuredDevices = [];
-        if (profile.mixer_ip) configuredDevices.push(`Mixer: ${MIXER_TYPES[profile.mixer_type]?.label} at ${profile.mixer_ip}`);
         if (profile.cameras.length > 0) configuredDevices.push(`${profile.cameras.length} Camera(s)`);
         if (profile.atem_ip) configuredDevices.push(`ATEM at ${profile.atem_ip}`);
         if (profile.device_interface) configuredDevices.push(`Device Network: ${getInterfaceLabel(profile.device_interface)}`);
@@ -637,7 +542,6 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
         switch (WIZARD_STEPS[currentStep].id) {
             case 'welcome':  return renderWelcome();
             case 'scan':     return renderScan();
-            case 'mixer':    return renderMixer();
             case 'cameras':  return renderCameras();
             case 'atem':     return renderAtem();
             case 'review':   return renderReview();

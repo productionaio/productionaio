@@ -89,10 +89,6 @@ function DashboardScreen({
     // Device summary for a profile card
     const getDeviceSummary = (profile) => {
         const items = [];
-        if (profile.mixer_ip && profile.mixer_ip !== '') {
-            const type = (profile.mixer_type || 'behringer').replace('allenheath', 'A&H SQ');
-            items.push({ label: type.charAt(0).toUpperCase() + type.slice(1), icon: 'mixer' });
-        }
         const camCount = (profile.cameras || []).filter(c => c.ip && c.ip !== '').length;
         if (camCount > 0) {
             items.push({ label: `${camCount} Camera${camCount > 1 ? 's' : ''}`, icon: 'camera' });

@@ -275,12 +275,17 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
 
         elif command_type == "auto":
             rate = int(data.get("rate", 0))
+            style = data.get("style")
+            if style and not isinstance(switcher, AtemSimulator):
+                style_map = {"mix": 0, "dip": 1, "wipe": 2}
+                try:
+                    switcher.setTransitionStyle(me, style_map.get(style, 0))
+                except Exception:
+                    pass
             if rate > 0:
                 try:
                     switcher.setTransitionRate(me, rate)
                 except Exception as rate_err:
-                    # setTransitionRate may not exist on all PyATEMMax versions
-                    # Try mix-specific rate setter as fallback
                     try:
                         switcher.setTransitionMixRate(me, rate)
                     except Exception:
@@ -340,6 +345,21 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
                     except Exception:
                         pass
             print(f"  🎚️  ATEM: {atem_id} Rate ME{me} -> {rate}")
+
+        elif command_type == "set_transition_style":
+            style = data.get("style", "mix")
+            style_map = {"mix": 0, "dip": 1, "wipe": 2}
+            style_val = style_map.get(style, 0)
+            if isinstance(switcher, AtemSimulator):
+                with switcher._lock:
+                    st = switcher._ensure_me(me)
+                    st.history.append(("transition_style", {"me": me, "style": style}))
+            else:
+                try:
+                    switcher.setTransitionStyle(me, style_val)
+                except Exception as e:
+                    print(f"  ⚠️  ATEM: Could not set transition style: {e}")
+            print(f"  🎨 ATEM: {atem_id} Transition style ME{me} -> {style}")
 
         else:
             print(f"  ⚠️  ATEM: Unknown command type '{command_type}'")

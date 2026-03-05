@@ -38,16 +38,6 @@ a = Analysis(
         'zmq.utils',
         'zmq.utils.strtypes',
         'zmq.utils.jsonapi',
-        # python-osc
-        'pythonosc',
-        'pythonosc.dispatcher',
-        'pythonosc.osc_server',
-        'pythonosc.osc_message_builder',
-        'pythonosc.udp_client',
-        'pythonosc.osc_bundle_builder',
-        'pythonosc.osc_message',
-        'pythonosc.osc_bundle',
-        'pythonosc.osc_packet',
         # visca-over-ip
         'visca_over_ip',
         # PyATEMMax

@@ -27,7 +27,6 @@ _sse_lock = threading.Lock()
 _system_state = {
     "connected": False,
     "church_name": None,
-    "mixer": {"type": None, "ip": None, "connected": False},
     "cameras": {},
     "atem": {"id": None, "ip": None, "connected": False},
 }
@@ -128,15 +127,9 @@ class APIHandler(BaseHTTPRequestHandler):
 
         # Enrich with live data from hardware modules
         try:
-            from modules.osc_client import is_sim_mode, query_all_channels
             from modules.atem_client import get_atem_state
 
-            # Add channel info if connected
             if state.get("connected"):
-                mixer_type = state.get("mixer", {}).get("type", "behringer")
-                channels = query_all_channels(mixer_type, 32)
-                state["channels"] = channels
-
                 # Add ATEM state
                 atem_id = state.get("atem", {}).get("id")
                 if atem_id:
