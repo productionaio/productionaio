@@ -110,17 +110,25 @@ function App() {
         setStatus(`Connected to ${churchData.name}`);
         toast.success('Connected', `Connected to ${churchData.name}`);
 
-        // Push device metadata to relay so operators know what's available
-        // NOTE: relay bridge is started once at app startup — don't restart it here
-        // to avoid a stop/start race condition that can crash the Python backend
-        if (appRole === ROLE.CLIENT && connectionMode !== MODE.RELAY) {
-            handleCommand('UPDATE_RELAY_METADATA', {
-                metadata: {
-                    atem_ip: churchData.atem_ip || null,
-                    atem_id: churchData.atem_id || 'atem1',
-                    cameras: (churchData.cameras || []).filter(c => c.ip && c.ip.trim()),
-                },
-            }).catch(() => {}); // Best effort — relay may not be connected yet
+        // Start relay bridge when connected locally — this machine IS the bridge,
+        // regardless of role. Relay bridge registers with bridge.productionaio.com
+        // so remote operators can connect via join code.
+        const isLocal = !response?.relay && !response?.remote;
+        if (isLocal) {
+            startRelayBridge(
+                churchData.name || 'ProductionAIO',
+                churchData.persistent_id
+            );
+            // Push device metadata to relay after a short delay (let bridge register first)
+            setTimeout(() => {
+                handleCommand('UPDATE_RELAY_METADATA', {
+                    metadata: {
+                        atem_ip: churchData.atem_ip || null,
+                        atem_id: churchData.atem_id || 'atem1',
+                        cameras: (churchData.cameras || []).filter(c => c.ip && c.ip.trim()),
+                    },
+                }).catch(() => {}); // Best effort — relay may not be connected yet
+            }, 3000);
         }
     };
 
@@ -538,9 +546,11 @@ function App() {
         };
     }, [isModalOpen, connectedChurch, selectedCamera]);
 
-    // Start relay bridge and poll for join code (client mode)
+    // Start relay bridge and poll for join code — registers this machine
+    // with bridge.productionaio.com so remote operators can connect.
     const startRelayBridge = React.useCallback(async (bridgeName, persistentId) => {
         try {
+            console.log(`🔗 Starting relay bridge: "${bridgeName}"`);
             const bridgeData = {
                 relay_url: RELAY.WS,
                 relay_token: RELAY.TOKEN,
@@ -548,24 +558,31 @@ function App() {
                 metadata: {},
             };
             if (persistentId) bridgeData.persistent_id = persistentId;
-            await handleCommand('START_RELAY_BRIDGE', bridgeData);
-            // Poll for join code with retries
+            const resp = await handleCommand('START_RELAY_BRIDGE', bridgeData);
+            console.log('🔗 Relay bridge response:', resp);
+            // Poll for join code with retries (relay connection takes a moment)
             const pollJoinCode = async (retries) => {
                 try {
-                    const resp = await handleCommand('GET_JOIN_CODE', {});
-                    if (resp.status === 'ok' && resp.join_code) {
+                    const codeResp = await handleCommand('GET_JOIN_CODE', {});
+                    if (codeResp.status === 'ok' && codeResp.join_code) {
+                        console.log(`🔑 Relay join code: ${codeResp.join_code}`);
                         setBridgeStatus({
-                            relay: { connected: true, join_code: resp.join_code }
+                            relay: { connected: true, join_code: codeResp.join_code }
                         });
                         return;
                     }
                 } catch (e) { /* ignore */ }
                 if (retries > 0) {
                     setTimeout(() => pollJoinCode(retries - 1), POLL.JOIN_CODE);
+                } else {
+                    console.warn('🔗 Relay: no join code after retries — relay may still be connecting');
                 }
             };
-            setTimeout(() => pollJoinCode(3), POLL.JOIN_CODE);
-        } catch (e) { /* relay is optional */ }
+            // Give the relay thread a moment to connect, then poll with more retries
+            setTimeout(() => pollJoinCode(8), POLL.JOIN_CODE);
+        } catch (e) {
+            console.error('🔗 Relay bridge start failed:', e);
+        }
     }, []);
 
     // Startup: load profiles + role, decide initial view
@@ -608,14 +625,8 @@ function App() {
                 return;
             }
 
-            // Client: start relay bridge immediately for join code
-            if (role === ROLE.CLIENT) {
-                const matchProfile = loadedProfiles.find(p => p.name === lastProfile) || loadedProfiles[0];
-                const name = matchProfile?.name || 'ProductionAIO';
-                startRelayBridge(name, matchProfile?.persistent_id);
-            }
-
             // Auto-connect: find the best profile to connect
+            // (relay bridge now starts inside handleConnect after successful local connection)
             let autoProfile = null;
             if (lastProfile && loadedProfiles.length > 0) {
                 autoProfile = loadedProfiles.find(p => p.name === lastProfile);
@@ -707,10 +718,7 @@ function App() {
         } catch (e) {
             // Best effort
         }
-        // Client: start relay bridge immediately for join code
-        if (role === ROLE.CLIENT) {
-            startRelayBridge('ProductionAIO');
-        }
+        // Relay bridge starts in handleConnect after connecting to a profile
         setCurrentView(VIEW.DASHBOARD);
     };
 
@@ -837,8 +845,8 @@ function App() {
 
     // Poll bridge status periodically (for bridge status bar on dashboard + control)
     React.useEffect(() => {
-        if (appRole !== ROLE.CLIENT) return;
         if (currentView !== VIEW.DASHBOARD && currentView !== VIEW.CONTROL) return;
+        if (!connectedChurch) return;
         const pollBridge = async () => {
             try {
                 const resp = await handleCommand('GET_JOIN_CODE', {});
@@ -855,7 +863,7 @@ function App() {
         pollBridge();
         const interval = setInterval(pollBridge, POLL.BRIDGE);
         return () => clearInterval(interval);
-    }, [currentView, appRole]);
+    }, [currentView, connectedChurch]);
 
     return (
         <div className="app">
@@ -978,14 +986,25 @@ function App() {
                                     Save
                                 </button>
                             )}
-                            {bridgeStatus?.relay?.join_code && (
-                                <span className="join-code-badge" title="Share this code with a remote operator">
-                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                                    </svg>
-                                    {bridgeStatus.relay.join_code}
-                                </span>
+                            {/* Relay status indicator */}
+                            {!connectedChurch._relay && (
+                                bridgeStatus?.relay?.join_code ? (
+                                    <span className="join-code-badge" title="Share this code with a remote operator to let them control your devices">
+                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                                            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                                        </svg>
+                                        {bridgeStatus.relay.join_code}
+                                    </span>
+                                ) : bridgeStatus?.relay?.connected === false ? (
+                                    <span className="join-code-badge relay-connecting" title="Connecting to bridge.productionaio.com...">
+                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                                            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                                        </svg>
+                                        Relay...
+                                    </span>
+                                ) : null
                             )}
                             {!connectedChurch._relay && (
                                 <button className="btn-settings" onClick={() => setIsModalOpen(true)} title="Settings">
