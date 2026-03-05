@@ -88,6 +88,15 @@ function startPythonBackend() {
             return;
         }
 
+        // Ensure execute permission on macOS/Linux (DMG extraction can strip it)
+        if (process.platform !== 'win32') {
+            try {
+                fs.chmodSync(binaryPath, 0o755);
+            } catch (e) {
+                safeLog(`⚠️  Could not set execute permission: ${e.message}`);
+            }
+        }
+
         safeLog(`🐍 Launching packaged backend: ${binaryPath}`);
         pythonProcess = spawn(binaryPath, [], {
             cwd: pyDistDir,

@@ -839,71 +839,82 @@ function App() {
     // Startup: load profiles + role, decide initial view
     React.useEffect(() => {
         const startup = async () => {
-            try {
-                const response = await ipcRenderer.invoke('send-command', {
-                    type: 'LOAD_PROFILES', data: {}
-                });
-                if (response.status === 'ok') {
-                    const loadedProfiles = response.profiles || [];
-                    const role = response.role || null;
-                    const lastProfile = response.last_connected_profile || null;
+            // Retry LOAD_PROFILES while backend starts up (ZMQ may not be ready yet)
+            let response = null;
+            const MAX_RETRIES = 15;
+            for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+                try {
+                    response = await ipcRenderer.invoke('send-command', {
+                        type: 'LOAD_PROFILES', data: {}
+                    });
+                    if (response && response.status === 'ok') break;
+                } catch (e) {
+                    response = null;
+                }
+                // Backend not ready — wait 1s and retry
+                await new Promise(r => setTimeout(r, 1000));
+            }
 
-                    setProfiles(loadedProfiles);
-                    setAppRole(role);
-                    setLastConnectedProfile(lastProfile);
+            // Backend never responded — show role select so user isn't stuck
+            if (!response || response.status !== 'ok') {
+                console.warn('Backend not ready after retries, showing role select');
+                setCurrentView(VIEW.ROLE_SELECT);
+                return;
+            }
 
-                    // First time — no role set
-                    if (!role) {
-                        setCurrentView(VIEW.ROLE_SELECT);
-                        return;
+            const loadedProfiles = response.profiles || [];
+            const role = response.role || null;
+            const lastProfile = response.last_connected_profile || null;
+
+            setProfiles(loadedProfiles);
+            setAppRole(role);
+            setLastConnectedProfile(lastProfile);
+
+            // First time — no role set
+            if (!role) {
+                setCurrentView(VIEW.ROLE_SELECT);
+                return;
+            }
+
+            // Client: start relay bridge immediately for join code
+            if (role === ROLE.CLIENT) {
+                const matchProfile = loadedProfiles.find(p => p.name === lastProfile) || loadedProfiles[0];
+                const name = matchProfile?.name || 'ProductionAIO';
+                startRelayBridge(name, matchProfile?.persistent_id);
+            }
+
+            // Auto-connect: find the best profile to connect
+            let autoProfile = null;
+            if (lastProfile && loadedProfiles.length > 0) {
+                autoProfile = loadedProfiles.find(p => p.name === lastProfile);
+            }
+            // For clients: if no last profile but only one exists, use it
+            if (!autoProfile && role === ROLE.CLIENT && loadedProfiles.length === 1) {
+                autoProfile = loadedProfiles[0];
+            }
+
+            if (autoProfile) {
+                setIsConnecting(true);
+                setCurrentView(VIEW.CONTROL);
+                try {
+                    const connectResp = await ipcRenderer.invoke('send-command', {
+                        type: 'CONNECT_CHURCH', data: autoProfile
+                    });
+                    if (connectResp.status === 'ok') {
+                        handleConnect(autoProfile, connectResp);
+                    } else {
+                        setIsConnecting(false);
+                        setCurrentView(VIEW.DASHBOARD);
                     }
-
-                    // Client: start relay bridge immediately for join code
-                    if (role === ROLE.CLIENT) {
-                        const matchProfile = loadedProfiles.find(p => p.name === lastProfile) || loadedProfiles[0];
-                        const name = matchProfile?.name || 'ProductionAIO';
-                        startRelayBridge(name, matchProfile?.persistent_id);
-                    }
-
-                    // Auto-connect: find the best profile to connect
-                    let autoProfile = null;
-                    if (lastProfile && loadedProfiles.length > 0) {
-                        autoProfile = loadedProfiles.find(p => p.name === lastProfile);
-                    }
-                    // For clients: if no last profile but only one exists, use it
-                    if (!autoProfile && role === ROLE.CLIENT && loadedProfiles.length === 1) {
-                        autoProfile = loadedProfiles[0];
-                    }
-
-                    if (autoProfile) {
-                        setIsConnecting(true);
-                        setCurrentView(VIEW.CONTROL);
-                        try {
-                            const connectResp = await ipcRenderer.invoke('send-command', {
-                                type: 'CONNECT_CHURCH', data: autoProfile
-                            });
-                            if (connectResp.status === 'ok') {
-                                handleConnect(autoProfile, connectResp);
-                            } else {
-                                setIsConnecting(false);
-                                setCurrentView(VIEW.DASHBOARD);
-                            }
-                        } catch (e) {
-                            setIsConnecting(false);
-                            setCurrentView(VIEW.DASHBOARD);
-                        }
-                        return;
-                    }
-
-                    // Role set but no profile to auto-connect — show dashboard
+                } catch (e) {
+                    setIsConnecting(false);
                     setCurrentView(VIEW.DASHBOARD);
                 }
-            } catch (e) {
-                // Backend not ready yet — retry after short delay
-                setTimeout(() => {
-                    setCurrentView(VIEW.DASHBOARD);
-                }, 2000);
+                return;
             }
+
+            // Role set but no profile to auto-connect — show dashboard
+            setCurrentView(VIEW.DASHBOARD);
         };
         startup();
     }, []);

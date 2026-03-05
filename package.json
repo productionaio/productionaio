@@ -1,6 +1,6 @@
 {
   "name": "productionaio",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Production AIO - Universal Remote Console for Church Production",
   "main": "main.js",
   "repository": {
@@ -41,6 +41,10 @@
     "directories": {
       "output": "dist"
     },
+    "asarUnpack": [
+      "node_modules/zeromq/**",
+      "node_modules/@zeromq/**"
+    ],
     "files": [
       "main.js",
       "src/**/*",
@@ -60,7 +64,8 @@
     "mac": {
       "category": "public.app-category.utilities",
       "target": ["dmg", "zip"],
-      "icon": "build/icon.icns"
+      "icon": "build/icon.icns",
+      "artifactName": "${productName}-${version}-Mac-${arch}.${ext}"
     },
     "win": {
       "target": [
@@ -79,7 +84,14 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "artifactName": "${productName}-${version}-Windows-Installer.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-Windows-Portable.${ext}"
+    },
+    "dmg": {
+      "artifactName": "${productName}-${version}-Mac-${arch}.${ext}"
     },
     "extraResources": [
       {
