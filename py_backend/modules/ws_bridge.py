@@ -33,9 +33,24 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ssl
 import threading
 import time
 from typing import Callable, Dict, Optional, Set, Any
+
+
+def _get_ssl_context():
+    """Create an SSL context with proper CA certificates.
+
+    In PyInstaller builds, the default SSL context can't find CA certs.
+    We explicitly use certifi's bundle to ensure wss:// connections work.
+    """
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        # certifi not available — fall back to default (works on most systems)
+        return ssl.create_default_context()
 
 # ─── Direct Bridge State ─────────────────────────────────────────────
 _bridge_thread: Optional[threading.Thread] = None
@@ -382,10 +397,12 @@ def _run_relay_client(metadata: Dict[str, Any]):
 
         reconnect_delay = 2  # Start at 2s, exponential backoff up to 60s
 
+        ssl_ctx = _get_ssl_context() if _relay_url.startswith('wss') else None
+
         while _relay_running:
             try:
                 print(f"  🔗 Relay: connecting to {_relay_url}...", flush=True)
-                async with websockets.connect(_relay_url) as ws:
+                async with websockets.connect(_relay_url, ssl=ssl_ctx) as ws:
                     _relay_ws = ws
                     reconnect_delay = 2  # Reset on successful connect
 
@@ -438,7 +455,7 @@ def _run_relay_client(metadata: Dict[str, Any]):
                 _relay_bridge_id = None
                 _relay_join_code = None
                 if _relay_running:
-                    print(f"  ⚠️  Relay: connection lost ({e}), "
+                    print(f"  ⚠️  Relay: connection failed ({type(e).__name__}: {e}), "
                           f"reconnecting in {reconnect_delay}s...", flush=True)
                     await asyncio.sleep(reconnect_delay)
                     reconnect_delay = min(reconnect_delay * 2, 60)

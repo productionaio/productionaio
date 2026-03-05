@@ -24,6 +24,14 @@ for f in os.listdir(modules_dir):
             (os.path.join(modules_dir, f), 'modules')
         )
 
+# Bundle certifi CA certificates — required for wss:// connections in packaged builds
+try:
+    import certifi
+    certifi_pem = certifi.where()
+    module_datas.append((certifi_pem, 'certifi'))
+except ImportError:
+    pass
+
 a = Analysis(
     ['main.py'],
     pathex=[],
