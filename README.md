@@ -15,7 +15,7 @@ Grab the latest beta from [Releases](https://github.com/augusteye/productionaio/
 
 Production AIO has two roles:
 
-- **Client** — Runs at the venue, connected to hardware (audio mixer, ATEM switcher, PTZ cameras). Controls everything locally and hosts a relay bridge so remote operators can join.
+- **Client** — Runs at the venue, connected to hardware (ATEM switcher, PTZ cameras). Controls everything locally and hosts a relay bridge so remote operators can join.
 - **Operator** — Connects remotely via a 6-digit join code. Gets the same control surface as the client — audio knobs, ATEM switching, PTZ joystick.
 
 The client's Python backend talks to hardware over the local network (OSC, MIDI/TCP, VISCA, ATEM protocol). The Electron UI communicates with the backend over ZeroMQ. For remote operation, a WebSocket relay server bridges the operator to the client's backend.
