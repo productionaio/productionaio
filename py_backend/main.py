@@ -57,7 +57,7 @@ try:
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.stream_server import start_stream_server, stop_stream_server, add_stream, is_running as stream_server_running
     from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices
-    from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata
+    from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
     from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
@@ -223,6 +223,12 @@ def dispatch_command(cmd_type, data):
         except Exception:
             pass  # Non-critical
 
+        # Notify relay that this bridge now has a connected project
+        try:
+            update_relay_project_state(True, church_name)
+        except Exception:
+            pass
+
     elif cmd_type == 'ATEM_COMMAND':
         atem_id = data.get('atem_id', 'atem1')
         command = data.get('command')
@@ -240,6 +246,10 @@ def dispatch_command(cmd_type, data):
         response["message"] = "Disconnected"
         update_state("connected", False)
         update_state("church_name", None)
+        try:
+            update_relay_project_state(False, '')
+        except Exception:
+            pass
         publish_event("DISCONNECTED", {})
 
     elif cmd_type == 'SAVE_PROFILE':
@@ -354,6 +364,70 @@ def dispatch_command(cmd_type, data):
             print(f"  Deleted profile: {profile_name}", flush=True)
         except Exception as e:
             response = {"status": "error", "message": f"Failed to delete profile: {str(e)}"}
+
+    elif cmd_type == 'SAVE_OPERATOR_BRIDGE':
+        bridge_data = data.get('bridge', {})
+        config_path = CONFIG_PATH
+        try:
+            if os.path.exists(config_path):
+                with open(config_path, 'r') as f:
+                    config = json.load(f)
+            else:
+                config = {}
+
+            bridges = config.get('operator_bridges', [])
+            # Deduplicate by persistentId or name
+            pid = bridge_data.get('persistentId')
+            bname = bridge_data.get('name')
+            bridges = [b for b in bridges if not (
+                (pid and b.get('persistentId') == pid) or
+                (not pid and b.get('name') == bname)
+            )]
+            bridges.insert(0, bridge_data)  # Most recent first
+            bridges = bridges[:20]  # Keep max 20
+            config['operator_bridges'] = bridges
+
+            with open(config_path, 'w') as f:
+                json.dump(config, f, indent=2)
+
+            response["message"] = "Operator bridge saved"
+            response["bridge_count"] = len(bridges)
+        except Exception as e:
+            response = {"status": "error", "message": f"Failed to save operator bridge: {str(e)}"}
+
+    elif cmd_type == 'LOAD_OPERATOR_BRIDGES':
+        config_path = CONFIG_PATH
+        try:
+            if os.path.exists(config_path):
+                with open(config_path, 'r') as f:
+                    config = json.load(f)
+            else:
+                config = {}
+
+            response["bridges"] = config.get('operator_bridges', [])
+            response["operator_name"] = config.get('operator_name', '')
+            response["message"] = f"Loaded {len(response['bridges'])} operator bridges"
+        except Exception as e:
+            response = {"status": "error", "message": f"Failed to load operator bridges: {str(e)}"}
+
+    elif cmd_type == 'SAVE_OPERATOR_NAME':
+        op_name = data.get('name', '')
+        config_path = CONFIG_PATH
+        try:
+            if os.path.exists(config_path):
+                with open(config_path, 'r') as f:
+                    config = json.load(f)
+            else:
+                config = {}
+
+            config['operator_name'] = op_name
+
+            with open(config_path, 'w') as f:
+                json.dump(config, f, indent=2)
+
+            response["message"] = "Operator name saved"
+        except Exception as e:
+            response = {"status": "error", "message": f"Failed to save operator name: {str(e)}"}
 
     elif cmd_type == 'STORE_SCENE':
         scene_id = data.get('scene_id', 1)
@@ -618,6 +692,7 @@ def dispatch_command(cmd_type, data):
                 bridge_name=bridge_name,
                 metadata=metadata,
                 persistent_id=persistent_id,
+                notify_fn=publish_event,
             )
             response["message"] = f"Relay bridge starting: {bridge_name}"
         except Exception as e:
@@ -687,6 +762,7 @@ if _args.relay_url:
             relay_url=_args.relay_url,
             relay_token=_args.relay_token or '',
             bridge_name=_args.bridge_name,
+            notify_fn=publish_event,
         )
         print(f"  🔗 Relay mode: connecting to {_args.relay_url}", flush=True)
     except Exception as e:

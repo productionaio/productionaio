@@ -25,15 +25,29 @@ function DashboardScreen({
     const [joinError, setJoinError] = React.useState('');
     const [isJoining, setIsJoining] = React.useState(false);
     const [connectingProfile, setConnectingProfile] = React.useState(null);
-    const [operatorName, setOperatorName] = React.useState(
-        () => localStorage.getItem('paio_operator_name') || ''
-    );
+    const [operatorName, setOperatorName] = React.useState('');
+    const [operatorNameLoaded, setOperatorNameLoaded] = React.useState(false);
+
+    // Load operator name from backend on mount
+    React.useEffect(() => {
+        if (role === ROLE.OPERATOR && !operatorNameLoaded) {
+            ipcRenderer.invoke('send-command', { type: 'LOAD_OPERATOR_BRIDGES', data: {} })
+                .then(resp => {
+                    if (resp?.status === 'ok' && resp.operator_name) {
+                        setOperatorName(resp.operator_name);
+                    }
+                    setOperatorNameLoaded(true);
+                })
+                .catch(() => setOperatorNameLoaded(true));
+        }
+    }, [role]);
 
     // Persist operator name
     const handleNameChange = (e) => {
         const name = e.target.value;
         setOperatorName(name);
-        localStorage.setItem('paio_operator_name', name);
+        // Save to backend (debounced via best-effort fire-and-forget)
+        ipcRenderer.invoke('send-command', { type: 'SAVE_OPERATOR_NAME', data: { name } }).catch(() => {});
     };
 
     // Format join code as user types (auto-uppercase, allow variable prefix length)
@@ -230,22 +244,32 @@ function DashboardScreen({
                                             key={bridge.persistentId || idx}
                                             className="saved-bridge-card"
                                             onClick={() => {
-                                                if (bridge.joinCode) {
-                                                    setJoinCode(bridge.joinCode);
-                                                    handleJoinSubmit(bridge.joinCode);
+                                                // Pre-fill the last join code — user can edit before connecting
+                                                if (bridge.lastJoinCode) {
+                                                    setJoinCode(bridge.lastJoinCode);
                                                 }
                                             }}
-                                            title={bridge.persistentId ? `Persistent ID: ${bridge.persistentId}` : ''}
+                                            title={`Click to use last join code${bridge.persistentId ? `\nID: ${bridge.persistentId}` : ''}`}
                                         >
                                             <div className="saved-bridge-name">{bridge.name || 'Unknown Bridge'}</div>
+                                            <div className="saved-bridge-devices">
+                                                {bridge.deviceSummary?.cameras > 0 && (
+                                                    <span className="saved-bridge-device-tag">
+                                                        {bridge.deviceSummary.cameras} Cam{bridge.deviceSummary.cameras > 1 ? 's' : ''}
+                                                    </span>
+                                                )}
+                                                {bridge.deviceSummary?.hasAtem && (
+                                                    <span className="saved-bridge-device-tag">ATEM</span>
+                                                )}
+                                            </div>
                                             <div className="saved-bridge-meta">
                                                 {bridge.lastConnected && (
                                                     <span className="saved-bridge-time">
                                                         {new Date(bridge.lastConnected).toLocaleDateString()}
                                                     </span>
                                                 )}
-                                                {bridge.joinCode && (
-                                                    <span className="saved-bridge-code">{bridge.joinCode}</span>
+                                                {bridge.lastJoinCode && (
+                                                    <span className="saved-bridge-code">Last: {bridge.lastJoinCode}</span>
                                                 )}
                                             </div>
                                         </div>

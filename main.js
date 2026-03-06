@@ -42,11 +42,35 @@ const safeLog = (message, isError = false) => {
     }
 };
 
-// Kill zombie Python processes holding our ports (best-effort, macOS/Linux)
+// Kill zombie Python processes holding our ports (best-effort, all platforms)
 function killZombiePython() {
     try {
         const { execSync } = require('child_process');
-        if (process.platform === 'darwin' || process.platform === 'linux') {
+        if (process.platform === 'win32') {
+            // Windows: find processes using port 5555 via netstat, then taskkill
+            try {
+                const output = execSync('netstat -ano | findstr :5555 | findstr LISTENING', { timeout: 5000 }).toString().trim();
+                if (output) {
+                    const pids = new Set();
+                    output.split('\n').forEach(line => {
+                        const parts = line.trim().split(/\s+/);
+                        const pid = parseInt(parts[parts.length - 1]);
+                        if (pid && pid !== 0) pids.add(pid);
+                    });
+                    pids.forEach(pid => {
+                        try {
+                            safeLog(`🧹 Killing zombie process ${pid} on port 5555`);
+                            execSync(`taskkill /PID ${pid} /F`, { timeout: 5000 });
+                        } catch (e) { /* already dead */ }
+                    });
+                }
+            } catch (e) { /* no process on port or command failed */ }
+            // Also kill any orphaned paio-backend.exe processes
+            try {
+                execSync('taskkill /IM paio-backend.exe /F 2>nul', { timeout: 5000 });
+            } catch (e) { /* none running */ }
+        } else {
+            // macOS/Linux: use lsof
             const output = execSync('lsof -ti:5555 2>/dev/null || true').toString().trim();
             if (output) {
                 output.split('\n').forEach(pid => {
@@ -273,6 +297,14 @@ async function setupMeterSubscription() {
                             if (data.type === 'DEVICE_STATUS') {
                                 // Forward device status update (connection state changes)
                                 mainWindow.webContents.send('device-status-update', data.data);
+                            } else if (data.type === 'OPERATOR_JOINED') {
+                                mainWindow.webContents.send('operator-joined', data.data);
+                            } else if (data.type === 'OPERATOR_LEFT') {
+                                mainWindow.webContents.send('operator-left', data.data);
+                            } else if (data.type === 'OPERATOR_LIST_SYNC') {
+                                mainWindow.webContents.send('operator-list-sync', data.data);
+                            } else if (data.type === 'CONFIG_PUSHED') {
+                                mainWindow.webContents.send('config-pushed', data.data);
                             }
                         }
                     } catch (error) {
@@ -505,6 +537,8 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode)
                         bridgeId: msg.bridgeId, bridgeName: msg.bridgeName,
                         metadata: msg.metadata || {},
                         persistentId: msg.persistentId || null,
+                        hasProject: msg.hasProject !== undefined ? msg.hasProject : true,
+                        projectName: msg.projectName || '',
                     });
                     return;
                 }
@@ -798,6 +832,26 @@ ipcMain.handle('connect-relay', async (event, { relayUrl, token, bridgeId, opera
     }
 });
 
+// Push config from operator to bridge via relay
+ipcMain.handle('push-config', async (event, { config }) => {
+    if (!remoteBridgeSocket || remoteBridgeSocket.readyState !== WebSocket.OPEN) {
+        return { status: 'error', message: 'Not connected to relay' };
+    }
+    return new Promise((resolve, reject) => {
+        const id = `pushcfg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const timeout = setTimeout(() => {
+            remotePendingRequests.delete(id);
+            resolve({ status: 'error', message: 'Push config timed out' });
+        }, 15000);
+        remotePendingRequests.set(id, { resolve, reject: resolve, timeout });
+        remoteBridgeSocket.send(JSON.stringify({
+            type: 'push_config',
+            id,
+            config,
+        }));
+    });
+});
+
 ipcMain.handle('disconnect-relay', async () => {
     disconnectRemoteBridge(); // Same cleanup — shared socket state
     // Notify renderer that we're reconnecting locally
@@ -1044,12 +1098,18 @@ app.on('will-quit', () => {
         try { zmqMeterSubSocket.close(); } catch (e) {}
     }
     if (pythonProcess) {
-        // Send SIGTERM first, then SIGKILL after 1s if still alive
         try {
-            pythonProcess.kill('SIGTERM');
-            setTimeout(() => {
-                try { pythonProcess.kill('SIGKILL'); } catch (e) {}
-            }, 1000);
+            if (process.platform === 'win32') {
+                // Windows: SIGTERM doesn't work reliably, use taskkill
+                const { execSync } = require('child_process');
+                try { execSync(`taskkill /PID ${pythonProcess.pid} /T /F`, { timeout: 5000 }); } catch (e) {}
+            } else {
+                // macOS/Linux: SIGTERM first, then SIGKILL after 1s
+                pythonProcess.kill('SIGTERM');
+                setTimeout(() => {
+                    try { pythonProcess.kill('SIGKILL'); } catch (e) {}
+                }, 1000);
+            }
         } catch (e) {}
     }
 });

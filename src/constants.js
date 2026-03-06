@@ -49,6 +49,9 @@ const PAIO = {
         'GET_JOIN_CODE',
         'UPDATE_RELAY_METADATA',
         'GET_NETWORK_INTERFACES',
+        'SAVE_OPERATOR_BRIDGE',
+        'LOAD_OPERATOR_BRIDGES',
+        'SAVE_OPERATOR_NAME',
     ],
 
     // ─── Polling Intervals (ms) ──────────────────────────────────

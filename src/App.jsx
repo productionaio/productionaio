@@ -33,9 +33,9 @@ function App() {
     const [lastConnectedProfile, setLastConnectedProfile] = React.useState(null);
     const [showWizard, setShowWizard] = React.useState(false);
     const [bridgeStatus, setBridgeStatus] = React.useState(null);
-    const [savedBridges, setSavedBridges] = React.useState(
-        () => { try { return JSON.parse(localStorage.getItem('paio_saved_bridges') || '[]'); } catch { return []; } }
-    );
+    const [savedBridges, setSavedBridges] = React.useState([]);
+    const [connectedOperators, setConnectedOperators] = React.useState([]);
+    const [localControlDisabled, setLocalControlDisabled] = React.useState(false);
 
     const handleCommand = async (type, data) => {
         try {
@@ -370,6 +370,41 @@ function App() {
             }
         };
 
+        // Operator presence handlers
+        const handleOperatorJoined = (event, data) => {
+            setConnectedOperators(prev => [
+                ...prev.filter(o => o.operatorId !== data.operatorId),
+                { operatorId: data.operatorId, name: data.name, connectedAt: Date.now() }
+            ]);
+            toast.info('Operator Connected', `${data.name} joined`);
+        };
+        const handleOperatorLeft = (event, data) => {
+            setConnectedOperators(prev =>
+                prev.filter(o => o.operatorId !== data.operatorId)
+            );
+            if (data.totalOperators === 0) {
+                setLocalControlDisabled(false);
+            }
+            toast.info('Operator Disconnected', `${data.name} left`);
+        };
+        const handleOperatorListSync = (event, data) => {
+            // Periodic sync from heartbeat — reconcile operator list
+            const syncList = (data.operators || []).map(o => ({
+                operatorId: o.operatorId, name: o.name, connectedAt: Date.now()
+            }));
+            setConnectedOperators(syncList);
+            if (syncList.length === 0) setLocalControlDisabled(false);
+        };
+        const handleConfigPushed = (event, data) => {
+            // Remote operator pushed a config — connect to it
+            const config = data.config;
+            const response = data.response;
+            if (config && response?.status === 'ok') {
+                handleConnect(config, response);
+                toast.success('Remote Setup', `${config.name || 'Project'} configured by operator`);
+            }
+        };
+
         // Listen for updates from main process
         if (ipcRenderer) {
             ipcRenderer.on('device-status-update-all', handleDeviceStatusAll);
@@ -377,6 +412,10 @@ function App() {
             ipcRenderer.on('backend-status', handleBackendStatus);
             ipcRenderer.on('backend-error', handleBackendError);
             ipcRenderer.on('update-available', (event, data) => setUpdateAvailable(data));
+            ipcRenderer.on('operator-joined', handleOperatorJoined);
+            ipcRenderer.on('operator-left', handleOperatorLeft);
+            ipcRenderer.on('operator-list-sync', handleOperatorListSync);
+            ipcRenderer.on('config-pushed', handleConfigPushed);
         }
 
         return () => {
@@ -385,6 +424,10 @@ function App() {
                 ipcRenderer.removeListener('menu-action', handleMenuAction);
                 ipcRenderer.removeListener('backend-status', handleBackendStatus);
                 ipcRenderer.removeListener('backend-error', handleBackendError);
+                ipcRenderer.removeListener('operator-joined', handleOperatorJoined);
+                ipcRenderer.removeListener('operator-left', handleOperatorLeft);
+                ipcRenderer.removeListener('operator-list-sync', handleOperatorListSync);
+                ipcRenderer.removeListener('config-pushed', handleConfigPushed);
             }
         };
     }, []);
@@ -619,6 +662,16 @@ function App() {
             setAppRole(role);
             setLastConnectedProfile(lastProfile);
 
+            // Load operator bridges from backend
+            try {
+                const obResp = await ipcRenderer.invoke('send-command', {
+                    type: 'LOAD_OPERATOR_BRIDGES', data: {}
+                });
+                if (obResp?.status === 'ok') {
+                    setSavedBridges(obResp.bridges || []);
+                }
+            } catch (e) { /* best effort */ }
+
             // Always start relay bridge at startup — this machine registers with
             // bridge.productionaio.com immediately so the join code is available
             // on the role selection screen and dashboard before anything connects.
@@ -705,7 +758,14 @@ function App() {
         refreshProfiles();
     };
 
-    // Refresh profiles from backend
+    // Remote wizard complete — operator pushes config to bridge via relay
+    const handleRemoteWizardComplete = async (profileData) => {
+        setShowWizard(false);
+        toast.info('Pushing Config', `Sending configuration to ${connectedChurch?.name || 'bridge'}...`);
+        await handlePushConfig(profileData);
+    };
+
+    // Refresh profiles and operator bridges from backend
     const refreshProfiles = async () => {
         try {
             const response = await ipcRenderer.invoke('send-command', {
@@ -714,6 +774,13 @@ function App() {
             if (response.status === 'ok') {
                 setProfiles(response.profiles || []);
                 setLastConnectedProfile(response.last_connected_profile || null);
+            }
+            // Also refresh operator bridges
+            const obResp = await ipcRenderer.invoke('send-command', {
+                type: 'LOAD_OPERATOR_BRIDGES', data: {}
+            });
+            if (obResp?.status === 'ok') {
+                setSavedBridges(obResp.bridges || []);
             }
         } catch (e) {
             // Best effort
@@ -799,8 +866,46 @@ function App() {
                     _persistentId: result.persistentId,
                 };
 
-                setConnectedChurch(virtualChurch);
                 setConnectionMode(MODE.RELAY);
+
+                // Save this bridge for future reconnection (persisted via backend)
+                try {
+                    const meta = result.metadata || {};
+                    const camCount = (meta.cameras || []).filter(c => c.ip && c.ip.trim() !== '').length;
+                    const newBridge = {
+                        name: result.bridgeName,
+                        persistentId: result.persistentId,
+                        lastJoinCode: joinCode,
+                        lastConnected: new Date().toISOString(),
+                        deviceSummary: {
+                            cameras: camCount,
+                            hasAtem: !!(meta.atem_ip),
+                        },
+                    };
+                    handleCommand('SAVE_OPERATOR_BRIDGE', { bridge: newBridge });
+                    // Update local state optimistically
+                    setSavedBridges(prev => {
+                        const filtered = prev.filter(b =>
+                            (newBridge.persistentId && b.persistentId !== newBridge.persistentId) ||
+                            (!newBridge.persistentId && b.name !== newBridge.name)
+                        );
+                        return [newBridge, ...filtered].slice(0, 20);
+                    });
+                } catch (e) { /* best effort */ }
+
+                // Check if bridge has a project configured
+                if (result.hasProject === false) {
+                    // No project on bridge — show setup wizard for remote configuration
+                    setConnectedChurch(virtualChurch);
+                    setShowWizard(true);
+                    setCurrentView(VIEW.CONTROL);
+                    setStatus('Remote Setup');
+                    toast.info('Remote Setup', `"${result.bridgeName}" needs configuration — fill in the setup wizard`);
+                    return;
+                }
+
+                // Bridge has a project — go straight to control surface
+                setConnectedChurch(virtualChurch);
 
                 // Set up cameras from metadata
                 const validCameras = (virtualChurch.cameras || []).filter(c =>
@@ -819,37 +924,60 @@ function App() {
                 setStatus(`Remote: ${virtualChurch.name}`);
                 toast.success('Connected', `Joined "${result.bridgeName}" as operator`);
 
-                // Query live state from remote bridge (routes through relay automatically)
+                // Query live state from remote bridge
                 if (virtualChurch.atem_ip) {
                     handleCommand('QUERY_ATEM_STATE', { atem_id: virtualChurch.atem_id })
                         .catch(() => {});
                 }
-
-                // Save this bridge for future reconnection (localStorage)
-                try {
-                    const newBridge = {
-                        name: result.bridgeName,
-                        persistentId: result.persistentId,
-                        joinCode: joinCode,
-                        lastConnected: new Date().toISOString(),
-                    };
-                    const existing = JSON.parse(localStorage.getItem('paio_saved_bridges') || '[]');
-                    // Update or add — deduplicate by persistentId or name
-                    const filtered = existing.filter(b =>
-                        (newBridge.persistentId && b.persistentId !== newBridge.persistentId) ||
-                        (!newBridge.persistentId && b.name !== newBridge.name)
-                    );
-                    filtered.unshift(newBridge); // Most recent first
-                    const trimmed = filtered.slice(0, 10); // Keep max 10
-                    localStorage.setItem('paio_saved_bridges', JSON.stringify(trimmed));
-                    setSavedBridges(trimmed);
-                } catch (e) { /* best effort */ }
 
             } else {
                 throw new Error(result?.message || result?.error || 'Connection failed');
             }
         } catch (e) {
             throw e; // Let DashboardScreen handle the error
+        }
+    };
+
+    // Push config from operator to remote bridge via relay
+    const handlePushConfig = async (config) => {
+        try {
+            const result = await ipcRenderer.invoke('push-config', { config });
+            if (result && result.status === 'ok') {
+                // Config pushed successfully — bridge will connect hardware
+                // The response includes device metadata from the bridge
+                const updatedChurch = {
+                    ...connectedChurch,
+                    name: config.name || connectedChurch?.name || 'Remote Bridge',
+                    atem_ip: config.atem_ip || null,
+                    atem_id: config.atem_id || 'atem1',
+                    cameras: config.cameras || [],
+                };
+                setConnectedChurch(updatedChurch);
+
+                const validCameras = (updatedChurch.cameras || []).filter(c =>
+                    c.ip && c.ip.trim() !== '' && c.ip.trim() !== '0.0.0.0'
+                );
+                setCameras(validCameras);
+                if (validCameras.length > 0) setSelectedCamera(validCameras[0].id);
+
+                setDeviceStatus({
+                    atem: updatedChurch.atem_ip ? { [updatedChurch.atem_id]: { status: 'connected' } } : {},
+                    cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'connected' }; return acc; }, {}),
+                });
+
+                setShowWizard(false);
+                setStatus(`Remote: ${updatedChurch.name}`);
+                toast.success('Setup Complete', `${updatedChurch.name} configured and connected`);
+
+                // Query initial ATEM state
+                if (updatedChurch.atem_ip) {
+                    handleCommand('QUERY_ATEM_STATE', { atem_id: updatedChurch.atem_id }).catch(() => {});
+                }
+            } else {
+                toast.error('Setup Failed', result?.message || 'Could not configure remote bridge');
+            }
+        } catch (e) {
+            toast.error('Setup Failed', e.message || 'Push config error');
         }
     };
 
@@ -1012,6 +1140,26 @@ function App() {
                                     Save
                                 </button>
                             )}
+                            {/* Operator presence badge */}
+                            {connectedOperators.length > 0 && (
+                                <span className="operator-badge" title={connectedOperators.map(o => o.name).join(', ')}>
+                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                                        <circle cx="12" cy="7" r="4" />
+                                    </svg>
+                                    {connectedOperators.length} {connectedOperators.length === 1 ? 'Operator' : 'Operators'}
+                                </span>
+                            )}
+                            {/* Handoff toggle — only when operators are connected */}
+                            {connectedOperators.length > 0 && !connectedChurch._relay && (
+                                <button
+                                    className={`btn-handoff ${localControlDisabled ? 'handed-off' : ''}`}
+                                    onClick={() => setLocalControlDisabled(prev => !prev)}
+                                    title={localControlDisabled ? 'Resume local control' : 'Hand off control to remote operator'}
+                                >
+                                    {localControlDisabled ? 'Resume Control' : 'Hand Off'}
+                                </button>
+                            )}
                             {/* Relay status indicator */}
                             {!connectedChurch._relay && (
                                 bridgeStatus?.relay?.join_code ? (
@@ -1089,7 +1237,18 @@ function App() {
                 </div>
             </header>
             <main className="dashboard">
-                <div className="main-control-panel">
+                {/* Handoff banner */}
+                {localControlDisabled && (
+                    <div className="handoff-banner">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                            <circle cx="12" cy="7" r="4" />
+                        </svg>
+                        Control Handed Off — {connectedOperators.length} remote {connectedOperators.length === 1 ? 'operator' : 'operators'} active
+                        <button className="btn-resume-inline" onClick={() => setLocalControlDisabled(false)}>Resume</button>
+                    </div>
+                )}
+                <div className={`main-control-panel ${localControlDisabled ? 'controls-disabled' : ''}`}>
                     <div className="left-panel">
                         <section className="video-section">
                             <h2>Multiview</h2>
@@ -1217,8 +1376,9 @@ function App() {
             {/* Setup Wizard — overlay on any view */}
             {showWizard && (
                 <SetupWizard
-                    onComplete={handleWizardComplete}
+                    onComplete={connectedChurch?._relay ? handleRemoteWizardComplete : handleWizardComplete}
                     onCancel={() => setShowWizard(false)}
+                    isRemote={!!connectedChurch?._relay}
                 />
             )}
         </div>

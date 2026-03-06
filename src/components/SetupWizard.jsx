@@ -11,7 +11,7 @@ const { ipcRenderer } = require('electron');
  *  5. Review & Save
  */
 
-const WIZARD_STEPS = [
+const WIZARD_STEPS_LOCAL = [
     { id: 'welcome',  label: 'Welcome',  icon: '1' },
     { id: 'scan',     label: 'Scan',     icon: '2' },
     { id: 'cameras',  label: 'Cameras',  icon: '3' },
@@ -19,7 +19,16 @@ const WIZARD_STEPS = [
     { id: 'review',   label: 'Review',   icon: '5' },
 ];
 
+// Remote operators can't scan the bridge's local network
+const WIZARD_STEPS_REMOTE = [
+    { id: 'welcome',  label: 'Welcome',  icon: '1' },
+    { id: 'cameras',  label: 'Cameras',  icon: '2' },
+    { id: 'atem',     label: 'Switcher', icon: '3' },
+    { id: 'review',   label: 'Review',   icon: '4' },
+];
+
 function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile = null }) {
+    const WIZARD_STEPS = isRemote ? WIZARD_STEPS_REMOTE : WIZARD_STEPS_LOCAL;
     const [currentStep, setCurrentStep] = React.useState(0);
     const [profileName, setProfileName] = React.useState(existingProfile?.name || '');
 
@@ -612,7 +621,7 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
                                 onClick={handleFinish}
                                 disabled={!profileName.trim()}
                             >
-                                Save & Connect
+                                {isRemote ? 'Push Config & Connect' : 'Save & Connect'}
                             </button>
                         )}
                     </div>

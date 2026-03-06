@@ -3004,8 +3004,8 @@ select option { background: var(--void); color: var(--text); }
 }
 .saved-bridge-card {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 6px;
   padding: 12px 16px;
   background: #141420;
   border: 1px solid #2a2a3e;
@@ -3023,6 +3023,20 @@ select option { background: var(--void); color: var(--text); }
   font-size: 0.95rem;
   font-weight: 600;
   color: #e0e0e0;
+}
+.saved-bridge-devices {
+  display: flex;
+  gap: 6px;
+}
+.saved-bridge-device-tag {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 1px 8px;
+  border-radius: 10px;
+  letter-spacing: 0.02em;
 }
 .saved-bridge-meta {
   display: flex;
@@ -3187,4 +3201,113 @@ select option { background: var(--void); color: var(--text); }
 }
 .relay-connecting svg {
   animation: relay-pulse 1.5s ease-in-out infinite;
+}
+
+/* ────────────────────── Operator Presence Badge ────────────────────── */
+
+.operator-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  background: var(--purple-dim);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 20px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--purple);
+  letter-spacing: 0.02em;
+  cursor: default;
+  white-space: nowrap;
+}
+.operator-badge svg {
+  opacity: 0.8;
+}
+
+/* ────────────────────── Handoff Button ────────────────────── */
+
+.btn-handoff {
+  padding: 3px 10px;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--purple);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+.btn-handoff:hover {
+  background: var(--purple-dim);
+  border-color: rgba(139, 92, 246, 0.5);
+}
+.btn-handoff.handed-off {
+  background: var(--purple);
+  color: #fff;
+  border-color: var(--purple);
+}
+.btn-handoff.handed-off:hover {
+  background: #7c4ddb;
+  border-color: #7c4ddb;
+}
+
+/* ────────────────────── Handoff Banner ────────────────────── */
+
+.handoff-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 16px;
+  background: var(--purple-dim);
+  border-bottom: 1px solid rgba(139, 92, 246, 0.25);
+  color: var(--purple);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+.handoff-banner svg {
+  opacity: 0.7;
+}
+.btn-resume-inline {
+  margin-left: 8px;
+  padding: 2px 10px;
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--purple);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.btn-resume-inline:hover {
+  background: var(--purple);
+  color: #fff;
+}
+
+/* ────────────────────── Controls Disabled Overlay ────────────────────── */
+
+.main-control-panel.controls-disabled {
+  position: relative;
+  pointer-events: none;
+}
+.main-control-panel.controls-disabled::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 5, 8, 0.45);
+  z-index: 10;
+  border-radius: inherit;
+}
+/* Keep the video feed visible but dim the controls */
+.main-control-panel.controls-disabled .video-section {
+  opacity: 0.7;
+}
+.main-control-panel.controls-disabled .ptz-section,
+.main-control-panel.controls-disabled .atem-section,
+.main-control-panel.controls-disabled .scene-section {
+  opacity: 0.4;
 }

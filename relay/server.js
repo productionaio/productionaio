@@ -12,11 +12,12 @@
  * No port-forwarding required at either end.
  *
  * Endpoints:
- *   WS  /bridge     — church bridge registers here (long-lived)
- *   WS  /operate    — remote operator connects here, gets proxied to a bridge
- *   GET /           — web dashboard / status page
- *   GET /join/:code — join page for operators (shows code + instructions)
- *   GET /api/bridges — list registered bridges (authenticated)
+ *   WS  /bridge       — church bridge registers here (long-lived)
+ *   WS  /operate      — remote operator connects here, gets proxied to a bridge
+ *   GET /             — public splash page (no connection details)
+ *   GET /dashboard    — admin dashboard (requires ?secret=RELAY_SECRET)
+ *   GET /join/:code   — join page for operators (shows code + instructions)
+ *   GET /api/bridges  — list registered bridges (requires x-relay-secret header)
  */
 
 const http = require('http');
@@ -69,14 +70,8 @@ function esc(s) {
 }
 
 // Dashboard
+// ─── Public splash page — no connection details exposed ───────────
 app.get('/', (req, res) => {
-  const bridgeList = [];
-  for (const [id, b] of bridges) {
-    bridgeList.push({
-      id, name: b.name, joinCode: b.joinCode,
-      operators: b.operators.size, connectedAt: b.connectedAt,
-    });
-  }
   res.send(`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -86,122 +81,161 @@ app.get('/', (req, res) => {
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-           background: #0a0a0f; color: #e0e0e0; min-height: 100vh;
-           display: flex; flex-direction: column; align-items: center; padding: 60px 20px; }
-    h1 { font-size: 2.5rem; background: linear-gradient(135deg, #6366f1, #8b5cf6);
-         -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 8px; }
-    .subtitle { color: #888; font-size: 1.1rem; margin-bottom: 40px; }
-    .status-card { background: #141420; border: 1px solid #2a2a3e; border-radius: 12px;
-                   padding: 24px 32px; min-width: 400px; max-width: 600px; width: 100%; margin-bottom: 20px; }
-    .status-row { display: flex; justify-content: space-between; padding: 8px 0;
-                  border-bottom: 1px solid #1e1e30; }
-    .status-row:last-child { border-bottom: none; }
-    .label { color: #888; }
-    .value { font-weight: 600; }
-    .online { color: #22c55e; }
-    .bridges-list { margin-top: 20px; }
-    .bridge-item { background: #1a1a2e; border-radius: 8px; padding: 16px 20px;
-                   margin-bottom: 10px; border-left: 3px solid #6366f1; }
-    .bridge-name { font-weight: 600; font-size: 1.1rem; }
-    .bridge-code { font-family: monospace; font-size: 1.2rem; color: #8b5cf6;
-                   background: #1e1e30; padding: 2px 8px; border-radius: 4px; letter-spacing: 2px; }
-    .bridge-meta { color: #888; font-size: 0.9rem; margin-top: 4px; }
-    .empty { color: #555; font-style: italic; text-align: center; padding: 20px; }
-    .join-box { background: #141420; border: 1px solid #2a2a3e; border-radius: 12px;
-                padding: 24px 32px; min-width: 400px; max-width: 600px; width: 100%;
-                margin-bottom: 20px; text-align: center; }
-    .join-box h3 { margin-bottom: 12px; }
-    .join-input { background: #1a1a2e; border: 1px solid #2a2a3e; border-radius: 8px;
-                  color: #e0e0e0; font-family: monospace; font-size: 1.5rem; padding: 12px 16px;
-                  text-align: center; letter-spacing: 3px; text-transform: uppercase; width: 100%;
-                  outline: none; }
-    .join-input:focus { border-color: #6366f1; }
-    .join-input::placeholder { color: #444; letter-spacing: 1px; font-size: 1rem; }
-    .join-hint { color: #666; font-size: 0.85rem; margin-top: 8px; }
+           background: #050508; color: #e0e0e0; min-height: 100vh;
+           display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    .splash { text-align: center; max-width: 600px; padding: 40px 20px; }
+    .logo { width: 72px; height: 72px; margin: 0 auto 24px; border-radius: 18px;
+            background: linear-gradient(135deg, #0077cc, #8b5cf6); display: flex;
+            align-items: center; justify-content: center; }
+    .logo svg { color: #fff; }
+    h1 { font-size: 2.4rem; font-weight: 700; margin-bottom: 12px;
+         background: linear-gradient(135deg, #00aaff, #8b5cf6);
+         -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .tagline { font-size: 1.15rem; color: #888; line-height: 1.5; margin-bottom: 32px; }
+    .badge { display: inline-block; padding: 6px 16px; border-radius: 20px;
+             background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.2);
+             color: #8b5cf6; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.05em; }
   </style>
 </head>
 <body>
-  <h1>ProductionAIO</h1>
-  <p class="subtitle">Church Production Relay Server</p>
-
-  <div class="join-box">
-    <h3>Join as Operator</h3>
-    <input class="join-input" type="text" placeholder="Enter join code" maxlength="12"
-           id="joinCode" autocomplete="off" spellcheck="false">
-    <div class="join-hint">Get the join code from your church production team</div>
-  </div>
-
-  <div class="status-card">
-    <div class="status-row"><span class="label">Status</span><span class="value online">Online</span></div>
-    <div class="status-row"><span class="label">Bridges Connected</span><span class="value">${bridges.size}</span></div>
-    <div class="status-row"><span class="label">Operators Connected</span><span class="value">${operators.size}</span></div>
-  </div>
-  <div class="status-card bridges-list">
-    <h3 style="margin-bottom: 12px;">Active Bridges</h3>
-    ${bridgeList.length === 0 ? '<div class="empty">No bridges connected</div>' :
-      bridgeList.map(b => `
-      <div class="bridge-item">
-        <div style="display: flex; justify-content: space-between; align-items: center;">
-          <div class="bridge-name">${esc(b.name)}</div>
-          <span class="bridge-code">${esc(b.joinCode)}</span>
-        </div>
-        <div class="bridge-meta">
-          Operators: ${b.operators} &bull;
-          Connected: ${new Date(b.connectedAt).toLocaleString()}
-        </div>
-      </div>`).join('')}
+  <div class="splash">
+    <div class="logo">
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <polygon points="10,8 16,12 10,16" fill="currentColor" stroke="none" />
+      </svg>
+    </div>
+    <h1>ProductionAIO</h1>
+    <p class="tagline">The future of production is here.</p>
+    <span class="badge">Relay Online</span>
   </div>
 </body>
 </html>`);
 });
 
-// Join page — for future web client, currently shows instructions
+// ─── Dashboard — requires RELAY_SECRET to access ─────────────────
+app.get('/dashboard', (req, res) => {
+  const auth = req.query.secret || req.headers['x-relay-secret'];
+  if (auth !== RELAY_SECRET) {
+    return res.status(401).send(`<!DOCTYPE html>
+<html><head><title>Unauthorized</title>
+<style>body{font-family:sans-serif;background:#050508;color:#e0e0e0;display:flex;align-items:center;justify-content:center;height:100vh;}
+.box{text-align:center;}.box h2{color:#ef4444;margin-bottom:8px;}.box p{color:#888;}</style></head>
+<body><div class="box"><h2>Unauthorized</h2><p>Access the dashboard with ?secret=YOUR_RELAY_SECRET</p></div></body></html>`);
+  }
+
+  const bridgeList = [];
+  for (const [id, b] of bridges) {
+    bridgeList.push({
+      id, name: b.name, joinCode: b.joinCode,
+      operators: b.operators.size, connectedAt: b.connectedAt,
+      hasProject: b.hasProject || false, projectName: b.projectName || '',
+    });
+  }
+  res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard — ProductionAIO</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+           background: #050508; color: #e0e0e0; min-height: 100vh; padding: 40px 20px; }
+    .container { max-width: 700px; margin: 0 auto; }
+    h1 { font-size: 1.5rem; margin-bottom: 4px; }
+    .subtitle { color: #888; font-size: 0.9rem; margin-bottom: 24px; }
+    .card { background: #0a0a0e; border: 1px solid rgba(255,255,255,0.06); border-radius: 10px;
+            padding: 20px 24px; margin-bottom: 16px; }
+    .stat-row { display: flex; justify-content: space-between; padding: 6px 0;
+                border-bottom: 1px solid rgba(255,255,255,0.04); font-size: 0.9rem; }
+    .stat-row:last-child { border-bottom: none; }
+    .label { color: #606878; }
+    .value { font-weight: 600; }
+    .online { color: #22c55e; }
+    h3 { margin-bottom: 12px; font-size: 1rem; }
+    .bridge-item { background: #131317; border-radius: 8px; padding: 14px 18px;
+                   margin-bottom: 8px; border-left: 3px solid #8b5cf6; }
+    .bridge-name { font-weight: 600; }
+    .bridge-code { font-family: monospace; color: #8b5cf6; background: rgba(139,92,246,0.1);
+                   padding: 2px 8px; border-radius: 4px; letter-spacing: 1.5px; font-size: 0.9rem; }
+    .bridge-meta { color: #606878; font-size: 0.8rem; margin-top: 4px; }
+    .empty { color: #555; font-style: italic; text-align: center; padding: 16px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>ProductionAIO Dashboard</h1>
+    <p class="subtitle">Relay server status — bridge.productionaio.com</p>
+    <div class="card">
+      <div class="stat-row"><span class="label">Status</span><span class="value online">Online</span></div>
+      <div class="stat-row"><span class="label">Bridges</span><span class="value">${bridges.size}</span></div>
+      <div class="stat-row"><span class="label">Operators</span><span class="value">${operators.size}</span></div>
+    </div>
+    <div class="card">
+      <h3>Active Bridges</h3>
+      ${bridgeList.length === 0 ? '<div class="empty">No bridges connected</div>' :
+        bridgeList.map(b => `
+        <div class="bridge-item">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="bridge-name">${esc(b.name)}</span>
+            <span class="bridge-code">${esc(b.joinCode)}</span>
+          </div>
+          <div class="bridge-meta">
+            ${b.operators} operator${b.operators !== 1 ? 's' : ''} &bull;
+            ${b.hasProject ? 'Project: ' + esc(b.projectName || 'Yes') : 'No project'} &bull;
+            Since ${new Date(b.connectedAt).toLocaleString()}
+          </div>
+        </div>`).join('')}
+    </div>
+  </div>
+</body>
+</html>`);
+});
+
+// Join page — minimal, no bridge details exposed
 app.get('/join/:code', (req, res) => {
   const code = req.params.code.toUpperCase().trim();
   const bridgeId = findBridgeByCode(code);
-  const bridge = bridgeId ? bridges.get(bridgeId) : null;
+  const found = !!bridgeId;
 
   res.send(`<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Join ${bridge ? esc(bridge.name) : 'Bridge'} — ProductionAIO</title>
+  <title>Join — ProductionAIO</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-           background: #0a0a0f; color: #e0e0e0; min-height: 100vh;
+           background: #050508; color: #e0e0e0; min-height: 100vh;
            display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 20px; }
-    h1 { font-size: 2rem; margin-bottom: 8px; }
-    .code { font-family: monospace; font-size: 2rem; color: #8b5cf6;
-            background: #1e1e30; padding: 8px 20px; border-radius: 8px; letter-spacing: 3px; margin: 16px 0; }
-    .status { font-size: 1.1rem; margin-bottom: 24px; }
-    .online { color: #22c55e; }
-    .offline { color: #ef4444; }
-    .instructions { background: #141420; border: 1px solid #2a2a3e; border-radius: 12px;
-                    padding: 24px; max-width: 500px; text-align: left; }
-    .instructions li { margin: 8px 0; color: #aaa; }
-    .instructions strong { color: #e0e0e0; }
+    h1 { font-size: 1.8rem; margin-bottom: 16px; }
+    .code { font-family: monospace; font-size: 1.8rem; color: #8b5cf6;
+            background: rgba(139,92,246,0.1); padding: 8px 20px; border-radius: 8px;
+            letter-spacing: 3px; margin-bottom: 16px; border: 1px solid rgba(139,92,246,0.2); }
+    .status { font-size: 0.95rem; margin-bottom: 24px; }
+    .ok { color: #22c55e; }
+    .nope { color: #ef4444; }
+    .hint { background: #0a0a0e; border: 1px solid rgba(255,255,255,0.06); border-radius: 10px;
+            padding: 20px; max-width: 420px; text-align: left; }
+    .hint li { margin: 6px 0; color: #888; font-size: 0.9rem; }
+    .hint strong { color: #c0c8d8; }
   </style>
 </head>
 <body>
   <h1>ProductionAIO</h1>
   <div class="code">${esc(code)}</div>
-  ${bridge
-    ? `<div class="status online">Bridge "${esc(bridge.name)}" is online</div>`
-    : `<div class="status offline">Bridge not found or offline</div>`}
-  <div class="instructions">
-    <h3 style="margin-bottom: 12px;">How to connect:</h3>
+  ${found
+    ? '<div class="status ok">Bridge is online</div>'
+    : '<div class="status nope">Bridge not found or offline</div>'}
+  <div class="hint">
     <ol>
-      <li>Open the <strong>ProductionAIO</strong> app</li>
-      <li>Go to <strong>Project Setup</strong></li>
-      <li>Select <strong>Cloud Relay</strong></li>
+      <li>Open the <strong>ProductionAIO</strong> desktop app</li>
+      <li>Select <strong>Operator</strong></li>
       <li>Enter join code: <strong>${esc(code)}</strong></li>
       <li>Click <strong>Connect</strong></li>
     </ol>
-    <p style="color: #666; margin-top: 16px; font-size: 0.85rem;">
-      Web-based operator interface coming soon.
-    </p>
   </div>
 </body>
 </html>`);
@@ -316,7 +350,26 @@ bridgeWss.on('connection', (ws, req) => {
 
     if (msg.type === 'heartbeat') {
       bridge.lastHeartbeat = Date.now();
-      ws.send(JSON.stringify({ type: 'heartbeat_ack', operators: bridge.operators.size, timestamp: Date.now() }));
+      // Include operator list so bridge can sync state
+      const operatorList = [];
+      for (const opId of bridge.operators) {
+        const op = operators.get(opId);
+        if (op) operatorList.push({ operatorId: opId, name: op.name });
+      }
+      ws.send(JSON.stringify({
+        type: 'heartbeat_ack',
+        operators: bridge.operators.size,
+        operatorList,
+        hasProject: bridge.hasProject || false,
+        timestamp: Date.now(),
+      }));
+      return;
+    }
+
+    // Bridge reports its project state (called after CONNECT_CHURCH succeeds)
+    if (msg.type === 'update_project_state') {
+      bridge.hasProject = !!msg.hasProject;
+      bridge.projectName = msg.projectName || '';
       return;
     }
 
@@ -437,6 +490,8 @@ operatorWss.on('connection', (ws, req) => {
         type: 'joined', operatorId, bridgeId: targetBridgeId,
         bridgeName: targetBridge.name,
         metadata: targetBridge.metadata || {},
+        hasProject: targetBridge.hasProject || false,
+        projectName: targetBridge.projectName || '',
         message: `Connected to "${targetBridge.name}"`,
       }));
 
@@ -463,17 +518,23 @@ operatorWss.on('connection', (ws, req) => {
 
   ws.on('close', () => {
     if (operatorId) {
+      // Capture name before deleting the record
+      const opRecord = operators.get(operatorId);
+      const opName = opRecord?.name || 'Unknown';
       operators.delete(operatorId);
       if (targetBridgeId) {
         const bridge = bridges.get(targetBridgeId);
         if (bridge) {
           bridge.operators.delete(operatorId);
           if (bridge.ws.readyState === WebSocket.OPEN) {
-            bridge.ws.send(JSON.stringify({ type: 'operator_left', operatorId, totalOperators: bridge.operators.size }));
+            bridge.ws.send(JSON.stringify({
+              type: 'operator_left', operatorId, name: opName,
+              totalOperators: bridge.operators.size,
+            }));
           }
         }
       }
-      console.log(`[operator] Disconnected: ${operatorId.slice(0, 8)}...`);
+      console.log(`[operator] "${opName}" disconnected (${operatorId.slice(0, 8)}...)`);
     }
   });
 

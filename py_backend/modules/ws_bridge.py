@@ -73,6 +73,7 @@ _relay_bridge_id: Optional[str] = None
 _relay_join_code: Optional[str] = None
 _relay_persistent_id: Optional[str] = None
 _relay_dispatch_fn: Optional[Callable] = None
+_relay_notify_fn: Optional[Callable] = None
 
 
 # =====================================================================
@@ -179,6 +180,26 @@ def update_relay_metadata(metadata: Dict[str, Any]):
         return True
     except Exception as e:
         print(f"  ⚠️  Relay: metadata update failed: {e}", flush=True)
+        return False
+
+
+def update_relay_project_state(has_project: bool, project_name: str = ''):
+    """Tell the relay server whether this bridge has a connected project.
+
+    This info is included in the 'joined' response when operators connect,
+    so they know if setup is needed or if they can go straight to the control surface.
+    """
+    if not _relay_ws or not _relay_loop or not _relay_running:
+        return False
+    message = json.dumps({
+        'type': 'update_project_state',
+        'hasProject': has_project,
+        'projectName': project_name,
+    })
+    try:
+        asyncio.run_coroutine_threadsafe(_relay_send(message), _relay_loop)
+        return True
+    except Exception:
         return False
 
 
@@ -293,7 +314,8 @@ def _run_bridge():
 def start_relay_client(dispatch_fn: Callable, relay_url: str,
                        relay_token: str, bridge_name: str = 'Unnamed Bridge',
                        metadata: Dict[str, Any] = None,
-                       persistent_id: str = None) -> bool:
+                       persistent_id: str = None,
+                       notify_fn: Callable = None) -> bool:
     """Connect to the ProductionAIO relay server in a background thread.
 
     The bridge registers with the relay and receives operator commands through it.
@@ -307,9 +329,10 @@ def start_relay_client(dispatch_fn: Callable, relay_url: str,
         bridge_name: Human-readable name for this bridge
         metadata: Optional dict of extra info (version, connected devices, etc.)
         persistent_id: Stable UUID for this bridge (survives reconnections, enables operator reconnect)
+        notify_fn: Optional callback for forwarding events to the frontend (e.g. publish_event)
     """
     global _relay_thread, _relay_dispatch_fn, _relay_url, _relay_token
-    global _relay_bridge_name, _relay_running, _relay_persistent_id
+    global _relay_bridge_name, _relay_running, _relay_persistent_id, _relay_notify_fn
 
     # Stop any existing relay connection first to prevent duplicate bridges
     if _relay_running or _relay_ws is not None:
@@ -324,6 +347,7 @@ def start_relay_client(dispatch_fn: Callable, relay_url: str,
     _relay_token = relay_token
     _relay_bridge_name = bridge_name
     _relay_persistent_id = persistent_id
+    _relay_notify_fn = notify_fn
     _relay_running = True
 
     _relay_thread = threading.Thread(
@@ -495,17 +519,74 @@ async def _handle_relay_message(ws, msg: Dict[str, Any]):
     msg_type = msg.get('type')
 
     if msg_type == 'heartbeat_ack':
+        # Sync operator list from relay (fallback in case join/leave events were missed)
+        operator_list = msg.get('operatorList', [])
+        if _relay_notify_fn and operator_list is not None:
+            _relay_notify_fn('OPERATOR_LIST_SYNC', {
+                'operators': operator_list,
+                'count': msg.get('operators', len(operator_list)),
+            })
         return
 
     if msg_type == 'operator_joined':
         name = msg.get('name', 'Unknown')
         total = msg.get('totalOperators', 0)
+        op_id = msg.get('operatorId', '')
         print(f"  👤 Relay: operator \"{name}\" joined ({total} total)", flush=True)
+        if _relay_notify_fn:
+            _relay_notify_fn('OPERATOR_JOINED', {
+                'operatorId': op_id,
+                'name': name,
+                'totalOperators': total,
+            })
         return
 
     if msg_type == 'operator_left':
+        name = msg.get('name', 'Unknown')
         total = msg.get('totalOperators', 0)
-        print(f"  👤 Relay: operator left ({total} remaining)", flush=True)
+        op_id = msg.get('operatorId', '')
+        print(f"  👤 Relay: operator \"{name}\" left ({total} remaining)", flush=True)
+        if _relay_notify_fn:
+            _relay_notify_fn('OPERATOR_LEFT', {
+                'operatorId': op_id,
+                'name': name,
+                'totalOperators': total,
+            })
+        return
+
+    # push_config from operator — save profile and connect hardware
+    if msg_type == 'push_config':
+        operator_id = msg.get('operatorId')
+        config = msg.get('config', {})
+        request_id = msg.get('id')
+        print(f"  📋 Relay: received push_config from operator", flush=True)
+        if _relay_dispatch_fn:
+            try:
+                # Save the profile first (SAVE_PROFILE expects { profile: {...} })
+                save_resp = _relay_dispatch_fn('SAVE_PROFILE', {'profile': config})
+                # Then connect to the hardware (CONNECT_CHURCH expects the config directly)
+                connect_resp = _relay_dispatch_fn('CONNECT_CHURCH', config)
+                response = connect_resp
+                # Notify frontend that config was pushed remotely
+                if _relay_notify_fn:
+                    _relay_notify_fn('CONFIG_PUSHED', {
+                        'config': config,
+                        'response': connect_resp,
+                    })
+                # Update relay project state
+                await ws.send(json.dumps({
+                    'type': 'update_project_state',
+                    'hasProject': True,
+                    'projectName': config.get('name', ''),
+                }))
+            except Exception as e:
+                response = {'status': 'error', 'message': str(e)}
+
+            response['type'] = 'response'
+            response['operatorId'] = operator_id
+            if request_id:
+                response['id'] = request_id
+            await ws.send(json.dumps(response))
         return
 
     # Command from operator — dispatch locally and send response back through relay
