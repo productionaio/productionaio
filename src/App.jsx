@@ -38,6 +38,7 @@ function App() {
     const [localControlDisabled, setLocalControlDisabled] = React.useState(false);
     const [loadingStatus, setLoadingStatus] = React.useState('Starting up...');
     const [loadingProgress, setLoadingProgress] = React.useState(0);
+    const [relayLatency, setRelayLatency] = React.useState(null); // { latency_ms } | null
 
     const handleCommand = async (type, data) => {
         try {
@@ -211,6 +212,7 @@ function App() {
         setDeviceStatus({ atem: {}, cameras: {} });
         setStoredSceneIds([]);
         setConnectionMode(MODE.LOCAL);
+        setRelayLatency(null);
         setStatus('Ready');
         setCurrentView(VIEW.DASHBOARD);
         if (!isOperatorRelay) refreshProfiles();
@@ -367,6 +369,7 @@ function App() {
                 setSelectedCamera(null);
                 setDeviceStatus({ atem: {}, cameras: {} });
                 setConnectionMode(MODE.LOCAL);
+                setRelayLatency(null);
                 setStatus('Ready');
                 setCurrentView(VIEW.DASHBOARD);
             }
@@ -418,6 +421,7 @@ function App() {
             ipcRenderer.on('operator-left', handleOperatorLeft);
             ipcRenderer.on('operator-list-sync', handleOperatorListSync);
             ipcRenderer.on('config-pushed', handleConfigPushed);
+            ipcRenderer.on('relay-latency', (event, data) => setRelayLatency(data));
         }
 
         return () => {
@@ -430,6 +434,7 @@ function App() {
                 ipcRenderer.removeListener('operator-left', handleOperatorLeft);
                 ipcRenderer.removeListener('operator-list-sync', handleOperatorListSync);
                 ipcRenderer.removeListener('config-pushed', handleConfigPushed);
+                ipcRenderer.removeAllListeners('relay-latency');
             }
         };
     }, []);
@@ -1155,6 +1160,14 @@ function App() {
                                     {'\u25CF'} {connectionMode === MODE.RELAY ? 'Cloud' : connectionMode === MODE.REMOTE ? 'Bridge' : 'Local'}
                                 </span>
                                 <span className="church-name">{connectedChurch.name}</span>
+                                {relayLatency && connectionMode === MODE.RELAY && (
+                                    <span className={`relay-latency-badge ${
+                                        relayLatency.latency_ms > 300 ? 'latency-red' :
+                                        relayLatency.latency_ms > 100 ? 'latency-yellow' : 'latency-green'
+                                    }`} title={`Round-trip to ${connectedChurch._relay ? 'operator' : 'bridge'} via relay: ${relayLatency.latency_ms}ms`}>
+                                        {relayLatency.latency_ms}ms
+                                    </span>
+                                )}
                             </div>
                             {!connectedChurch._relay && (
                                 <button className={`btn-save-project ${saveFlash ? 'saved' : ''}`} onClick={handleSaveProject}>

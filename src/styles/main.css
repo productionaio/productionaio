@@ -3245,6 +3245,38 @@ select option { background: var(--void); color: var(--text); }
   opacity: 0.8;
 }
 
+/* ────────────────────── Relay Latency Badge ────────────────────── */
+
+.relay-latency-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 10px;
+  border: 1px solid var(--metal-border);
+  background: var(--card);
+  font-size: 10px;
+  font-weight: 600;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  letter-spacing: 0.02em;
+  cursor: default;
+  white-space: nowrap;
+  margin-left: 6px;
+  transition: all 0.3s ease;
+}
+.latency-green {
+  color: var(--success);
+  border-color: var(--success-dim);
+}
+.latency-yellow {
+  color: var(--warning);
+  border-color: var(--warning-dim);
+}
+.latency-red {
+  color: var(--error);
+  border-color: var(--error-dim);
+  animation: pulse-status 1.5s ease-in-out infinite;
+}
+
 /* ────────────────────── Handoff Button ────────────────────── */
 
 .btn-handoff {

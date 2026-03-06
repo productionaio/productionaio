@@ -528,6 +528,16 @@ async def _handle_relay_message(ws, msg: Dict[str, Any]):
             })
         return
 
+    if msg_type == 'relay_ping':
+        # Respond immediately — no command dispatch, no logging (fires every 5s)
+        await ws.send(json.dumps({
+            'type': 'relay_pong',
+            'pingId': msg.get('pingId'),
+            'ts': msg.get('ts'),
+            'operatorId': msg.get('operatorId'),
+        }))
+        return
+
     if msg_type == 'operator_joined':
         name = msg.get('name', 'Unknown')
         total = msg.get('totalOperators', 0)

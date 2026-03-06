@@ -22,6 +22,8 @@ let remoteBridgeSocket = null;
 let remoteBridgeMode = false;
 let remotePendingRequests = new Map(); // id -> { resolve, reject, timeout }
 let remoteRequestId = 0;
+let relayPingInterval = null;
+let relayPingPending = null; // { pingId, ts }
 
 // Safe logging function that handles EPIPE errors (module-level so all functions can use it)
 const safeLog = (message, isError = false) => {
@@ -442,6 +444,8 @@ function connectRemoteBridge(url, authToken) {
 
 function disconnectRemoteBridge() {
     remoteBridgeMode = false;
+    if (relayPingInterval) { clearInterval(relayPingInterval); relayPingInterval = null; }
+    relayPingPending = null;
     if (remoteBridgeSocket) {
         remoteBridgeSocket.close();
         remoteBridgeSocket = null;
@@ -540,6 +544,18 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode)
                         hasProject: msg.hasProject !== undefined ? msg.hasProject : true,
                         projectName: msg.projectName || '',
                     });
+
+                    // Start relay latency pings
+                    if (relayPingInterval) clearInterval(relayPingInterval);
+                    relayPingInterval = setInterval(() => {
+                        if (remoteBridgeSocket && remoteBridgeSocket.readyState === WebSocket.OPEN) {
+                            const pingId = `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                            relayPingPending = { pingId, ts: Date.now() };
+                            remoteBridgeSocket.send(JSON.stringify({
+                                type: 'relay_ping', pingId, ts: Date.now(),
+                            }));
+                        }
+                    }, 5000);
                     return;
                 }
 
@@ -556,6 +572,16 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode)
                         mainWindow.webContents.send('backend-status', {
                             status: 'bridge_disconnected', remote: true, relay: true,
                         });
+                    }
+                    return;
+                }
+
+                // Relay latency pong
+                if (msg.type === 'relay_pong' && relayPingPending && msg.pingId === relayPingPending.pingId) {
+                    const rtt = Date.now() - relayPingPending.ts;
+                    relayPingPending = null;
+                    if (mainWindow && !mainWindow.isDestroyed()) {
+                        mainWindow.webContents.send('relay-latency', { latency_ms: rtt });
                     }
                     return;
                 }
@@ -589,6 +615,8 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode)
         remoteBridgeSocket.on('close', () => {
             safeLog('🔗 Relay operator disconnected');
             remoteBridgeSocket = null;
+            if (relayPingInterval) { clearInterval(relayPingInterval); relayPingInterval = null; }
+            relayPingPending = null;
             if (mainWindow && !mainWindow.isDestroyed()) {
                 mainWindow.webContents.send('backend-status', { status: 'disconnected', remote: true, relay: true });
             }

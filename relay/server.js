@@ -373,6 +373,15 @@ bridgeWss.on('connection', (ws, req) => {
       return;
     }
 
+    // Relay ping/pong — lightweight latency measurement (operator ↔ bridge)
+    if (msg.type === 'relay_pong' && msg.operatorId) {
+      const op = operators.get(msg.operatorId);
+      if (op && op.ws.readyState === WebSocket.OPEN) {
+        op.ws.send(JSON.stringify(msg));
+      }
+      return;
+    }
+
     if (msg.type === 'response' && msg.operatorId) {
       const op = operators.get(msg.operatorId);
       if (op && op.ws.readyState === WebSocket.OPEN) {
