@@ -97,13 +97,35 @@ function startPythonBackend() {
     // Kill any zombie Python backend from a previous run
     killZombiePython();
 
+    safeLog(`🐍 Backend startup — platform: ${process.platform}, packaged: ${isPackaged}, resourcesPath: ${process.resourcesPath || 'N/A'}`);
+
     if (isPackaged) {
         // ── Packaged mode: spawn the PyInstaller-built binary ──
         const pyDistDir = path.join(process.resourcesPath, 'py_backend_dist', 'paio-backend');
         const binaryName = process.platform === 'win32' ? 'paio-backend.exe' : 'paio-backend';
         const binaryPath = path.join(pyDistDir, binaryName);
 
+        safeLog(`🐍 Looking for backend at: ${binaryPath}`);
+        safeLog(`🐍 pyDistDir exists: ${fs.existsSync(pyDistDir)}`);
+
         if (!fs.existsSync(binaryPath)) {
+            // Log directory contents for debugging
+            try {
+                const parentDir = path.dirname(pyDistDir);
+                const parentExists = fs.existsSync(parentDir);
+                safeLog(`🐍 Parent dir (${parentDir}) exists: ${parentExists}`, true);
+                if (parentExists) {
+                    const contents = fs.readdirSync(parentDir);
+                    safeLog(`🐍 Parent dir contents: ${contents.join(', ')}`, true);
+                }
+                if (fs.existsSync(pyDistDir)) {
+                    const distContents = fs.readdirSync(pyDistDir).slice(0, 20);
+                    safeLog(`🐍 pyDistDir contents (first 20): ${distContents.join(', ')}`, true);
+                }
+            } catch (e) {
+                safeLog(`🐍 Could not list directories: ${e.message}`, true);
+            }
+
             safeLog(`❌ FATAL: Python backend binary not found at: ${binaryPath}`, true);
             if (mainWindow && !mainWindow.isDestroyed()) {
                 mainWindow.webContents.send('backend-error', {
@@ -112,6 +134,24 @@ function startPythonBackend() {
                 });
             }
             return;
+        }
+
+        // Check file size to detect if antivirus emptied/quarantined the binary
+        try {
+            const stats = fs.statSync(binaryPath);
+            safeLog(`🐍 Backend binary size: ${(stats.size / 1024 / 1024).toFixed(1)} MB`);
+            if (stats.size < 1000) {
+                safeLog(`⚠️  Backend binary is suspiciously small (${stats.size} bytes) — may have been quarantined by antivirus`, true);
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('backend-error', {
+                        message: 'Backend may have been quarantined by antivirus. Add an exclusion for the app folder in Windows Security.',
+                        fatal: true
+                    });
+                }
+                return;
+            }
+        } catch (e) {
+            safeLog(`⚠️  Could not stat backend binary: ${e.message}`, true);
         }
 
         // Ensure execute permission on macOS/Linux (DMG extraction can strip it)
@@ -125,11 +165,22 @@ function startPythonBackend() {
 
         const configDir = app.getPath('userData');
         safeLog(`🐍 Launching packaged backend: ${binaryPath} (config: ${configDir})`);
-        pythonProcess = spawn(binaryPath, ['--config-dir', configDir], {
-            cwd: pyDistDir,
-            stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1' }
-        });
+        try {
+            pythonProcess = spawn(binaryPath, ['--config-dir', configDir], {
+                cwd: pyDistDir,
+                stdio: ['ignore', 'pipe', 'pipe'],
+                env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1' }
+            });
+        } catch (spawnError) {
+            safeLog(`❌ spawn() failed: ${spawnError.message}`, true);
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('backend-error', {
+                    message: `Failed to launch backend: ${spawnError.message}`,
+                    fatal: true
+                });
+            }
+            return;
+        }
     } else {
         // ── Development mode: use venv or system Python ──
         const pyBackendDir = path.join(__dirname, 'py_backend');
@@ -146,6 +197,33 @@ function startPythonBackend() {
             stdio: ['ignore', 'pipe', 'pipe']
         });
     }
+
+    if (!pythonProcess || !pythonProcess.pid) {
+        safeLog('❌ Python process failed to start (no PID)', true);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('backend-error', {
+                message: 'Python backend failed to start. Check antivirus settings.',
+                fatal: true
+            });
+        }
+        return;
+    }
+
+    safeLog(`🐍 Python process started with PID: ${pythonProcess.pid}`);
+
+    // Handle spawn errors (e.g., EACCES, ENOENT on Windows)
+    pythonProcess.on('error', (err) => {
+        safeLog(`❌ Python process error: ${err.message} (code: ${err.code})`, true);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            const hint = err.code === 'EACCES' ? ' — try running as Administrator'
+                       : err.code === 'ENOENT' ? ' — binary not found'
+                       : '';
+            mainWindow.webContents.send('backend-error', {
+                message: `Backend failed: ${err.message}${hint}`,
+                fatal: true
+            });
+        }
+    });
 
     let zmqConnected = false;
 
@@ -971,6 +1049,14 @@ app.whenReady().then(() => {
             label: 'ProductionAIO',
             submenu: [
                 { role: 'about', label: 'About ProductionAIO' },
+                {
+                    label: 'Check for Updates...',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.webContents.send('menu-action', 'check-updates');
+                        }
+                    }
+                },
                 { type: 'separator' },
                 { role: 'services' },
                 { type: 'separator' },
@@ -1014,7 +1100,24 @@ app.whenReady().then(() => {
                         }
                     }
                 },
+                {
+                    label: 'Back to Dashboard',
+                    accelerator: 'CmdOrCtrl+Shift+D',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.webContents.send('menu-action', 'dashboard');
+                        }
+                    }
+                },
                 { type: 'separator' },
+                ...(!isMac ? [{
+                    label: 'Check for Updates...',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.webContents.send('menu-action', 'check-updates');
+                        }
+                    }
+                }, { type: 'separator' }] : []),
                 isMac ? { role: 'close' } : { role: 'quit' },
             ]
         },
@@ -1035,15 +1138,15 @@ app.whenReady().then(() => {
         {
             label: 'View',
             submenu: [
-                { role: 'reload' },
-                { role: 'forceReload' },
-                { role: 'toggleDevTools' },
+                { role: 'togglefullscreen' },
                 { type: 'separator' },
                 { role: 'resetZoom' },
                 { role: 'zoomIn' },
                 { role: 'zoomOut' },
                 { type: 'separator' },
-                { role: 'togglefullscreen' },
+                { role: 'reload' },
+                { role: 'forceReload' },
+                { role: 'toggleDevTools' },
             ]
         },
         // Window
@@ -1069,10 +1172,12 @@ app.whenReady().then(() => {
     createWindow();
 
     // Auto-updater — check for updates on launch (packaged builds only)
+    let appAutoUpdater = null;
     if (app.isPackaged) {
         try {
             const { autoUpdater } = require('electron-updater');
-            autoUpdater.autoDownload = false; // Don't auto-download (no code signing yet)
+            appAutoUpdater = autoUpdater;
+            autoUpdater.autoDownload = false;
             autoUpdater.autoInstallOnAppQuit = false;
 
             autoUpdater.on('update-available', (info) => {
@@ -1085,8 +1190,18 @@ app.whenReady().then(() => {
                 }
             });
 
+            autoUpdater.on('update-not-available', () => {
+                safeLog('📦 App is up to date');
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('update-not-available');
+                }
+            });
+
             autoUpdater.on('error', (err) => {
                 safeLog(`⚠️ Auto-updater error: ${err.message}`);
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('update-error', { message: err.message });
+                }
             });
 
             // Check after a brief delay so the UI has time to load
@@ -1097,6 +1212,20 @@ app.whenReady().then(() => {
             safeLog(`⚠️ Auto-updater not available: ${e.message}`);
         }
     }
+
+    // IPC: manual check for updates (from menu or renderer)
+    ipcMain.handle('check-for-updates', async () => {
+        if (appAutoUpdater) {
+            try {
+                const result = await appAutoUpdater.checkForUpdates();
+                return { status: 'ok', version: result?.updateInfo?.version || null };
+            } catch (e) {
+                return { status: 'error', message: e.message };
+            }
+        }
+        // Dev mode — open releases page
+        return { status: 'dev' };
+    });
 
     app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) {

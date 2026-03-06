@@ -354,7 +354,29 @@ function App() {
                     if (connectedChurch) handleDisconnect();
                     else setCurrentView(VIEW.DASHBOARD);
                     break;
+                case 'check-updates':
+                    ipcRenderer.invoke('check-for-updates').then(result => {
+                        if (result.status === 'dev') {
+                            // Dev mode — open releases page
+                            require('electron').shell.openExternal('https://github.com/augusteye/productionaio/releases');
+                        } else if (result.status === 'ok' && !result.version) {
+                            toast.info('Up to Date', 'You\'re running the latest version');
+                        }
+                        // update-available / update-not-available events handle the rest
+                    }).catch(() => {
+                        toast.error('Update Check Failed', 'Could not reach update server');
+                    });
+                    break;
             }
+        };
+
+        const handleUpdateNotAvailable = () => {
+            toast.info('Up to Date', 'You\'re running the latest version');
+        };
+
+        const handleUpdateError = (event, data) => {
+            // Only show toast if user manually triggered it (not on startup)
+            // We silently ignore startup check errors
         };
 
         const handleBackendError = (event, data) => {
@@ -426,6 +448,7 @@ function App() {
             ipcRenderer.on('backend-status', handleBackendStatus);
             ipcRenderer.on('backend-error', handleBackendError);
             ipcRenderer.on('update-available', (event, data) => setUpdateAvailable(data));
+            ipcRenderer.on('update-not-available', handleUpdateNotAvailable);
             ipcRenderer.on('operator-joined', handleOperatorJoined);
             ipcRenderer.on('operator-left', handleOperatorLeft);
             ipcRenderer.on('operator-list-sync', handleOperatorListSync);
@@ -439,6 +462,7 @@ function App() {
                 ipcRenderer.removeListener('menu-action', handleMenuAction);
                 ipcRenderer.removeListener('backend-status', handleBackendStatus);
                 ipcRenderer.removeListener('backend-error', handleBackendError);
+                ipcRenderer.removeListener('update-not-available', handleUpdateNotAvailable);
                 ipcRenderer.removeListener('operator-joined', handleOperatorJoined);
                 ipcRenderer.removeListener('operator-left', handleOperatorLeft);
                 ipcRenderer.removeListener('operator-list-sync', handleOperatorListSync);
@@ -1172,127 +1196,93 @@ function App() {
             {/* Control Surface */}
             {currentView === VIEW.CONTROL && (
             <>
-            <header className="app-header">
-                <h1>Production AIO</h1>
-                <div className="header-controls">
-                    {connectedChurch ? (
+            <header className="control-header">
+                <div className="control-header-left">
+                    <button className="btn-back-dashboard" onClick={handleDisconnect} title="Back to Dashboard">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="15 18 9 12 15 6" />
+                        </svg>
+                    </button>
+                    <span className="control-project-name">{connectedChurch?.name || 'Not Connected'}</span>
+                    <span className={`control-mode-pill mode-${connectionMode}`}>
+                        {connectionMode === MODE.RELAY ? 'Cloud' : connectionMode === MODE.REMOTE ? 'Bridge' : 'Local'}
+                    </span>
+                    {relayLatency && connectionMode === MODE.RELAY && (
+                        <span className={`relay-latency-badge ${
+                            relayLatency.latency_ms > 300 ? 'latency-red' :
+                            relayLatency.latency_ms > 100 ? 'latency-yellow' : 'latency-green'
+                        }`} title={`Round-trip: ${relayLatency.latency_ms}ms`}>
+                            {relayLatency.latency_ms}ms
+                        </span>
+                    )}
+                </div>
+                <div className="control-header-right">
+                    {connectedChurch && (
                         <>
-                            <div className="connection-info">
-                                <span className={`connected-badge mode-${connectionMode}`}>
-                                    {'\u25CF'} {connectionMode === MODE.RELAY ? 'Cloud' : connectionMode === MODE.REMOTE ? 'Bridge' : 'Local'}
-                                </span>
-                                <span className="church-name">{connectedChurch.name}</span>
-                                {relayLatency && connectionMode === MODE.RELAY && (
-                                    <span className={`relay-latency-badge ${
-                                        relayLatency.latency_ms > 300 ? 'latency-red' :
-                                        relayLatency.latency_ms > 100 ? 'latency-yellow' : 'latency-green'
-                                    }`} title={`Round-trip to ${connectedChurch._relay ? 'operator' : 'bridge'} via relay: ${relayLatency.latency_ms}ms`}>
-                                        {relayLatency.latency_ms}ms
-                                    </span>
-                                )}
-                            </div>
-                            {!connectedChurch._relay && (
-                                <button className={`btn-save-project ${saveFlash ? 'saved' : ''}`} onClick={handleSaveProject}>
-                                    Save
-                                </button>
-                            )}
-                            {/* Operator presence badge */}
+                            {/* Operator presence */}
                             {connectedOperators.length > 0 && (
                                 <span className="operator-badge" title={connectedOperators.map(o => o.name).join(', ')}>
                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
                                         <circle cx="12" cy="7" r="4" />
                                     </svg>
-                                    {connectedOperators.length} {connectedOperators.length === 1 ? 'Operator' : 'Operators'}
+                                    {connectedOperators.length} {connectedOperators.length === 1 ? 'Op' : 'Ops'}
                                 </span>
                             )}
-                            {/* Handoff toggle — only when operators are connected */}
+                            {/* Handoff toggle */}
                             {connectedOperators.length > 0 && !connectedChurch._relay && (
                                 <button
                                     className={`btn-handoff ${localControlDisabled ? 'handed-off' : ''}`}
                                     onClick={() => setLocalControlDisabled(prev => !prev)}
                                     title={localControlDisabled ? 'Resume local control' : 'Hand off control to remote operator'}
                                 >
-                                    {localControlDisabled ? 'Resume Control' : 'Hand Off'}
+                                    {localControlDisabled ? 'Resume' : 'Hand Off'}
                                 </button>
                             )}
-                            {/* Relay status indicator */}
-                            {!connectedChurch._relay && (
-                                bridgeStatus?.relay?.join_code ? (
-                                    <span className="join-code-badge" title="Share this code with a remote operator to let them control your devices">
-                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                                            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                                        </svg>
-                                        {bridgeStatus.relay.join_code}
-                                    </span>
-                                ) : bridgeStatus?.relay?.connected === false ? (
-                                    <span className="join-code-badge relay-connecting" title="Connecting to bridge.productionaio.com...">
-                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                                            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                                        </svg>
-                                        Relay...
-                                    </span>
-                                ) : null
+                            {/* Join code */}
+                            {!connectedChurch._relay && bridgeStatus?.relay?.join_code && (
+                                <span className="join-code-badge" title="Share this code with a remote operator">
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                                    </svg>
+                                    {bridgeStatus.relay.join_code}
+                                </span>
                             )}
+                            {!connectedChurch._relay && bridgeStatus?.relay?.connected === false && (
+                                <span className="join-code-badge relay-connecting" title="Connecting to relay...">Relay...</span>
+                            )}
+                            {/* Save */}
                             {!connectedChurch._relay && (
-                                <button className="btn-settings" onClick={() => setIsModalOpen(true)} title="Settings">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <button className={`btn-header-action ${saveFlash ? 'saved' : ''}`} onClick={handleSaveProject} title="Save project">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" />
+                                        <polyline points="17 21 17 13 7 13 7 21" />
+                                        <polyline points="7 3 7 8 15 8" />
+                                    </svg>
+                                </button>
+                            )}
+                            {/* Settings */}
+                            {!connectedChurch._relay && (
+                                <button className="btn-header-action" onClick={() => setIsModalOpen(true)} title="Settings">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                         <circle cx="12" cy="12" r="3"></circle>
                                         <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path>
                                     </svg>
                                 </button>
                             )}
-                            <button className="btn-disconnect" onClick={handleDisconnect}>
-                                Disconnect
-                            </button>
-                        </>
-                    ) : (
-                        <>
-                            <button className="btn-settings" onClick={() => setIsModalOpen(true)} title="Settings">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <circle cx="12" cy="12" r="3"></circle>
-                                    <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path>
-                                </svg>
-                            </button>
-                            <button className="btn-connect" onClick={() => setIsModalOpen(true)} disabled={isConnecting}>
-                                {isConnecting ? 'Connecting...' : 'Connect'}
-                            </button>
+                            {/* Disconnect */}
+                            <button className="btn-disconnect" onClick={handleDisconnect}>Disconnect</button>
                         </>
                     )}
-                    {connectedChurch && (
-                        <div className="device-status-bar">
-                            {Object.entries(deviceStatus.atem || {}).map(([id, s]) => {
-                                const ping = devicePings.atem;
-                                const pingClass = !ping ? '' : !ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok';
-                                return (
-                                    <span key={id} className={`device-badge device-${s.status} ${pingClass}`}
-                                        title={ping ? `${ping.latency_ms}ms to ${ping.ip}` : ''}>
-                                        {s.status === 'connected' ? '\u25CF' : '\u25CB'} ATEM
-                                        {ping && <span className="ping-value">{ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}</span>}
-                                    </span>
-                                );
-                            })}
-                            {Object.entries(deviceStatus.cameras || {}).map(([id, s]) => {
-                                const ping = devicePings[id];
-                                const pingClass = !ping ? '' : !ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok';
-                                return (
-                                    <span key={id} className={`device-badge device-${s.status} ${pingClass}`}
-                                        title={ping ? `${ping.latency_ms}ms to ${ping.ip}` : ''}>
-                                        {s.status === 'connected' ? '\u25CF' : '\u25CB'} {id}
-                                        {ping && <span className="ping-value">{ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}</span>}
-                                    </span>
-                                );
-                            })}
-                        </div>
+                    {!connectedChurch && (
+                        <button className="btn-connect" onClick={() => setIsModalOpen(true)} disabled={isConnecting}>
+                            {isConnecting ? 'Connecting...' : 'Connect'}
+                        </button>
                     )}
-                    <div className="status-indicator">
-                        <span>Status: {status}</span>
-                    </div>
                 </div>
             </header>
-            <main className="dashboard">
+            <main className="control-workspace">
                 {/* Handoff banner */}
                 {localControlDisabled && (
                     <div className="handoff-banner">
@@ -1307,7 +1297,7 @@ function App() {
                 <div className={`main-control-panel ${localControlDisabled ? 'controls-disabled' : ''}`}>
                     <div className="left-panel">
                         <section className="video-section">
-                            <h2>Multiview</h2>
+                            <div className="section-label">Multiview</div>
                             <div className="multiview-single">
                                 <div className="mv-feed mv-feed-full">
                                     {connectedChurch ? (
@@ -1321,7 +1311,7 @@ function App() {
 
                         {connectedChurch && cameras.length > 0 && (
                         <section className="ptz-section">
-                            <h2>PTZ</h2>
+                            <div className="section-label">PTZ Control</div>
                             {(
                                 <div className="ptz-tabbed">
                                     <div className="ptz-tabs">
@@ -1403,6 +1393,76 @@ function App() {
                                 </div>
                             )}
                         </section>
+
+                        {/* Telemetry / Device Status Panel */}
+                        {connectedChurch && (
+                            <section className="telemetry-section">
+                                <div className="section-label">Devices</div>
+                                <div className="telemetry-grid">
+                                    {Object.entries(deviceStatus.atem || {}).map(([id, s]) => {
+                                        const ping = devicePings.atem;
+                                        return (
+                                            <div key={id} className={`telemetry-card device-${s.status}`}>
+                                                <div className="telemetry-card-header">
+                                                    <span className={`telemetry-dot status-${s.status}`}>{'\u25CF'}</span>
+                                                    <span className="telemetry-name">ATEM</span>
+                                                </div>
+                                                <div className="telemetry-card-body">
+                                                    <span className="telemetry-status">{s.status}</span>
+                                                    {ping && (
+                                                        <span className={`telemetry-ping ${!ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok'}`}>
+                                                            {ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {ping?.ip && <div className="telemetry-ip">{ping.ip}</div>}
+                                            </div>
+                                        );
+                                    })}
+                                    {Object.entries(deviceStatus.cameras || {}).map(([id, s]) => {
+                                        const ping = devicePings[id];
+                                        return (
+                                            <div key={id} className={`telemetry-card device-${s.status}`}>
+                                                <div className="telemetry-card-header">
+                                                    <span className={`telemetry-dot status-${s.status}`}>{'\u25CF'}</span>
+                                                    <span className="telemetry-name">{id}</span>
+                                                </div>
+                                                <div className="telemetry-card-body">
+                                                    <span className="telemetry-status">{s.status}</span>
+                                                    {ping && (
+                                                        <span className={`telemetry-ping ${!ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok'}`}>
+                                                            {ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {ping?.ip && <div className="telemetry-ip">{ping.ip}</div>}
+                                            </div>
+                                        );
+                                    })}
+                                    {/* Relay connection card */}
+                                    {connectionMode === MODE.RELAY && (
+                                        <div className={`telemetry-card device-connected`}>
+                                            <div className="telemetry-card-header">
+                                                <span className="telemetry-dot status-connected">{'\u25CF'}</span>
+                                                <span className="telemetry-name">Relay</span>
+                                            </div>
+                                            <div className="telemetry-card-body">
+                                                <span className="telemetry-status">connected</span>
+                                                {relayLatency && (
+                                                    <span className={`telemetry-ping ${relayLatency.latency_ms > 300 ? 'ping-lost' : relayLatency.latency_ms > 100 ? 'ping-high' : 'ping-ok'}`}>
+                                                        {relayLatency.latency_ms}ms
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div className="telemetry-ip">bridge.productionaio.com</div>
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="telemetry-footer">
+                                    <span className="telemetry-status-text">{status}</span>
+                                </div>
+                            </section>
+                        )}
                     </div>
                 </div>
             </main>
@@ -1440,6 +1500,82 @@ function App() {
     );
 }
 
+// Error Boundary — catches component crashes and shows recovery UI
+class ErrorBoundary extends React.Component {
+    constructor(props) {
+        super(props);
+        this.state = { hasError: false, error: null, errorInfo: null };
+    }
+
+    static getDerivedStateFromError(error) {
+        return { hasError: true, error };
+    }
+
+    componentDidCatch(error, errorInfo) {
+        this.setState({ errorInfo });
+        // Log to main process for diagnostics
+        try {
+            const { ipcRenderer } = require('electron');
+            ipcRenderer.invoke('send-command', {
+                type: 'LOG',
+                data: {
+                    level: 'error',
+                    message: `[ErrorBoundary] ${error?.message || error}`,
+                    stack: error?.stack,
+                    componentStack: errorInfo?.componentStack
+                }
+            }).catch(() => {});
+        } catch (e) {}
+        console.error('[ProductionAIO] UI Crash:', error, errorInfo);
+    }
+
+    handleReload() {
+        window.location.reload();
+    }
+
+    handleReset() {
+        this.setState({ hasError: false, error: null, errorInfo: null });
+    }
+
+    render() {
+        if (this.state.hasError) {
+            return (
+                <div className="error-boundary">
+                    <div className="error-boundary-content">
+                        <div className="error-boundary-icon">!</div>
+                        <h2>Something went wrong</h2>
+                        <p className="error-boundary-message">
+                            {this.state.error?.message || 'An unexpected error occurred'}
+                        </p>
+                        <div className="error-boundary-actions">
+                            <button
+                                className="error-boundary-btn primary"
+                                onClick={() => this.handleReload()}
+                            >
+                                Reload App
+                            </button>
+                            <button
+                                className="error-boundary-btn secondary"
+                                onClick={() => this.handleReset()}
+                            >
+                                Try Again
+                            </button>
+                        </div>
+                        {this.state.errorInfo && (
+                            <details className="error-boundary-details">
+                                <summary>Technical Details</summary>
+                                <pre>{this.state.error?.stack}</pre>
+                                <pre>{this.state.errorInfo.componentStack}</pre>
+                            </details>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+        return this.props.children;
+    }
+}
+
 // Render the app
 const root = ReactDOM.createRoot(document.getElementById('root'));
-root.render(<App />);
+root.render(<ErrorBoundary><App /></ErrorBoundary>);
