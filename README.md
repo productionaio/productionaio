@@ -41,7 +41,7 @@ Click **Demo Mode** in the setup wizard to explore without hardware.
 
 ## Features
 
-### Audio Mixer Control
+### Audio Mixer Control (Deprecated)
 - **Allen & Heath SQ-5/6/7** — MIDI-over-TCP on port 51325. Fader level, mute, 48 input channels, live meter arcs.
 - **Behringer X32/M32** — OSC on port 10023. Fader level, channel names, real-time meters.
 - **Yamaha QL/CL/TF** — OSC on port 49280.
