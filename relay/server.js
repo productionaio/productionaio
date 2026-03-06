@@ -31,17 +31,16 @@ const HEARTBEAT_INTERVAL = 30000;
 const BRIDGE_TIMEOUT = 90000;
 
 // ─── Join Code Helpers ──────────────────────────────────────────────
-// Generates codes like "GRACE-7X4K" — bridge name prefix + random suffix
+// Generates fully random codes like "XKPT-M7WN" — easy to read aloud
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I/O/0/1 (avoid ambiguity)
 
-function generateJoinCode(bridgeName) {
-  // Take first word of bridge name, uppercase, max 6 chars
-  const prefix = bridgeName.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6) || 'BRIDGE';
-  let suffix = '';
+function generateJoinCode() {
+  let a = '', b = '';
   for (let i = 0; i < 4; i++) {
-    suffix += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    a += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    b += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
   }
-  return `${prefix}-${suffix}`;
+  return `${a}-${b}`;
 }
 
 // joinCodes: Map<code, bridgeId>
@@ -289,7 +288,7 @@ bridgeWss.on('connection', (ws, req) => {
       bridgeId = uuidv4();
       authenticated = true;
       const name = msg.name || 'Unnamed Bridge';
-      const joinCode = generateJoinCode(name);
+      const joinCode = generateJoinCode();
 
       bridges.set(bridgeId, {
         ws, bridgeId, name, joinCode,

@@ -619,6 +619,16 @@ function App() {
             setAppRole(role);
             setLastConnectedProfile(lastProfile);
 
+            // Always start relay bridge at startup — this machine registers with
+            // bridge.productionaio.com immediately so the join code is available
+            // on the role selection screen and dashboard before anything connects.
+            const bestProfile = loadedProfiles.find(p => p.name === lastProfile)
+                || loadedProfiles[0];
+            startRelayBridge(
+                bestProfile?.name || 'ProductionAIO',
+                bestProfile?.persistent_id
+            );
+
             // First time — no role set
             if (!role) {
                 setCurrentView(VIEW.ROLE_SELECT);
@@ -843,10 +853,9 @@ function App() {
         }
     };
 
-    // Poll bridge status periodically (for bridge status bar on dashboard + control)
+    // Poll bridge status periodically (role select, dashboard, and control screens)
     React.useEffect(() => {
-        if (currentView !== VIEW.DASHBOARD && currentView !== VIEW.CONTROL) return;
-        if (!connectedChurch) return;
+        if (currentView !== VIEW.ROLE_SELECT && currentView !== VIEW.DASHBOARD && currentView !== VIEW.CONTROL) return;
         const pollBridge = async () => {
             try {
                 const resp = await handleCommand('GET_JOIN_CODE', {});
@@ -863,7 +872,7 @@ function App() {
         pollBridge();
         const interval = setInterval(pollBridge, POLL.BRIDGE);
         return () => clearInterval(interval);
-    }, [currentView, connectedChurch]);
+    }, [currentView]);
 
     return (
         <div className="app">
@@ -945,6 +954,23 @@ function App() {
                             <h3>Operator</h3>
                             <p>I'm remote. Connect to a client's system via join code and control their devices.</p>
                         </button>
+                    </div>
+                    {/* Join code footer — visible as soon as relay connects */}
+                    <div className="role-select-join-code">
+                        {bridgeStatus?.relay?.join_code ? (
+                            <>
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                                </svg>
+                                <span>Join Code: <strong>{bridgeStatus.relay.join_code}</strong></span>
+                            </>
+                        ) : (
+                            <>
+                                <div className="loading-spinner-small"></div>
+                                <span>Connecting to relay...</span>
+                            </>
+                        )}
                     </div>
                 </div>
             )}
