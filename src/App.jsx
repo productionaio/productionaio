@@ -3,6 +3,7 @@ const { ipcRenderer } = require('electron');
 // Main App Component
 function App() {
     const { VIEW, ROLE, MODE, RELAY, POLL, SILENT_COMMANDS } = PAIO;
+    const isWindows = process.platform === 'win32';
 
     const [status, setStatus] = React.useState('Ready');
     const [isModalOpen, setIsModalOpen] = React.useState(false);
@@ -61,6 +62,7 @@ function App() {
     const handleConnect = (churchData, response) => {
         setIsConnecting(false);
         setConnectedChurch(churchData);
+        setCurrentView(VIEW.CONTROL);
 
         // Determine connection mode from response or churchData
         if (response?.relay) {
@@ -401,10 +403,17 @@ function App() {
             if (syncList.length === 0) setLocalControlDisabled(false);
         };
         const handleConfigPushed = (event, data) => {
-            // Remote operator pushed a config — connect to it
+            // Remote operator pushed a config — auto-connect on the client side
             const config = data.config;
             const response = data.response;
             if (config && response?.status === 'ok') {
+                // If client has no role yet (first-time setup), set it to Client
+                if (!appRole) {
+                    setAppRole(ROLE.CLIENT);
+                    ipcRenderer.invoke('send-command', {
+                        type: 'SET_APP_CONFIG', data: { role: ROLE.CLIENT }
+                    }).catch(() => {});
+                }
                 handleConnect(config, response);
                 toast.success('Remote Setup', `${config.name || 'Project'} configured by operator`);
             }
@@ -701,8 +710,17 @@ function App() {
                 bestProfile?.persistent_id
             );
 
-            // First time — no role set
-            if (!role) {
+            // First time — no role set (or Windows forces Operator)
+            if (!role || (isWindows && role !== ROLE.OPERATOR)) {
+                const forcedRole = isWindows ? ROLE.OPERATOR : null;
+                if (forcedRole) {
+                    // Windows: auto-set to Operator, persist, go to dashboard
+                    setAppRole(forcedRole);
+                    handleCommand('SET_APP_CONFIG', { role: forcedRole }).catch(() => {});
+                    setLoadingProgress(100);
+                    setCurrentView(VIEW.DASHBOARD);
+                    return;
+                }
                 setLoadingProgress(100);
                 setCurrentView(VIEW.ROLE_SELECT);
                 return;
@@ -824,6 +842,7 @@ function App() {
 
     // Change role (from dashboard header)
     const handleChangeRole = async () => {
+        if (isWindows) return; // Windows is locked to Operator
         setCurrentView(VIEW.ROLE_SELECT);
     };
 
@@ -1086,16 +1105,18 @@ function App() {
                         <p>How will you use this app?</p>
                     </div>
                     <div className="role-select-cards">
-                        <button className="role-card" onClick={() => handleRoleSelect(ROLE.CLIENT)}>
-                            <div className="role-card-icon role-icon-client">
-                                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                                    <polyline points="9,22 9,12 15,12 15,22" />
-                                </svg>
-                            </div>
-                            <h3>Client</h3>
-                            <p>I'm at the venue. Set up and control devices locally. Operators can connect remotely to help.</p>
-                        </button>
+                        {!isWindows && (
+                            <button className="role-card" onClick={() => handleRoleSelect(ROLE.CLIENT)}>
+                                <div className="role-card-icon role-icon-client">
+                                    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                                        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                                        <polyline points="9,22 9,12 15,12 15,22" />
+                                    </svg>
+                                </div>
+                                <h3>Client</h3>
+                                <p>I'm at the venue. Set up and control devices locally. Operators can connect remotely to help.</p>
+                            </button>
+                        )}
                         <button className="role-card" onClick={() => handleRoleSelect(ROLE.OPERATOR)}>
                             <div className="role-card-icon role-icon-operator">
                                 <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -1144,6 +1165,7 @@ function App() {
                     onChangeRole={handleChangeRole}
                     bridgeStatus={bridgeStatus}
                     savedBridges={savedBridges}
+                    platformLocked={isWindows}
                 />
             )}
 
@@ -1399,7 +1421,6 @@ function App() {
                 }}
                 onConnect={(churchData, response) => {
                     handleConnect(churchData, response);
-                    setCurrentView(VIEW.CONTROL);
                 }}
                 onConnecting={() => setIsConnecting(true)}
                 isConnected={!!connectedChurch && currentView === VIEW.CONTROL}
