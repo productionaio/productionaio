@@ -221,6 +221,63 @@ function App() {
         toast.info('Disconnected', name ? `Disconnected from ${name}` : 'Disconnected');
     };
 
+    // Reset all app data — wipe config, clear state, return to role select
+    const handleResetAll = async () => {
+        const confirmed = window.confirm(
+            'Reset All Data?\n\nThis will permanently delete all projects, saved bridges, scenes, and settings. The app will restart fresh.\n\nThis cannot be undone.'
+        );
+        if (!confirmed) return;
+
+        try {
+            // Disconnect any active connections first
+            if (connectedChurch) {
+                try {
+                    const isOperatorRelay = connectedChurch?._relay;
+                    if (isOperatorRelay) {
+                        await ipcRenderer.invoke('disconnect-relay');
+                    } else {
+                        await handleCommand('DISCONNECT_CHURCH', {});
+                    }
+                } catch (e) {}
+            }
+
+            // Tell backend to wipe config.json
+            await handleCommand('RESET_ALL', {});
+
+            // Clear all React state
+            setConnectedChurch(null);
+            setCameras([]);
+            setSelectedCamera(null);
+            setAtemState(null);
+            setSourceLabels({});
+            setPresetLabels({});
+            setSceneNames({});
+            setStoredSceneIds([]);
+            setDeviceStatus({ atem: {}, cameras: {} });
+            setDevicePings({});
+            setConnectionMode(MODE.LOCAL);
+            setRelayLatency(null);
+            setProfiles([]);
+            setLastConnectedProfile(null);
+            setSavedBridges([]);
+            setConnectedOperators([]);
+            setLocalControlDisabled(false);
+            setBridgeStatus(null);
+            setAppRole(null);
+            setStatus('Ready');
+            setIsConnecting(false);
+            setUpdateAvailable(null);
+            setBackendError(null);
+
+            // Return to role select (fresh start)
+            setCurrentView(VIEW.ROLE_SELECT);
+
+            toast.success('Reset Complete', 'All data has been cleared');
+        } catch (e) {
+            toast.error('Reset Failed', e.message || 'Could not reset app data');
+        }
+    };
+
     const handlePTZMove = (cameraId, moveData) => {
         handleCommand('PTZ_MOVE', {
             camera_id: cameraId,
@@ -355,17 +412,22 @@ function App() {
                     else setCurrentView(VIEW.DASHBOARD);
                     break;
                 case 'check-updates':
+                    toast.info('Checking...', 'Looking for updates');
                     ipcRenderer.invoke('check-for-updates').then(result => {
-                        if (result.status === 'dev') {
-                            // Dev mode — open releases page
-                            require('electron').shell.openExternal('https://github.com/augusteye/productionaio/releases');
-                        } else if (result.status === 'ok' && !result.version) {
+                        if (result.status === 'update-available') {
+                            setUpdateAvailable({ version: result.version });
+                            toast.success('Update Available', `v${result.version} is ready to download`);
+                        } else if (result.status === 'up-to-date') {
+                            toast.info('Up to Date', `v${result.currentVersion} is the latest version`);
+                        } else {
                             toast.info('Up to Date', 'You\'re running the latest version');
                         }
-                        // update-available / update-not-available events handle the rest
                     }).catch(() => {
                         toast.error('Update Check Failed', 'Could not reach update server');
                     });
+                    break;
+                case 'reset-all':
+                    handleResetAll();
                     break;
             }
         };
@@ -383,11 +445,12 @@ function App() {
             setBackendError({ message: data.message || 'Backend error', fatal: !!data.fatal });
         };
 
-        // Bridge disconnection handler (operator mode — relay bridge went offline)
+        // Bridge/remote disconnection handler
         const handleBackendStatus = (event, data) => {
-            if (data.status === 'bridge_disconnected' || (data.status === 'disconnected' && data.relay)) {
-                toast.error('Bridge Disconnected', 'The remote bridge has gone offline');
-                // Clean up operator state
+            if (data.status === 'bridge_disconnected' || (data.status === 'disconnected' && (data.relay || data.remote))) {
+                const msg = data.relay ? 'The remote bridge has gone offline' : 'Remote connection lost — switched to local mode';
+                toast.error('Disconnected', msg);
+                // Clean up operator/remote state
                 setConnectedChurch(null);
                 setCameras([]);
                 setSelectedCamera(null);
@@ -396,6 +459,8 @@ function App() {
                 setRelayLatency(null);
                 setStatus('Ready');
                 setCurrentView(VIEW.DASHBOARD);
+            } else if (data.status === 'reconnecting') {
+                setStatus('Reconnecting...');
             }
         };
 
@@ -442,18 +507,26 @@ function App() {
         };
 
         // Listen for updates from main process
+        const handleUpdateAvailable = (event, data) => setUpdateAvailable(data);
+        const handleRelayLatency = (event, data) => setRelayLatency(data);
+        const handleUpdateDownloaded = () => {
+            setUpdateAvailable(prev => prev ? { ...prev, downloaded: true } : null);
+            toast.success('Update Ready', 'Restart the app to apply the update');
+        };
+
         if (ipcRenderer) {
             ipcRenderer.on('device-status-update-all', handleDeviceStatusAll);
             ipcRenderer.on('menu-action', handleMenuAction);
             ipcRenderer.on('backend-status', handleBackendStatus);
             ipcRenderer.on('backend-error', handleBackendError);
-            ipcRenderer.on('update-available', (event, data) => setUpdateAvailable(data));
+            ipcRenderer.on('update-available', handleUpdateAvailable);
             ipcRenderer.on('update-not-available', handleUpdateNotAvailable);
+            ipcRenderer.on('update-downloaded', handleUpdateDownloaded);
             ipcRenderer.on('operator-joined', handleOperatorJoined);
             ipcRenderer.on('operator-left', handleOperatorLeft);
             ipcRenderer.on('operator-list-sync', handleOperatorListSync);
             ipcRenderer.on('config-pushed', handleConfigPushed);
-            ipcRenderer.on('relay-latency', (event, data) => setRelayLatency(data));
+            ipcRenderer.on('relay-latency', handleRelayLatency);
         }
 
         return () => {
@@ -462,12 +535,14 @@ function App() {
                 ipcRenderer.removeListener('menu-action', handleMenuAction);
                 ipcRenderer.removeListener('backend-status', handleBackendStatus);
                 ipcRenderer.removeListener('backend-error', handleBackendError);
+                ipcRenderer.removeListener('update-available', handleUpdateAvailable);
                 ipcRenderer.removeListener('update-not-available', handleUpdateNotAvailable);
+                ipcRenderer.removeListener('update-downloaded', handleUpdateDownloaded);
                 ipcRenderer.removeListener('operator-joined', handleOperatorJoined);
                 ipcRenderer.removeListener('operator-left', handleOperatorLeft);
                 ipcRenderer.removeListener('operator-list-sync', handleOperatorListSync);
                 ipcRenderer.removeListener('config-pushed', handleConfigPushed);
-                ipcRenderer.removeAllListeners('relay-latency');
+                ipcRenderer.removeListener('relay-latency', handleRelayLatency);
             }
         };
     }, []);
@@ -1073,8 +1148,20 @@ function App() {
             {/* Update Available Banner */}
             {updateAvailable && (
                 <div className="update-banner">
-                    <span>v{updateAvailable.version} available</span>
-                    <a href="https://github.com/augusteye/productionaio/releases" target="_blank" rel="noreferrer">Download</a>
+                    <span>v{updateAvailable.version} {updateAvailable.downloaded ? 'ready' : 'available'}</span>
+                    {updateAvailable.downloaded ? (
+                        <button onClick={() => ipcRenderer.invoke('install-update')}>Restart &amp; Update</button>
+                    ) : (
+                        <button onClick={() => {
+                            ipcRenderer.invoke('download-update').then(result => {
+                                if (result.status === 'downloading') {
+                                    toast.info('Downloading', 'Update is downloading...');
+                                } else if (result.status === 'no-updater') {
+                                    require('electron').shell.openExternal('https://github.com/augusteye/productionaio/releases');
+                                }
+                            });
+                        }}>Update</button>
+                    )}
                     <button onClick={() => setUpdateAvailable(null)}>×</button>
                 </div>
             )}

@@ -716,6 +716,34 @@ def dispatch_command(cmd_type, data):
         except Exception as e:
             response = {"status": "error", "message": f"Failed to stop relay bridge: {str(e)}"}
 
+    elif cmd_type == 'RESET_ALL':
+        # Wipe all persistent data — config.json back to empty
+        try:
+            # Stop any running relay bridge first
+            try:
+                stop_relay_client()
+            except Exception:
+                pass
+
+            # Disconnect any connected hardware
+            try:
+                disconnect_atem()
+            except Exception:
+                pass
+            try:
+                disconnect_visca()
+            except Exception:
+                pass
+
+            # Write empty config
+            with open(CONFIG_PATH, 'w') as f:
+                json.dump({}, f, indent=2)
+
+            response["message"] = "All data has been reset"
+            print("🗑️  All app data reset — config.json wiped", flush=True)
+        except Exception as e:
+            response = {"status": "error", "message": f"Reset failed: {str(e)}"}
+
     else:
         response = {"status": "error", "message": f"Unknown command type: {cmd_type}"}
 

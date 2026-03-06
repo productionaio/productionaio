@@ -493,10 +493,22 @@ function connectRemoteBridge(url, authToken) {
         });
 
         remoteBridgeSocket.on('close', () => {
-            safeLog('🌐 Remote bridge disconnected');
+            safeLog('🌐 Remote bridge disconnected — resetting to local mode');
             remoteBridgeSocket = null;
+            remoteBridgeMode = false;
+            // Clear pending requests
+            for (const [id, pending] of remotePendingRequests) {
+                clearTimeout(pending.timeout);
+                pending.reject({ status: 'error', message: 'Bridge disconnected' });
+            }
+            remotePendingRequests.clear();
             if (mainWindow && !mainWindow.isDestroyed()) {
                 mainWindow.webContents.send('backend-status', { status: 'disconnected', remote: true });
+            }
+            // Restart local Python backend if not already running (avoid double-start
+            // when disconnectRemoteBridge() already called startPythonBackend)
+            if (!pythonProcess) {
+                startPythonBackend();
             }
         });
 
@@ -691,12 +703,24 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode)
         });
 
         remoteBridgeSocket.on('close', () => {
-            safeLog('🔗 Relay operator disconnected');
+            safeLog('🔗 Relay operator disconnected — resetting to local mode');
             remoteBridgeSocket = null;
+            remoteBridgeMode = false;
             if (relayPingInterval) { clearInterval(relayPingInterval); relayPingInterval = null; }
             relayPingPending = null;
+            // Clear pending requests
+            for (const [id, pending] of remotePendingRequests) {
+                clearTimeout(pending.timeout);
+                pending.reject({ status: 'error', message: 'Relay disconnected' });
+            }
+            remotePendingRequests.clear();
             if (mainWindow && !mainWindow.isDestroyed()) {
                 mainWindow.webContents.send('backend-status', { status: 'disconnected', remote: true, relay: true });
+            }
+            // Restart local Python backend if not already running (avoid double-start
+            // when disconnect-relay IPC handler already called startPythonBackend)
+            if (!pythonProcess) {
+                startPythonBackend();
             }
         });
 
@@ -1058,6 +1082,15 @@ app.whenReady().then(() => {
                     }
                 },
                 { type: 'separator' },
+                {
+                    label: 'Reset All Data...',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.webContents.send('menu-action', 'reset-all');
+                        }
+                    }
+                },
+                { type: 'separator' },
                 { role: 'services' },
                 { type: 'separator' },
                 { role: 'hide', label: 'Hide ProductionAIO' },
@@ -1115,6 +1148,13 @@ app.whenReady().then(() => {
                     click: () => {
                         if (mainWindow && !mainWindow.isDestroyed()) {
                             mainWindow.webContents.send('menu-action', 'check-updates');
+                        }
+                    }
+                }, {
+                    label: 'Reset All Data...',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.webContents.send('menu-action', 'reset-all');
                         }
                     }
                 }, { type: 'separator' }] : []),
@@ -1215,16 +1255,97 @@ app.whenReady().then(() => {
 
     // IPC: manual check for updates (from menu or renderer)
     ipcMain.handle('check-for-updates', async () => {
+        const currentVersion = app.getVersion();
+
+        // Packaged: use electron-updater if available
         if (appAutoUpdater) {
             try {
                 const result = await appAutoUpdater.checkForUpdates();
-                return { status: 'ok', version: result?.updateInfo?.version || null };
+                const latestVersion = result?.updateInfo?.version;
+                if (latestVersion && latestVersion !== currentVersion) {
+                    return { status: 'update-available', version: latestVersion, currentVersion };
+                }
+                return { status: 'up-to-date', currentVersion };
+            } catch (e) {
+                // electron-updater failed (private repo, no token, etc.) — fall through to GitHub API
+                safeLog(`⚠️ electron-updater check failed: ${e.message}, trying GitHub API...`);
+            }
+        }
+
+        // Fallback: check GitHub API for latest release (works for public repos,
+        // private repos need a token set via GITHUB_TOKEN env var)
+        try {
+            const https = require('https');
+            const latestVersion = await new Promise((resolve, reject) => {
+                const options = {
+                    hostname: 'api.github.com',
+                    path: '/repos/augusteye/productionaio/releases/latest',
+                    headers: {
+                        'User-Agent': 'ProductionAIO-Updater',
+                        'Accept': 'application/vnd.github.v3+json',
+                    },
+                };
+                // Add auth token if available (needed for private repos)
+                const ghToken = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+                if (ghToken) {
+                    options.headers['Authorization'] = `token ${ghToken}`;
+                }
+                const req = https.get(options, (res) => {
+                    let data = '';
+                    res.on('data', chunk => data += chunk);
+                    res.on('end', () => {
+                        try {
+                            if (res.statusCode === 404) {
+                                // No releases yet or private repo without token
+                                resolve(null);
+                                return;
+                            }
+                            const json = JSON.parse(data);
+                            const tag = (json.tag_name || '').replace(/^v/, '');
+                            resolve(tag || null);
+                        } catch (e) {
+                            reject(e);
+                        }
+                    });
+                });
+                req.on('error', reject);
+                req.setTimeout(10000, () => { req.destroy(); reject(new Error('Timeout')); });
+            });
+
+            if (latestVersion && latestVersion !== currentVersion) {
+                return { status: 'update-available', version: latestVersion, currentVersion };
+            }
+            return { status: 'up-to-date', currentVersion };
+        } catch (e) {
+            safeLog(`⚠️ GitHub API update check failed: ${e.message}`);
+            return { status: 'up-to-date', currentVersion, note: 'Could not reach update server' };
+        }
+    });
+
+    // IPC: download and install update
+    ipcMain.handle('download-update', async () => {
+        if (appAutoUpdater) {
+            try {
+                appAutoUpdater.on('update-downloaded', () => {
+                    safeLog('📦 Update downloaded — prompting restart');
+                    if (mainWindow && !mainWindow.isDestroyed()) {
+                        mainWindow.webContents.send('update-downloaded');
+                    }
+                });
+                appAutoUpdater.downloadUpdate();
+                return { status: 'downloading' };
             } catch (e) {
                 return { status: 'error', message: e.message };
             }
         }
-        // Dev mode — open releases page
-        return { status: 'dev' };
+        return { status: 'no-updater' };
+    });
+
+    // IPC: install update and restart
+    ipcMain.handle('install-update', async () => {
+        if (appAutoUpdater) {
+            appAutoUpdater.quitAndInstall();
+        }
     });
 
     app.on('activate', () => {

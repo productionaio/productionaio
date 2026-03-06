@@ -6,11 +6,15 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
     const [connectionStatus, setConnectionStatus] = React.useState('disconnected');
     const retryTimerRef = React.useRef(null);
     const mountedRef = React.useRef(true);
+    const retryCountRef = React.useRef(0);
 
     const port = go2rtcPort || 1984;
+    const MAX_RETRY_DELAY = 30000; // Cap at 30s
+    const BASE_RETRY_DELAY = 3000; // Start at 3s
 
     React.useEffect(() => {
         mountedRef.current = true;
+        retryCountRef.current = 0;
         if (!streamUrl || !videoRef.current) return;
 
         const video = videoRef.current;
@@ -28,6 +32,20 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
                 video.srcObject.getTracks().forEach(track => track.stop());
                 video.srcObject = null;
             }
+        };
+
+        const getRetryDelay = () => {
+            // Exponential backoff: 3s, 6s, 12s, 24s, 30s (capped)
+            const delay = Math.min(BASE_RETRY_DELAY * Math.pow(2, retryCountRef.current), MAX_RETRY_DELAY);
+            retryCountRef.current++;
+            return delay;
+        };
+
+        const scheduleRetry = (srcId) => {
+            const delay = getRetryDelay();
+            retryTimerRef.current = setTimeout(() => {
+                if (mountedRef.current) connectWebRTC(srcId);
+            }, delay);
         };
 
         const connectWebRTC = async (srcId) => {
@@ -51,6 +69,7 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
                         videoRef.current.srcObject = event.streams[0];
                         setIsConnected(true);
                         setConnectionStatus('connected');
+                        retryCountRef.current = 0; // Reset backoff on success
                     }
                 };
 
@@ -60,12 +79,10 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
                     setConnectionStatus(state);
                     if (state === 'connected' || state === 'completed') {
                         setIsConnected(true);
+                        retryCountRef.current = 0; // Reset backoff on success
                     } else if (state === 'failed' || state === 'disconnected') {
                         setIsConnected(false);
-                        // Auto-retry after 3s
-                        retryTimerRef.current = setTimeout(() => {
-                            if (mountedRef.current) connectWebRTC(srcId);
-                        }, 3000);
+                        scheduleRetry(srcId);
                     }
                 };
 
@@ -92,14 +109,14 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
 
             } catch (err) {
                 if (!mountedRef.current) return;
-                console.error('WebRTC connect error:', err);
+                // Only log the first failure and when backoff resets, not every retry
+                if (retryCountRef.current === 0) {
+                    console.warn(`WebRTC [${label || srcId}]: ${err.message} — will retry with backoff`);
+                }
                 setError(err.message);
                 setConnectionStatus('failed');
                 setIsConnected(false);
-                // Retry after 5s on signaling failure (go2rtc might not be ready yet)
-                retryTimerRef.current = setTimeout(() => {
-                    if (mountedRef.current) connectWebRTC(srcId);
-                }, 5000);
+                scheduleRetry(srcId);
             }
         };
 
