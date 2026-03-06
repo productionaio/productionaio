@@ -1,6 +1,6 @@
 # Production AIO
 
-All-in-one production control for houses of worship. One app controls your audio mixer, PTZ cameras, and video switcher — from a single screen, locally or remotely.
+All-in-one production control for houses of worship. One app controls your PTZ cameras, and video switcher — from a single screen, locally or remotely.
 
 ## Download
 
