@@ -2479,6 +2479,27 @@ select option { background: var(--void); color: var(--text); }
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
+.loading-progress-container {
+  width: 240px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+.loading-progress-bar {
+  height: 100%;
+  background: linear-gradient(90deg, #0088ff, #8b5cf6);
+  border-radius: 4px;
+  transition: width 0.4s ease;
+}
+.loading-status-text {
+  font-size: 0.8rem;
+  color: #666;
+  margin-top: 8px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+}
 
 /* ════════════════════════════════════════════════════════════════════
    ROLE SELECTION SCREEN

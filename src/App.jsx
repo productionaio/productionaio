@@ -36,6 +36,8 @@ function App() {
     const [savedBridges, setSavedBridges] = React.useState([]);
     const [connectedOperators, setConnectedOperators] = React.useState([]);
     const [localControlDisabled, setLocalControlDisabled] = React.useState(false);
+    const [loadingStatus, setLoadingStatus] = React.useState('Starting up...');
+    const [loadingProgress, setLoadingProgress] = React.useState(0);
 
     const handleCommand = async (type, data) => {
         try {
@@ -631,9 +633,12 @@ function App() {
     // Startup: load profiles + role, decide initial view
     React.useEffect(() => {
         const startup = async () => {
+            setLoadingStatus('Starting backend...');
+            setLoadingProgress(10);
+
             // Retry LOAD_PROFILES while backend starts up (ZMQ may not be ready yet)
             let response = null;
-            const MAX_RETRIES = 15;
+            const MAX_RETRIES = 20;
             for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
                 try {
                     response = await ipcRenderer.invoke('send-command', {
@@ -644,6 +649,8 @@ function App() {
                     response = null;
                 }
                 // Backend not ready — wait 1s and retry
+                setLoadingStatus(attempt < 5 ? 'Starting backend...' : 'Waiting for backend...');
+                setLoadingProgress(10 + Math.min(attempt * 4, 40));
                 await new Promise(r => setTimeout(r, 1000));
             }
 
@@ -654,6 +661,9 @@ function App() {
                 return;
             }
 
+            setLoadingStatus('Loading profiles...');
+            setLoadingProgress(55);
+
             const loadedProfiles = response.profiles || [];
             const role = response.role || null;
             const lastProfile = response.last_connected_profile || null;
@@ -663,6 +673,8 @@ function App() {
             setLastConnectedProfile(lastProfile);
 
             // Load operator bridges from backend
+            setLoadingStatus('Loading saved bridges...');
+            setLoadingProgress(65);
             try {
                 const obResp = await ipcRenderer.invoke('send-command', {
                     type: 'LOAD_OPERATOR_BRIDGES', data: {}
@@ -675,6 +687,8 @@ function App() {
             // Always start relay bridge at startup — this machine registers with
             // bridge.productionaio.com immediately so the join code is available
             // on the role selection screen and dashboard before anything connects.
+            setLoadingStatus('Connecting to relay...');
+            setLoadingProgress(75);
             const bestProfile = loadedProfiles.find(p => p.name === lastProfile)
                 || loadedProfiles[0];
             startRelayBridge(
@@ -684,6 +698,7 @@ function App() {
 
             // First time — no role set
             if (!role) {
+                setLoadingProgress(100);
                 setCurrentView(VIEW.ROLE_SELECT);
                 return;
             }
@@ -700,6 +715,8 @@ function App() {
             }
 
             if (autoProfile) {
+                setLoadingStatus(`Connecting to ${autoProfile.name}...`);
+                setLoadingProgress(85);
                 setIsConnecting(true);
                 setCurrentView(VIEW.CONTROL);
                 try {
@@ -720,6 +737,7 @@ function App() {
             }
 
             // Role set but no profile to auto-connect — show dashboard
+            setLoadingProgress(100);
             setCurrentView(VIEW.DASHBOARD);
         };
         startup();
@@ -1044,7 +1062,10 @@ function App() {
                         </svg>
                     </div>
                     <h2>ProductionAIO</h2>
-                    <div className="loading-spinner"></div>
+                    <div className="loading-progress-container">
+                        <div className="loading-progress-bar" style={{ width: `${loadingProgress}%` }}></div>
+                    </div>
+                    <p className="loading-status-text">{loadingStatus}</p>
                 </div>
             )}
 
