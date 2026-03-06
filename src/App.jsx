@@ -797,17 +797,9 @@ function App() {
                 }
             } catch (e) { /* best effort */ }
 
-            // Always start relay bridge at startup — this machine registers with
-            // bridge.productionaio.com immediately so the join code is available
-            // on the role selection screen and dashboard before anything connects.
-            setLoadingStatus('Connecting to relay...');
-            setLoadingProgress(75);
-            const bestProfile = loadedProfiles.find(p => p.name === lastProfile)
-                || loadedProfiles[0];
-            startRelayBridge(
-                bestProfile?.name || 'ProductionAIO',
-                bestProfile?.persistent_id
-            );
+            // Relay bridge starts later — only after Client connects to a project
+            // (inside handleConnect). No need to connect to relay on startup.
+            setLoadingProgress(80);
 
             // First time — no role set (or Windows forces Operator)
             if (!role || (isWindows && role !== ROLE.OPERATOR)) {
@@ -1240,23 +1232,6 @@ function App() {
                             <h3>Operator</h3>
                             <p>I'm remote. Connect to a client's system via join code and control their devices.</p>
                         </button>
-                    </div>
-                    {/* Join code footer — visible as soon as relay connects */}
-                    <div className="role-select-join-code">
-                        {bridgeStatus?.relay?.join_code ? (
-                            <>
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                                </svg>
-                                <span>Join Code: <strong>{bridgeStatus.relay.join_code}</strong></span>
-                            </>
-                        ) : (
-                            <>
-                                <div className="loading-spinner-small"></div>
-                                <span>Connecting to relay...</span>
-                            </>
-                        )}
                     </div>
                 </div>
             )}
