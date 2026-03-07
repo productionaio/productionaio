@@ -1,0 +1,49 @@
+name: Deploy Relay
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'relay/**'
+      - 'web-operator/**'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H 178.156.243.186 >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Deploy relay server
+        run: |
+          VPS="root@178.156.243.186"
+          DIR="/opt/productionaio-relay"
+
+          echo "Copying relay files..."
+          scp -q relay/server.js relay/package.json "$VPS:$DIR/"
+
+          echo "Copying web-operator..."
+          ssh "$VPS" "mkdir -p $DIR/web-operator"
+          scp -q -r web-operator/* "$VPS:$DIR/web-operator/"
+
+          echo "Installing dependencies..."
+          ssh "$VPS" "cd $DIR && npm install --production 2>&1 | tail -1"
+
+          echo "Restarting service..."
+          ssh "$VPS" "systemctl restart productionaio-relay"
+
+          sleep 2
+          STATUS=$(ssh "$VPS" "systemctl is-active productionaio-relay")
+          if [ "$STATUS" = "active" ]; then
+            echo "✅ Relay service is running"
+          else
+            echo "❌ Service status: $STATUS"
+            ssh "$VPS" "journalctl -u productionaio-relay -n 20 --no-pager"
+            exit 1
+          fi
