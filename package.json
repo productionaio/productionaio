@@ -12,10 +12,8 @@
     "dev": "electron .",
     "build:py": "cd py_backend && pyinstaller paio-backend.spec --clean --noconfirm",
     "prebuild:mac": "npm run build:py",
-    "prebuild:win": "npm run build:py",
-    "build": "electron-builder",
+    "build": "electron-builder --mac",
     "build:mac": "electron-builder --mac",
-    "build:win": "electron-builder --win",
     "dist": "npm run build:py && npm run build"
   },
   "dependencies": {
@@ -67,29 +65,6 @@
       "target": ["dmg", "zip"],
       "icon": "build/icon.icns",
       "artifactName": "${productName}-${version}-Mac-${arch}.${ext}"
-    },
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": ["x64"]
-        },
-        {
-          "target": "portable",
-          "arch": ["x64"]
-        }
-      ],
-      "icon": "build/icon.png"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "artifactName": "${productName}-${version}-Windows-Installer.${ext}"
-    },
-    "portable": {
-      "artifactName": "${productName}-${version}-Windows-Portable.${ext}"
     },
     "dmg": {
       "artifactName": "${productName}-${version}-Mac-${arch}.${ext}"
