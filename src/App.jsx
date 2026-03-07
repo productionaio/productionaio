@@ -1178,14 +1178,15 @@ function App() {
     };
 
     // Dashboard: operator join via relay
-    const handleOperatorJoin = async (joinCode, operatorName) => {
+    const handleOperatorJoin = async (joinCode, operatorName, persistentId) => {
         try {
             const result = await ipcRenderer.invoke('connect-relay', {
                 relayUrl: RELAY.URL,
                 token: '',
                 bridgeId: null,
                 operatorName: operatorName || 'Operator',
-                joinCode: joinCode,
+                joinCode: joinCode || null,
+                persistentId: persistentId || null,
             });
             if (result && result.status === 'ok') {
                 // Build virtual connectedChurch from relay metadata

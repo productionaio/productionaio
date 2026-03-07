@@ -62,26 +62,18 @@
 
 ---
 
-## TODO — Round 6: Relay Persistent Bridges
-
-### Task 2: Join Code Uniqueness
-- [ ] Add collision detection loop to `generateJoinCode()` in relay server
-- [ ] Retry up to 20 times, fallback to 6-char suffix
-
-### Task 3: Persistent Bridge IDs
-- [ ] 3a: Bridge registry — JSON file persistence (`bridge-registry.json`)
-- [ ] 3b: Bridge registration accepts `persistent_id` from client
-- [ ] 3c: Bridge disconnect cleanup — update registry, notify operators with `persistentId`
-- [ ] 3d: Operator join by `persistentId` (no code needed for returning operators)
-- [ ] 3e: New API endpoints — `/api/bridge/:persistentId/status`, `/api/known-bridges`
-- [ ] 3f: Dashboard "Known Bridges" section with online/offline status
-
-### Task 5: Registry Maintenance
-- [ ] 24-hour cleanup interval — prune entries older than 90 days
-
-### Client-Side
-- [ ] Electron: forward `persistentId` in operator join flow
-- [ ] Web operator: save `persistentId` to localStorage, offer reconnection
+### Phase 4 — Relay Persistent Bridges (DONE)
+- [x] Join code collision detection — `generateJoinCode()` retries up to 20 times
+- [x] Bridge registry — JSON file persistence (`bridge-registry.json`)
+- [x] Bridge registration accepts `persistent_id` from client profiles
+- [x] Bridge disconnect cleanup — update registry, notify operators with `persistentId`
+- [x] Operator join by `persistentId` — no code needed for returning operators
+- [x] New API endpoints — `GET /api/bridge/:persistentId/status`, `GET /api/known-bridges`
+- [x] Dashboard "Known Bridges" section with online/offline status
+- [x] Registry maintenance — 24-hour cleanup, prune entries older than 90 days
+- [x] Heartbeat timeout cleanup — properly cleans up persistent mappings with race condition guard
+- [x] Electron: forward `persistentId` in operator join flow + saved bridge reconnection
+- [x] Web operator: save `persistentId` to localStorage, "Reconnect" button on join screen
 
 ---
 
@@ -113,8 +105,9 @@
 │  ├── WS /operate  ← operator joins via code      │
 │  ├── HTTP /       ← dashboard                    │
 │  ├── /join/:code  ← operator landing page        │
-│  ├── /operator/   ← web operator SPA (NEW v0.5)  │
-│  └── /api/*       ← bridge list, code resolve    │
+│  ├── /operator/   ← web operator SPA             │
+│  └── /api/*       ← bridges, known-bridges,      │
+│                      bridge/:id/status            │
 ├──────────────────────────────────────────────────┤
 │ Web Operator (web-operator/)                     │
 │  ├── index.html   — SPA shell                    │
@@ -142,7 +135,7 @@ The bridge's `ws_bridge.py` (line ~605) extracts: `data = msg.get('data', {})`. 
 **Key message types:**
 | Direction | Type | Purpose |
 |-----------|------|---------|
-| Op→Relay | `join` | Join with `{ joinCode, name }` |
+| Op→Relay | `join` | Join with `{ joinCode, name }` or `{ persistentId, name }` |
 | Relay→Op | `joined` | Confirm with `{ operatorId, bridgeName, metadata, hasProject }` |
 | Op→Relay | `ATEM_COMMAND` | ATEM control (data: `{ atem_id, command, input, me }`) |
 | Op→Relay | `PTZ_COMMAND` | Camera control (data: `{ camera_id, command, ... }`) |
