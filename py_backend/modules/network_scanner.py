@@ -155,7 +155,8 @@ def get_local_subnet() -> Optional[str]:
 
 
 def scan_network(subnet: str = None, device_types: List[str] = None,
-                 max_workers: int = 50, timeout: float = 0.5) -> Dict[str, Any]:
+                 max_workers: int = 50, timeout: float = 0.5,
+                 source_ip: str = None) -> Dict[str, Any]:
     """Scan the local network for production devices.
 
     Args:
@@ -164,6 +165,7 @@ def scan_network(subnet: str = None, device_types: List[str] = None,
                      Scans for all types if None.
         max_workers: Max concurrent probe threads.
         timeout: Per-probe timeout in seconds.
+        source_ip: Local IP to bind sockets to (multi-NIC setups).
 
     Returns:
         {
@@ -226,6 +228,7 @@ def scan_network(subnet: str = None, device_types: List[str] = None,
                 probe_cfg['protocol'],
                 probe_cfg.get('probe_data'),
                 timeout or probe_cfg.get('timeout', 0.5),
+                source_ip,
             )
             futures[future] = (ip, dev_type, probe_cfg)
 
@@ -261,7 +264,7 @@ def scan_network(subnet: str = None, device_types: List[str] = None,
 
 
 def test_device(ip: str, port: int = None, device_type: str = None,
-                timeout: float = 1.0) -> Dict[str, Any]:
+                timeout: float = 1.0, source_ip: str = None) -> Dict[str, Any]:
     """Test connectivity to a single device.
 
     Args:
@@ -269,6 +272,7 @@ def test_device(ip: str, port: int = None, device_type: str = None,
         port: Port to test. If None, inferred from device_type.
         device_type: One of the DEVICE_PROBES keys (e.g., 'behringer').
         timeout: Connection timeout in seconds.
+        source_ip: Local IP to bind sockets to (multi-NIC setups).
 
     Returns:
         {
@@ -298,7 +302,7 @@ def test_device(ip: str, port: int = None, device_type: str = None,
     protocol = probe_cfg.get('protocol', 'tcp')
     probe_data = probe_cfg.get('probe_data')
 
-    result = _probe_device(ip, port, protocol, probe_data, timeout)
+    result = _probe_device(ip, port, protocol, probe_data, timeout, source_ip=source_ip)
 
     return {
         'ip': ip,
@@ -313,7 +317,7 @@ def test_device(ip: str, port: int = None, device_type: str = None,
 # ─── Internal Helpers ─────────────────────────────────────────────────
 
 def _probe_device(ip: str, port: int, protocol: str, probe_data: bytes = None,
-                  timeout: float = 0.5) -> Dict[str, Any]:
+                  timeout: float = 0.5, source_ip: str = None) -> Dict[str, Any]:
     """Probe a single IP:port to see if a device is listening.
 
     For TCP: attempts a connect().
@@ -323,20 +327,22 @@ def _probe_device(ip: str, port: int, protocol: str, probe_data: bytes = None,
 
     try:
         if protocol == 'tcp':
-            return _probe_tcp(ip, port, timeout)
+            return _probe_tcp(ip, port, timeout, source_ip=source_ip)
         elif protocol == 'udp':
-            return _probe_udp(ip, port, probe_data, timeout)
+            return _probe_udp(ip, port, probe_data, timeout, source_ip=source_ip)
         else:
             return {'reachable': False, 'response_time_ms': -1}
     except Exception:
         return {'reachable': False, 'response_time_ms': -1}
 
 
-def _probe_tcp(ip: str, port: int, timeout: float) -> Dict[str, Any]:
+def _probe_tcp(ip: str, port: int, timeout: float, source_ip: str = None) -> Dict[str, Any]:
     """TCP connect probe — device is reachable if connect() succeeds."""
     start = time.time()
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(timeout)
+    if source_ip:
+        s.bind((source_ip, 0))
 
     try:
         s.connect((ip, port))
@@ -353,7 +359,7 @@ def _probe_tcp(ip: str, port: int, timeout: float) -> Dict[str, Any]:
 
 
 def _probe_udp(ip: str, port: int, probe_data: bytes = None,
-               timeout: float = 0.5) -> Dict[str, Any]:
+               timeout: float = 0.5, source_ip: str = None) -> Dict[str, Any]:
     """UDP probe — send a packet and see if we get any response.
 
     For OSC devices (Behringer, Yamaha), we send an /info query.
@@ -362,6 +368,8 @@ def _probe_udp(ip: str, port: int, probe_data: bytes = None,
     start = time.time()
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.settimeout(timeout)
+    if source_ip:
+        s.bind((source_ip, 0))
 
     try:
         if probe_data:

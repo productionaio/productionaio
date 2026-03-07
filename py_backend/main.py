@@ -96,6 +96,10 @@ print(f"🐍 Python Backend Service Started...", flush=True)
 print(f"📡 Listening on tcp://127.0.0.1:{_zmq_port}", flush=True)
 
 
+# Module-level bind IP for hardware connections (set by CONNECT_CHURCH from device_interface)
+_device_bind_ip = None
+
+
 def _is_valid_ip(ip):
     """Return True if ip is a real address worth connecting to."""
     if not ip or not isinstance(ip, str):
@@ -145,7 +149,19 @@ def dispatch_command(cmd_type, data):
         church_name = data.get('name', 'Unknown')
         cameras = data.get('cameras', [])
 
+        # Extract device network interface for socket binding (multi-NIC setups)
+        global _device_bind_ip
+        _device_bind_ip = None
+        device_iface = data.get('device_interface')
+        if device_iface and isinstance(device_iface, dict):
+            addrs = device_iface.get('addresses', [])
+            if addrs:
+                addr = addrs[0]
+                _device_bind_ip = addr.get('address') if isinstance(addr, dict) else str(addr)
+
         print(f"🏛️  Connecting to church: {church_name}")
+        if _device_bind_ip:
+            print(f"  🌐 Network: binding hardware to {_device_bind_ip}")
 
         visca_successes = {}
         for camera in cameras:
@@ -196,7 +212,7 @@ def dispatch_command(cmd_type, data):
         if _is_valid_ip(mixer_ip):
             try:
                 mix_bus = data.get('mixer_bus') or None
-                mixer_state = connect_x32(mixer_ip, 10023, mix_bus=mix_bus)
+                mixer_state = connect_x32(mixer_ip, 10023, mix_bus=mix_bus, source_ip=_device_bind_ip)
                 mixer_connected = True
             except Exception as e:
                 print(f"  ⚠️ Mixer connection failed: {e}")
@@ -681,7 +697,8 @@ def dispatch_command(cmd_type, data):
         subnet = data.get('subnet')  # None = auto-detect
         device_types = data.get('device_types')  # None = all types
         try:
-            scan_result = scan_network(subnet=subnet, device_types=device_types)
+            scan_result = scan_network(subnet=subnet, device_types=device_types,
+                                       source_ip=_device_bind_ip)
             response["scan"] = scan_result
             response["message"] = f"Found {len(scan_result.get('devices', []))} device(s)"
         except Exception as e:
@@ -692,7 +709,8 @@ def dispatch_command(cmd_type, data):
         dev_port = data.get('port')
         dev_type = data.get('device_type')
         try:
-            test_result = scanner_test_device(ip=dev_ip, port=dev_port, device_type=dev_type)
+            test_result = scanner_test_device(ip=dev_ip, port=dev_port, device_type=dev_type,
+                                              source_ip=_device_bind_ip)
             response["test"] = test_result
             response["message"] = f"Device {'reachable' if test_result.get('reachable') else 'unreachable'}"
         except Exception as e:

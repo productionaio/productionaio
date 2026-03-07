@@ -61,8 +61,17 @@ const bridges = new Map();
 const operators = new Map();
 
 // ─── Express + HTTP ─────────────────────────────────────────────────
+const path = require('path');
 const app = express();
 app.use(express.json());
+
+// Serve the web-based operator client at /operator
+// In dev: web-operator/ is a sibling to relay/ in the repo
+// In prod: web-operator/ is copied alongside server.js in /opt/productionaio-relay/
+const webOperatorPath = require('fs').existsSync(path.join(__dirname, 'web-operator'))
+  ? path.join(__dirname, 'web-operator')           // prod (deployed)
+  : path.join(__dirname, '..', 'web-operator');     // dev (repo structure)
+app.use('/operator', express.static(webOperatorPath));
 
 function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -231,7 +240,8 @@ app.get('/join/:code', (req, res) => {
     : '<div class="status nope">Bridge not found or offline</div>'}
   <div class="hint">
     <ol>
-      <li>Open the <strong>ProductionAIO</strong> desktop app</li>
+      <li><a href="/operator/?code=${esc(code)}" style="color:#8b5cf6;text-decoration:none;font-weight:600;">Open Web Operator</a> (control from your browser)</li>
+      <li>Or open the <strong>ProductionAIO</strong> desktop app</li>
       <li>Select <strong>Operator</strong></li>
       <li>Enter join code: <strong>${esc(code)}</strong></li>
       <li>Click <strong>Connect</strong></li>
@@ -572,6 +582,7 @@ server.listen(PORT, () => {
   console.log(`  Bridge WS:     ws://localhost:${PORT}/bridge`);
   console.log(`  Operator WS:   ws://localhost:${PORT}/operate`);
   console.log(`  Join by code:  http://localhost:${PORT}/join/CODE`);
+  console.log(`  Web Operator:  http://localhost:${PORT}/operator/`);
   console.log(`  API:           http://localhost:${PORT}/api/bridges`);
   console.log(`\n  RELAY_SECRET: ${RELAY_SECRET === 'changeme' ? '⚠️  DEFAULT' : '✅ custom'}\n`);
 });

@@ -465,7 +465,7 @@ def _initial_sync():
 
 # ── Public API ────────────────────────────────────────────────────
 
-def connect_x32(ip, port=10023, mix_bus=None):
+def connect_x32(ip, port=10023, mix_bus=None, source_ip=None):
     """
     Connect to an X32/M32 mixer.
 
@@ -473,6 +473,7 @@ def connect_x32(ip, port=10023, mix_bus=None):
         ip: Mixer IP address (or 'SIM'/'SIMULATOR' for demo mode)
         port: OSC port (default 10023)
         mix_bus: Bus index string e.g. '01' for tracking send levels (optional)
+        source_ip: Local IP to bind UDP socket to (optional, for multi-NIC setups)
 
     Returns:
         dict with full state snapshot
@@ -506,6 +507,9 @@ def connect_x32(ip, port=10023, mix_bus=None):
         _port = port
 
         _socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        if source_ip:
+            _socket.bind((source_ip, 0))  # Bind to specific NIC, any port
+            print(f"🎛️  X32: Bound to local interface {source_ip}", flush=True)
         _socket.settimeout(2.0)
 
         # Send initial /xremote to subscribe

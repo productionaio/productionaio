@@ -1,0 +1,1035 @@
+/* ─── ProductionAIO Web Operator ──────────────────────────────
+ *
+ * Vanilla JS single-page app for remote control via relay WebSocket.
+ * No build step, no framework — runs directly in the browser.
+ *
+ * Connects to wss://bridge.productionaio.com/operate
+ * Protocol: join → control → disconnect
+ * ──────────────────────────────────────────────────────────── */
+
+(function () {
+  'use strict';
+
+  // ─── Configuration ──────────────────────────────────────────
+  const RELAY_URL = 'wss://bridge.productionaio.com/operate';
+  const PING_INTERVAL_MS = 5000;
+  const RECONNECT_DELAY_MS = 3000;
+  const REQUEST_TIMEOUT_MS = 8000;
+
+  // ─── State ──────────────────────────────────────────────────
+  const state = {
+    view: 'join',           // 'join' | 'connecting' | 'control' | 'error'
+    ws: null,
+    operatorId: null,
+    bridgeId: null,
+    bridgeName: '',
+    metadata: {},
+    hasProject: false,
+
+    // ATEM
+    atemInputs: 8,
+    atemProgram: null,
+    atemPreview: null,
+
+    // PTZ
+    cameras: [],
+    selectedCamera: null,
+    ptzActive: false,
+
+    // Mixer
+    mixerChannels: [],
+    mixerLayer: 0,          // 0-based layer index (0 = ch 1-8, 1 = ch 9-16, etc.)
+
+    // Scenes
+    storedScenes: [],
+
+    // Network
+    latencyMs: null,
+    pingInterval: null,
+    pendingRequests: new Map(),
+    requestCounter: 0,
+
+    // UI
+    collapsedSections: {},
+    toastTimer: null,
+  };
+
+  // ─── DOM Helpers ────────────────────────────────────────────
+  const $ = (sel, ctx) => (ctx || document).querySelector(sel);
+  const app = () => $('#app');
+
+  function el(tag, attrs, ...children) {
+    const e = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === 'className') e.className = v;
+        else if (k === 'style' && typeof v === 'object') Object.assign(e.style, v);
+        else if (k.startsWith('on')) e.addEventListener(k.slice(2).toLowerCase(), v);
+        else e.setAttribute(k, v);
+      }
+    }
+    for (const child of children) {
+      if (child == null) continue;
+      if (typeof child === 'string' || typeof child === 'number') {
+        e.appendChild(document.createTextNode(child));
+      } else if (Array.isArray(child)) {
+        child.forEach(c => c && e.appendChild(c));
+      } else {
+        e.appendChild(child);
+      }
+    }
+    return e;
+  }
+
+  // ─── Toast ──────────────────────────────────────────────────
+  function showToast(msg, type = '') {
+    const existing = $('.toast');
+    if (existing) existing.remove();
+    clearTimeout(state.toastTimer);
+    const t = el('div', { className: `toast ${type}` }, msg);
+    document.body.appendChild(t);
+    state.toastTimer = setTimeout(() => t.remove(), 3000);
+  }
+
+  // ─── WebSocket ──────────────────────────────────────────────
+  function connect(joinCode, operatorName) {
+    if (state.ws) {
+      state.ws.close();
+      state.ws = null;
+    }
+    state.view = 'connecting';
+    render();
+
+    const ws = new WebSocket(RELAY_URL);
+    state.ws = ws;
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({
+        type: 'join',
+        joinCode: joinCode.trim().toUpperCase(),
+        name: operatorName.trim() || 'Web Operator',
+      }));
+    };
+
+    ws.onmessage = (evt) => {
+      let msg;
+      try { msg = JSON.parse(evt.data); } catch { return; }
+      handleMessage(msg);
+    };
+
+    ws.onerror = () => {
+      showToast('Connection error', 'error');
+    };
+
+    ws.onclose = (evt) => {
+      clearInterval(state.pingInterval);
+      state.pingInterval = null;
+      state.ws = null;
+
+      if (state.view === 'control') {
+        showToast('Disconnected from bridge', 'error');
+        state.view = 'join';
+        render();
+      } else if (state.view === 'connecting') {
+        state.view = 'join';
+        render();
+      }
+    };
+  }
+
+  function disconnect() {
+    if (state.ws) {
+      state.ws.close();
+      state.ws = null;
+    }
+    clearInterval(state.pingInterval);
+    state.pingInterval = null;
+    state.pendingRequests.clear();
+    state.operatorId = null;
+    state.bridgeId = null;
+    state.latencyMs = null;
+    state.view = 'join';
+    render();
+  }
+
+  function sendCommand(type, data) {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return null;
+    const id = `web_${++state.requestCounter}_${Date.now()}`;
+    // Bridge expects { type, data: {...}, id } — data nested under 'data' key
+    const msg = { type, data: data || {}, id };
+    state.ws.send(JSON.stringify(msg));
+    return id;
+  }
+
+  function sendCommandWithResponse(type, data) {
+    return new Promise((resolve, reject) => {
+      const id = sendCommand(type, data);
+      if (!id) return reject(new Error('Not connected'));
+      const timeout = setTimeout(() => {
+        state.pendingRequests.delete(id);
+        reject(new Error('Request timed out'));
+      }, REQUEST_TIMEOUT_MS);
+      state.pendingRequests.set(id, { resolve, reject, timeout });
+    });
+  }
+
+  // ─── Message Handler ───────────────────────────────────────
+  function handleMessage(msg) {
+    switch (msg.type) {
+      case 'joined':
+        state.operatorId = msg.operatorId;
+        state.bridgeId = msg.bridgeId;
+        state.bridgeName = msg.bridgeName || 'Bridge';
+        state.metadata = msg.metadata || {};
+        state.hasProject = msg.hasProject || false;
+        state.view = 'control';
+
+        // Parse metadata for device info
+        parseBridgeMetadata(msg.metadata || {});
+
+        // Start latency pings
+        startPingLoop();
+
+        // Query initial state
+        queryInitialState();
+
+        render();
+        showToast(`Connected to ${state.bridgeName}`, 'success');
+        break;
+
+      case 'response': {
+        const req = state.pendingRequests.get(msg.id);
+        if (req) {
+          clearTimeout(req.timeout);
+          state.pendingRequests.delete(msg.id);
+          req.resolve(msg);
+        }
+        // Also handle inline state updates
+        if (msg.atem_state) {
+          updateAtemState(msg.atem_state);
+        }
+        if (msg.mixer) {
+          updateMixerState(msg.mixer);
+        }
+        break;
+      }
+
+      case 'event':
+        handleEvent(msg.event, msg.data);
+        break;
+
+      case 'relay_pong':
+        if (msg.ts) {
+          state.latencyMs = Math.round(Date.now() - msg.ts);
+          const badge = $('.latency-badge');
+          if (badge) badge.textContent = `${state.latencyMs}ms`;
+        }
+        break;
+
+      case 'bridge_disconnected':
+        showToast('Bridge went offline', 'error');
+        disconnect();
+        break;
+
+      case 'error':
+        showToast(msg.message || 'Error', 'error');
+        if (state.view === 'connecting') {
+          state.view = 'join';
+          render();
+        }
+        break;
+    }
+  }
+
+  function handleEvent(eventType, data) {
+    if (eventType === 'DEVICE_STATUS') {
+      // Could update telemetry indicators here
+    } else if (eventType === 'ATEM_STATE_CHANGE' || eventType === 'atem_state') {
+      updateAtemState(data);
+    }
+  }
+
+  // ─── Bridge Metadata ───────────────────────────────────────
+  function parseBridgeMetadata(meta) {
+    state.cameras = meta.cameras || [];
+    state.selectedCamera = state.cameras.length > 0 ? state.cameras[0].id : null;
+    state.atemInputs = meta.atem_inputs || 8;
+  }
+
+  // ─── Initial State Queries ─────────────────────────────────
+  async function queryInitialState() {
+    // Query ATEM state
+    try {
+      const resp = await sendCommandWithResponse('QUERY_ATEM_STATE', { atem_id: 'atem1' });
+      if (resp.atem_state) {
+        updateAtemState(resp.atem_state);
+      }
+    } catch { /* ok */ }
+
+    // Query mixer state
+    try {
+      const resp = await sendCommandWithResponse('QUERY_MIXER_STATE', {});
+      if (resp.mixer) {
+        updateMixerState(resp.mixer);
+      }
+    } catch { /* ok */ }
+
+    // Load scenes
+    try {
+      const resp = await sendCommandWithResponse('LOAD_SCENES', { project_name: state.bridgeName });
+      if (resp.scenes) {
+        state.storedScenes = resp.scenes.map(s => s.id);
+        render();
+      }
+    } catch { /* ok */ }
+  }
+
+  // ─── State Updates ─────────────────────────────────────────
+  function updateAtemState(atemState) {
+    if (!atemState) return;
+    const me0 = atemState.me0 || atemState;
+    if (me0.program != null) state.atemProgram = me0.program;
+    if (me0.preview != null) state.atemPreview = me0.preview;
+    renderAtemButtons();
+  }
+
+  function updateMixerState(mixerData) {
+    if (!mixerData) return;
+    if (mixerData.channels) {
+      state.mixerChannels = mixerData.channels;
+      renderMixerStrips();
+    }
+  }
+
+  // ─── Ping Loop ─────────────────────────────────────────────
+  function startPingLoop() {
+    clearInterval(state.pingInterval);
+    state.pingInterval = setInterval(() => {
+      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+        state.ws.send(JSON.stringify({
+          type: 'relay_ping',
+          pingId: `web_${Date.now()}`,
+          ts: Date.now(),
+        }));
+      }
+    }, PING_INTERVAL_MS);
+  }
+
+  // ─── ATEM Actions ──────────────────────────────────────────
+  function atemSetProgram(input) {
+    sendCommand('ATEM_COMMAND', {
+      atem_id: 'atem1',
+      command: 'program',
+      input: input,
+      me: 0,
+    });
+    state.atemProgram = input;
+    renderAtemButtons();
+  }
+
+  function atemSetPreview(input) {
+    sendCommand('ATEM_COMMAND', {
+      atem_id: 'atem1',
+      command: 'preview',
+      input: input,
+      me: 0,
+    });
+    state.atemPreview = input;
+    renderAtemButtons();
+  }
+
+  function atemCut() {
+    sendCommand('ATEM_COMMAND', {
+      atem_id: 'atem1',
+      command: 'cut',
+      me: 0,
+    });
+    // Swap program/preview locally for instant feedback
+    const tmp = state.atemProgram;
+    state.atemProgram = state.atemPreview;
+    state.atemPreview = tmp;
+    renderAtemButtons();
+  }
+
+  function atemAuto() {
+    sendCommand('ATEM_COMMAND', {
+      atem_id: 'atem1',
+      command: 'auto',
+      me: 0,
+    });
+  }
+
+  // ─── PTZ Actions ───────────────────────────────────────────
+  function ptzMove(direction, speed) {
+    sendCommand('PTZ_MOVE', {
+      camera_id: state.selectedCamera,
+      direction: direction,
+      speed: speed || 5,
+    });
+  }
+
+  function ptzStop() {
+    sendCommand('PTZ_MOVE', {
+      camera_id: state.selectedCamera,
+      direction: 'stop',
+      speed: 0,
+    });
+  }
+
+  function ptzRecallPreset(presetId) {
+    sendCommand('PTZ_RECALL_PRESET', {
+      camera_id: state.selectedCamera,
+      preset_id: presetId,
+    });
+    showToast(`Preset ${presetId} recalled`, 'success');
+  }
+
+  // ─── PTZ Joystick ──────────────────────────────────────────
+  function setupJoystick(joystickEl) {
+    let active = false;
+    let rect;
+    let lastDir = null;
+
+    function getDirection(clientX, clientY) {
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const dx = (clientX - cx) / (rect.width / 2);
+      const dy = (clientY - cy) / (rect.height / 2);
+      const dist = Math.sqrt(dx * dx + dy * dy);
+
+      if (dist < 0.15) return { direction: 'stop', speed: 0 };
+
+      const speed = Math.min(Math.round(dist * 15), 15);
+      const angle = Math.atan2(dy, dx) * (180 / Math.PI);
+
+      let direction;
+      if (angle >= -22.5 && angle < 22.5) direction = 'right';
+      else if (angle >= 22.5 && angle < 67.5) direction = 'down-right';
+      else if (angle >= 67.5 && angle < 112.5) direction = 'down';
+      else if (angle >= 112.5 && angle < 157.5) direction = 'down-left';
+      else if (angle >= 157.5 || angle < -157.5) direction = 'left';
+      else if (angle >= -157.5 && angle < -112.5) direction = 'up-left';
+      else if (angle >= -112.5 && angle < -67.5) direction = 'up';
+      else direction = 'up-right';
+
+      return { direction, speed };
+    }
+
+    function onStart(e) {
+      e.preventDefault();
+      active = true;
+      rect = joystickEl.getBoundingClientRect();
+      joystickEl.classList.add('active');
+      const touch = e.touches ? e.touches[0] : e;
+      handleMove(touch.clientX, touch.clientY);
+    }
+
+    function onMove(e) {
+      if (!active) return;
+      e.preventDefault();
+      const touch = e.touches ? e.touches[0] : e;
+      handleMove(touch.clientX, touch.clientY);
+    }
+
+    function handleMove(clientX, clientY) {
+      const { direction, speed } = getDirection(clientX, clientY);
+      if (direction !== lastDir) {
+        lastDir = direction;
+        if (direction === 'stop') {
+          ptzStop();
+        } else {
+          ptzMove(direction, speed);
+        }
+      }
+    }
+
+    function onEnd() {
+      if (!active) return;
+      active = false;
+      lastDir = null;
+      joystickEl.classList.remove('active');
+      ptzStop();
+    }
+
+    joystickEl.addEventListener('mousedown', onStart);
+    joystickEl.addEventListener('touchstart', onStart, { passive: false });
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('touchmove', onMove, { passive: false });
+    document.addEventListener('mouseup', onEnd);
+    document.addEventListener('touchend', onEnd);
+  }
+
+  // ─── Mixer Actions ─────────────────────────────────────────
+  function mixerSetFader(index, value) {
+    sendCommand('MIXER_FADER', {
+      target: 'ch',
+      index: index,
+      value: value,
+    });
+  }
+
+  function mixerToggleMute(index, currentlyMuted) {
+    sendCommand('MIXER_MUTE', {
+      target: 'ch',
+      index: index,
+      muted: !currentlyMuted,
+    });
+    // Update local state
+    const ch = state.mixerChannels.find(c => c.index === index);
+    if (ch) {
+      ch.muted = !currentlyMuted;
+      renderMixerStrips();
+    }
+  }
+
+  // ─── Scene Actions ─────────────────────────────────────────
+  function recallScene(sceneId) {
+    sendCommand('RECALL_SCENE', {
+      scene_id: sceneId,
+      project_name: state.bridgeName,
+    });
+    showToast(`Scene ${sceneId} recalled`, 'success');
+  }
+
+  // ─── Fader Touch Handler ───────────────────────────────────
+  function setupFader(trackEl, channelIndex) {
+    let active = false;
+    let rect;
+
+    function getValue(clientY) {
+      const pct = 1 - (clientY - rect.top) / rect.height;
+      return Math.max(0, Math.min(1, pct));
+    }
+
+    function onStart(e) {
+      e.preventDefault();
+      active = true;
+      rect = trackEl.getBoundingClientRect();
+      const touch = e.touches ? e.touches[0] : e;
+      update(touch.clientY);
+    }
+
+    function onMove(e) {
+      if (!active) return;
+      e.preventDefault();
+      const touch = e.touches ? e.touches[0] : e;
+      update(touch.clientY);
+    }
+
+    function update(clientY) {
+      const val = getValue(clientY);
+      const fill = trackEl.querySelector('.mixer-fader-fill');
+      const thumb = trackEl.querySelector('.mixer-fader-thumb');
+      const dbLabel = trackEl.parentElement.querySelector('.mixer-db');
+      if (fill) fill.style.height = `${val * 100}%`;
+      if (thumb) thumb.style.bottom = `${val * 100}%`;
+      if (dbLabel) dbLabel.textContent = faderToDb(val);
+      mixerSetFader(channelIndex, val);
+    }
+
+    function onEnd() {
+      active = false;
+    }
+
+    trackEl.addEventListener('mousedown', onStart);
+    trackEl.addEventListener('touchstart', onStart, { passive: false });
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('touchmove', onMove, { passive: false });
+    document.addEventListener('mouseup', onEnd);
+    document.addEventListener('touchend', onEnd);
+  }
+
+  function faderToDb(val) {
+    if (val <= 0) return '-inf';
+    // X32 fader curve approximation
+    const db = 40 * Math.log10(val);
+    if (db < -60) return '-inf';
+    return `${db > 0 ? '+' : ''}${db.toFixed(0)}`;
+  }
+
+  // ─── Section Toggle ────────────────────────────────────────
+  function toggleSection(sectionId) {
+    state.collapsedSections[sectionId] = !state.collapsedSections[sectionId];
+    const section = document.getElementById(`section-${sectionId}`);
+    if (section) {
+      section.classList.toggle('collapsed', !!state.collapsedSections[sectionId]);
+    }
+  }
+
+  // ─── Rendering ─────────────────────────────────────────────
+  function render() {
+    const container = app();
+    container.innerHTML = '';
+
+    switch (state.view) {
+      case 'join':
+        container.appendChild(renderJoinScreen());
+        break;
+      case 'connecting':
+        container.appendChild(renderConnectingScreen());
+        break;
+      case 'control':
+        container.appendChild(renderHeader());
+        container.appendChild(renderControlSurface());
+        break;
+    }
+  }
+
+  // ─── Join Screen ───────────────────────────────────────────
+  function renderJoinScreen() {
+    // Check URL params for pre-filled code
+    const params = new URLSearchParams(window.location.search);
+    const preCode = params.get('code') || '';
+    const savedName = localStorage.getItem('paio-operator-name') || '';
+
+    const screen = el('div', { className: 'join-screen' },
+      el('div', { className: 'join-logo' }, '\uD83C\uDFAC'),
+      el('div', { className: 'join-title' }, 'ProductionAIO'),
+      el('div', { className: 'join-subtitle' }, 'Remote Operator'),
+      el('div', { className: 'join-form' },
+        el('label', null, 'Join Code'),
+        el('input', {
+          type: 'text',
+          id: 'join-code',
+          placeholder: 'XXXX-YYYY',
+          value: preCode,
+          maxLength: '9',
+          autocomplete: 'off',
+          autocapitalize: 'characters',
+        }),
+        el('label', null, 'Your Name'),
+        el('input', {
+          type: 'text',
+          id: 'join-name',
+          className: 'name-input',
+          placeholder: 'Operator name',
+          value: savedName,
+          autocomplete: 'name',
+        }),
+        el('div', { className: 'join-error', id: 'join-error' }),
+        el('button', {
+          className: 'btn btn-primary',
+          id: 'join-btn',
+          onClick: handleJoinClick,
+        }, 'Connect'),
+      ),
+    );
+
+    // Auto-format join code input
+    setTimeout(() => {
+      const input = $('#join-code');
+      if (input) {
+        input.addEventListener('input', formatJoinCode);
+        input.focus();
+      }
+    }, 50);
+
+    return screen;
+  }
+
+  function formatJoinCode(e) {
+    let val = e.target.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (val.length > 4) {
+      val = val.slice(0, 4) + '-' + val.slice(4, 8);
+    }
+    e.target.value = val;
+  }
+
+  function handleJoinClick() {
+    const code = ($('#join-code') || {}).value || '';
+    const name = ($('#join-name') || {}).value || '';
+    const errEl = $('#join-error');
+
+    if (code.replace('-', '').length < 8) {
+      if (errEl) errEl.textContent = 'Enter a valid 8-character join code';
+      return;
+    }
+
+    // Save name for next time
+    if (name) localStorage.setItem('paio-operator-name', name);
+
+    connect(code, name);
+  }
+
+  // ─── Connecting Screen ─────────────────────────────────────
+  function renderConnectingScreen() {
+    return el('div', { className: 'join-screen' },
+      el('div', { className: 'join-spinner' }),
+      el('div', { className: 'join-title', style: { marginTop: '16px' } }, 'Connecting...'),
+      el('div', { className: 'join-subtitle' }, 'Joining bridge via relay'),
+      el('button', {
+        className: 'btn btn-ghost',
+        style: { marginTop: '16px', width: '140px' },
+        onClick: disconnect,
+      }, 'Cancel'),
+    );
+  }
+
+  // ─── Header ────────────────────────────────────────────────
+  function renderHeader() {
+    return el('div', { className: 'op-header' },
+      el('div', { className: 'connection-dot' }),
+      el('div', { className: 'op-header-title' }, state.bridgeName),
+      el('div', { className: 'latency-badge' }, state.latencyMs != null ? `${state.latencyMs}ms` : '...'),
+      el('button', { className: 'btn-disconnect', onClick: disconnect }, 'Disconnect'),
+    );
+  }
+
+  // ─── Control Surface ──────────────────────────────────────
+  function renderControlSurface() {
+    const surface = el('div', { className: 'control-surface' });
+    const meta = state.metadata;
+
+    const hasAtem = !!meta.atem_ip;
+    const hasCameras = state.cameras.length > 0;
+    const hasMixer = !!meta.mixer_type || !!meta.mixer_ip;
+    const hasAnything = hasAtem || hasCameras || hasMixer;
+
+    if (!hasAnything && !state.hasProject) {
+      surface.appendChild(el('div', { className: 'no-devices' },
+        'No devices detected on this bridge. Make sure the client has connected devices.'));
+      return surface;
+    }
+
+    // ATEM section
+    if (hasAtem) {
+      surface.appendChild(renderAtemSection());
+    }
+
+    // PTZ section
+    if (hasCameras) {
+      surface.appendChild(renderPtzSection());
+    }
+
+    // Mixer section
+    if (hasMixer) {
+      surface.appendChild(renderMixerSection());
+    }
+
+    // Scenes section (always show if connected)
+    surface.appendChild(renderSceneSection());
+
+    return surface;
+  }
+
+  // ─── ATEM Section ──────────────────────────────────────────
+  function renderAtemSection() {
+    const collapsed = state.collapsedSections['atem'];
+    const section = el('div', {
+      className: `section ${collapsed ? 'collapsed' : ''}`,
+      id: 'section-atem',
+    });
+
+    section.appendChild(el('div', {
+      className: 'section-header',
+      onClick: () => toggleSection('atem'),
+    },
+      el('span', { className: 'section-icon' }, '\uD83C\uDFA5'),
+      el('span', { className: 'section-title' }, 'ATEM Switcher'),
+      el('span', { className: 'section-chevron' }, '\u25BC'),
+    ));
+
+    const body = el('div', { className: 'section-body' });
+
+    // Program row
+    body.appendChild(el('div', { className: 'atem-row-label' }, 'Program'));
+    const pgmRow = el('div', { className: 'atem-row', id: 'atem-pgm-row' });
+    for (let i = 1; i <= state.atemInputs; i++) {
+      const btn = el('button', {
+        className: `atem-btn ${state.atemProgram === i ? 'pgm' : ''}`,
+        'data-input': String(i),
+        onClick: () => atemSetProgram(i),
+      }, String(i));
+      pgmRow.appendChild(btn);
+    }
+    body.appendChild(pgmRow);
+
+    // Preview row
+    body.appendChild(el('div', { className: 'atem-row-label' }, 'Preview'));
+    const pvwRow = el('div', { className: 'atem-row', id: 'atem-pvw-row' });
+    for (let i = 1; i <= state.atemInputs; i++) {
+      const btn = el('button', {
+        className: `atem-btn ${state.atemPreview === i ? 'pvw' : ''}`,
+        'data-input': String(i),
+        onClick: () => atemSetPreview(i),
+      }, String(i));
+      pvwRow.appendChild(btn);
+    }
+    body.appendChild(pvwRow);
+
+    // Transition buttons
+    const transRow = el('div', { className: 'atem-transition-row' });
+    transRow.appendChild(el('button', { className: 'atem-cut-btn', onClick: atemCut }, 'CUT'));
+    transRow.appendChild(el('button', { className: 'atem-auto-btn', onClick: atemAuto }, 'AUTO'));
+    body.appendChild(transRow);
+
+    section.appendChild(body);
+    return section;
+  }
+
+  function renderAtemButtons() {
+    const pgmRow = $('#atem-pgm-row');
+    const pvwRow = $('#atem-pvw-row');
+    if (!pgmRow || !pvwRow) return;
+
+    pgmRow.querySelectorAll('.atem-btn').forEach(btn => {
+      const input = parseInt(btn.dataset.input);
+      btn.className = `atem-btn ${state.atemProgram === input ? 'pgm' : ''}`;
+    });
+    pvwRow.querySelectorAll('.atem-btn').forEach(btn => {
+      const input = parseInt(btn.dataset.input);
+      btn.className = `atem-btn ${state.atemPreview === input ? 'pvw' : ''}`;
+    });
+  }
+
+  // ─── PTZ Section ───────────────────────────────────────────
+  function renderPtzSection() {
+    const collapsed = state.collapsedSections['ptz'];
+    const section = el('div', {
+      className: `section ${collapsed ? 'collapsed' : ''}`,
+      id: 'section-ptz',
+    });
+
+    section.appendChild(el('div', {
+      className: 'section-header',
+      onClick: () => toggleSection('ptz'),
+    },
+      el('span', { className: 'section-icon' }, '\uD83D\uDCF9'),
+      el('span', { className: 'section-title' }, 'PTZ Camera'),
+      el('span', { className: 'section-chevron' }, '\u25BC'),
+    ));
+
+    const body = el('div', { className: 'section-body' });
+
+    // Camera tabs
+    if (state.cameras.length > 1) {
+      const tabs = el('div', { className: 'ptz-camera-tabs' });
+      state.cameras.forEach(cam => {
+        const isActive = state.selectedCamera === cam.id;
+        tabs.appendChild(el('button', {
+          className: `ptz-tab ${isActive ? 'active' : ''}`,
+          onClick: () => {
+            state.selectedCamera = cam.id;
+            render();
+          },
+        }, cam.name || cam.id));
+      });
+      body.appendChild(tabs);
+    }
+
+    // Controls grid
+    const controls = el('div', { className: 'ptz-controls' });
+
+    // Joystick
+    const joystickArea = el('div', { className: 'ptz-joystick-area' });
+    const joystick = el('div', { className: 'ptz-joystick', id: 'ptz-joystick' });
+    joystickArea.appendChild(joystick);
+    joystickArea.appendChild(el('div', { style: { fontSize: '10px', color: 'var(--text-dim)' } }, 'Drag to pan/tilt'));
+    controls.appendChild(joystickArea);
+
+    // Right: zoom + presets
+    const rightCol = el('div', { className: 'ptz-right-controls' });
+
+    // Zoom
+    rightCol.appendChild(el('div', { className: 'ptz-zoom-label' }, 'Zoom'));
+    const zoomRow = el('div', { className: 'ptz-zoom-row' });
+    const zoomOutBtn = el('button', { className: 'ptz-zoom-btn' }, '\u2212');
+    const zoomInBtn = el('button', { className: 'ptz-zoom-btn' }, '+');
+
+    // Zoom with press-and-hold
+    function addZoomHold(btn, direction) {
+      let interval;
+      function start(e) {
+        e.preventDefault();
+        ptzMove(direction, 5);
+        interval = setInterval(() => ptzMove(direction, 5), 200);
+      }
+      function stop() {
+        clearInterval(interval);
+        ptzStop();
+      }
+      btn.addEventListener('mousedown', start);
+      btn.addEventListener('touchstart', start, { passive: false });
+      btn.addEventListener('mouseup', stop);
+      btn.addEventListener('mouseleave', stop);
+      btn.addEventListener('touchend', stop);
+      btn.addEventListener('touchcancel', stop);
+    }
+
+    addZoomHold(zoomOutBtn, 'zoom-out');
+    addZoomHold(zoomInBtn, 'zoom-in');
+
+    zoomRow.appendChild(zoomOutBtn);
+    zoomRow.appendChild(zoomInBtn);
+    rightCol.appendChild(zoomRow);
+
+    // Presets
+    rightCol.appendChild(el('div', { className: 'ptz-preset-label' }, 'Presets'));
+    const presetGrid = el('div', { className: 'ptz-presets' });
+    for (let i = 1; i <= 8; i++) {
+      presetGrid.appendChild(el('button', {
+        className: 'ptz-preset-btn',
+        onClick: () => ptzRecallPreset(i),
+      }, String(i)));
+    }
+    rightCol.appendChild(presetGrid);
+
+    controls.appendChild(rightCol);
+    body.appendChild(controls);
+    section.appendChild(body);
+
+    // Setup joystick after DOM insert
+    setTimeout(() => {
+      const jEl = $('#ptz-joystick');
+      if (jEl) setupJoystick(jEl);
+    }, 0);
+
+    return section;
+  }
+
+  // ─── Mixer Section ─────────────────────────────────────────
+  function renderMixerSection() {
+    const collapsed = state.collapsedSections['mixer'];
+    const section = el('div', {
+      className: `section ${collapsed ? 'collapsed' : ''}`,
+      id: 'section-mixer',
+    });
+
+    section.appendChild(el('div', {
+      className: 'section-header',
+      onClick: () => toggleSection('mixer'),
+    },
+      el('span', { className: 'section-icon' }, '\uD83C\uDFB5'),
+      el('span', { className: 'section-title' }, 'Audio Mixer'),
+      el('span', { className: 'section-chevron' }, '\u25BC'),
+    ));
+
+    const body = el('div', { className: 'section-body' });
+
+    // Layer tabs
+    const totalCh = state.mixerChannels.length || 32;
+    const layerCount = Math.ceil(totalCh / 8);
+    if (layerCount > 1) {
+      const tabs = el('div', { className: 'mixer-layer-tabs' });
+      for (let i = 0; i < layerCount; i++) {
+        const start = i * 8 + 1;
+        const end = Math.min((i + 1) * 8, totalCh);
+        tabs.appendChild(el('button', {
+          className: `mixer-layer-tab ${state.mixerLayer === i ? 'active' : ''}`,
+          onClick: () => {
+            state.mixerLayer = i;
+            renderMixerStrips();
+          },
+        }, `${start}-${end}`));
+      }
+      body.appendChild(tabs);
+    }
+
+    // Fader strips
+    const strips = el('div', { className: 'mixer-strips', id: 'mixer-strips' });
+    const offset = state.mixerLayer * 8;
+    for (let i = 0; i < 8; i++) {
+      const chIdx = offset + i;
+      const ch = state.mixerChannels[chIdx] || { name: `Ch ${chIdx + 1}`, fader: 0, muted: false, index: chIdx + 1 };
+      strips.appendChild(renderMixerStrip(ch));
+    }
+    body.appendChild(strips);
+
+    section.appendChild(body);
+
+    // Setup faders after DOM insert
+    setTimeout(() => {
+      document.querySelectorAll('.mixer-fader-track').forEach((track, idx) => {
+        const chIdx = state.mixerLayer * 8 + idx;
+        const ch = state.mixerChannels[chIdx] || { index: chIdx + 1 };
+        setupFader(track, ch.index || chIdx + 1);
+      });
+    }, 0);
+
+    return section;
+  }
+
+  function renderMixerStrip(ch) {
+    const faderVal = ch.fader || 0;
+    const strip = el('div', { className: 'mixer-strip' },
+      el('div', { className: 'mixer-strip-name' }, ch.name || `Ch ${ch.index}`),
+      el('div', { className: 'mixer-fader-track' },
+        el('div', { className: 'mixer-fader-fill', style: { height: `${faderVal * 100}%` } }),
+        el('div', { className: 'mixer-fader-thumb', style: { bottom: `${faderVal * 100}%` } }),
+      ),
+      el('div', { className: 'mixer-db' }, faderToDb(faderVal)),
+      el('button', {
+        className: `mixer-mute-btn ${ch.muted ? 'muted' : ''}`,
+        onClick: () => mixerToggleMute(ch.index, ch.muted),
+      }, ch.muted ? 'MUTED' : 'MUTE'),
+    );
+    return strip;
+  }
+
+  function renderMixerStrips() {
+    const container = $('#mixer-strips');
+    if (!container) return;
+    container.innerHTML = '';
+    const offset = state.mixerLayer * 8;
+    for (let i = 0; i < 8; i++) {
+      const chIdx = offset + i;
+      const ch = state.mixerChannels[chIdx] || { name: `Ch ${chIdx + 1}`, fader: 0, muted: false, index: chIdx + 1 };
+      container.appendChild(renderMixerStrip(ch));
+    }
+    // Re-setup faders
+    setTimeout(() => {
+      container.querySelectorAll('.mixer-fader-track').forEach((track, idx) => {
+        const chIdx = state.mixerLayer * 8 + idx;
+        const ch = state.mixerChannels[chIdx] || { index: chIdx + 1 };
+        setupFader(track, ch.index || chIdx + 1);
+      });
+    }, 0);
+  }
+
+  // ─── Scene Section ─────────────────────────────────────────
+  function renderSceneSection() {
+    const collapsed = state.collapsedSections['scenes'];
+    const section = el('div', {
+      className: `section ${collapsed ? 'collapsed' : ''}`,
+      id: 'section-scenes',
+    });
+
+    section.appendChild(el('div', {
+      className: 'section-header',
+      onClick: () => toggleSection('scenes'),
+    },
+      el('span', { className: 'section-icon' }, '\uD83C\uDFAD'),
+      el('span', { className: 'section-title' }, 'Scenes'),
+      el('span', { className: 'section-chevron' }, '\u25BC'),
+    ));
+
+    const body = el('div', { className: 'section-body' });
+    const grid = el('div', { className: 'scene-grid' });
+
+    for (let i = 1; i <= 8; i++) {
+      const isStored = state.storedScenes.includes(i);
+      const btn = el('button', {
+        className: `scene-btn ${isStored ? 'stored' : ''}`,
+        onClick: () => recallScene(i),
+      },
+        String(i),
+        el('span', { className: 'scene-label' }, isStored ? 'Stored' : 'Empty'),
+      );
+      grid.appendChild(btn);
+    }
+
+    body.appendChild(grid);
+    section.appendChild(body);
+    return section;
+  }
+
+  // ─── Init ──────────────────────────────────────────────────
+  render();
+
+  // Handle Enter key on join screen
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && state.view === 'join') {
+      handleJoinClick();
+    }
+  });
+})();
