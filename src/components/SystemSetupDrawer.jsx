@@ -3,7 +3,8 @@ const { ipcRenderer } = require('electron');
 const DEVICE_TYPES = [
     { key: 'atem', label: 'Video Switcher', icon: 'ATEM' },
     { key: 'cameras', label: 'PTZ Cameras', icon: 'PTZ' },
-    { key: 'decklink', label: 'Video Capture', icon: 'SDI' }
+    { key: 'decklink', label: 'Video Capture', icon: 'SDI' },
+    { key: 'mixer', label: 'Audio Mixer', icon: 'MIX' }
 ];
 
 const DEFAULT_DECKLINK = {
@@ -175,10 +176,14 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         cameras: [],
         atem_ip: '',
         atem_id: 'atem1',
-        decklink: { ...DEFAULT_DECKLINK }
+        decklink: { ...DEFAULT_DECKLINK },
+        mixer_ip: '',
+        mixer_type: 'behringer',
+        mixer_bus: '',
+        mixer_show_main: false
     });
     const [visibleSections, setVisibleSections] = React.useState({
-        atem: false, cameras: false, decklink: false
+        atem: false, cameras: false, decklink: false, mixer: false
     });
     const [expandedSection, setExpandedSection] = React.useState(null);
     const [showAddDevice, setShowAddDevice] = React.useState(false);
@@ -222,12 +227,17 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
             })),
             atem_ip: profile.atem_ip || '',
             atem_id: profile.atem_id || 'atem1',
-            decklink: profile.decklink || { ...DEFAULT_DECKLINK }
+            decklink: profile.decklink || { ...DEFAULT_DECKLINK },
+            mixer_ip: profile.mixer_ip || '',
+            mixer_type: profile.mixer_type || 'behringer',
+            mixer_bus: profile.mixer_bus || '',
+            mixer_show_main: profile.mixer_show_main || false
         });
         setVisibleSections({
             atem: !!profile.atem_ip,
             cameras: (profile.cameras || []).length > 0,
-            decklink: !!profile.decklink?.enabled
+            decklink: !!profile.decklink?.enabled,
+            mixer: !!profile.mixer_ip
         });
         setExpandedSection(null);
         setShowAddDevice(false);
@@ -242,9 +252,10 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
             name: '',
             cameras: [],
             atem_ip: '', atem_id: 'atem1',
-            decklink: { ...DEFAULT_DECKLINK }
+            decklink: { ...DEFAULT_DECKLINK },
+            mixer_ip: '', mixer_type: 'behringer', mixer_bus: '', mixer_show_main: false
         });
-        setVisibleSections({ atem: false, cameras: false, decklink: false });
+        setVisibleSections({ atem: false, cameras: false, decklink: false, mixer: false });
         setExpandedSection(null);
         setShowAddDevice(false);
         setSelectedNetworkInterface(null);
@@ -306,6 +317,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                 ...prev,
                 decklink: { ...prev.decklink, enabled: false }
             }));
+        } else if (deviceType === 'mixer') {
+            setFormData(prev => ({ ...prev, mixer_ip: '', mixer_type: 'behringer', mixer_bus: '', mixer_show_main: false }));
         }
     };
 
@@ -447,6 +460,10 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
             ],
             atem_ip: 'SIM',
             atem_id: 'atem1',
+            mixer_ip: 'SIM',
+            mixer_type: 'behringer',
+            mixer_bus: '',
+            mixer_show_main: true,
             _demo: true
         };
         try {
@@ -480,6 +497,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         return formData.decklink?.device || DEFAULT_DECKLINK.device;
     };
 
+    const mixerSummary = () => {
+        if (!formData.mixer_ip) return 'Not configured';
+        const bus = formData.mixer_bus ? ` \u2022 Bus ${formData.mixer_bus}` : ' \u2022 Main';
+        return `${formData.mixer_ip}${bus}`;
+    };
+
     if (!isOpen) return null;
 
     return (
@@ -509,6 +532,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                         <div className="drawer-list-sub">
                                             {profile.atem_ip ? 'ATEM' : ''}
                                             {profile.cameras?.length ? `${profile.atem_ip ? ' \u2022 ' : ''}${profile.cameras.length} cam` : ''}
+                                            {profile.mixer_ip ? `${(profile.atem_ip || profile.cameras?.length) ? ' \u2022 ' : ''}Mixer` : ''}
                                         </div>
                                     </button>
                                 ))
@@ -719,6 +743,75 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                 onRemove={() => handleRemoveDevice('decklink')}
                                 summary={decklinkSummary()}
                             />
+                        )}
+
+                        {/* Audio Mixer Card */}
+                        {visibleSections.mixer && (
+                            <div className={`device-card ${expandedSection === 'mixer' ? 'expanded' : ''}`}>
+                                <div className="device-card-header" onClick={() => toggleSection('mixer')}>
+                                    <span className="device-card-icon">MIX</span>
+                                    <div className="device-card-info">
+                                        <div className="device-card-title">Audio Mixer</div>
+                                        {expandedSection !== 'mixer' && <div className="device-card-summary">{mixerSummary()}</div>}
+                                    </div>
+                                    <button className="btn-remove" onClick={(e) => { e.stopPropagation(); handleRemoveDevice('mixer'); }} type="button">&times;</button>
+                                </div>
+                                {expandedSection === 'mixer' && (
+                                    <div className="device-card-body">
+                                        <div className="form-group">
+                                            <label>Mixer IP Address</label>
+                                            <input
+                                                type="text"
+                                                value={formData.mixer_ip}
+                                                onChange={(e) => handleInputChange('mixer_ip', e.target.value)}
+                                                placeholder="192.168.1.20 or SIM"
+                                            />
+                                            <div className="drawer-hint">Enter the X32/M32 IP address, or "SIM" for simulator mode.</div>
+                                        </div>
+                                        <div className="form-group">
+                                            <label>Mixer Type</label>
+                                            <select
+                                                value={formData.mixer_type || 'behringer'}
+                                                onChange={(e) => handleInputChange('mixer_type', e.target.value)}
+                                            >
+                                                <option value="behringer">Behringer X32 / Midas M32</option>
+                                            </select>
+                                        </div>
+                                        <div className="form-group">
+                                            <label>Stream Mix Bus</label>
+                                            <select
+                                                value={formData.mixer_bus || ''}
+                                                onChange={(e) => handleInputChange('mixer_bus', e.target.value)}
+                                            >
+                                                <option value="">None (Main mix only)</option>
+                                                {Array.from({ length: 16 }, (_, i) => (
+                                                    <option key={i + 1} value={String(i + 1).padStart(2, '0')}>
+                                                        Bus {i + 1}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <div className="drawer-hint">
+                                                Select the bus assigned to your stream feed. Faders will control send levels to this bus.
+                                            </div>
+                                        </div>
+                                        {formData.mixer_bus && (
+                                            <div className="form-group">
+                                                <label className="mixer-checkbox-label">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={formData.mixer_show_main || false}
+                                                        onChange={(e) => handleInputChange('mixer_show_main', e.target.checked)}
+                                                    />
+                                                    Allow FOH / Main mix access
+                                                </label>
+                                                <div className="drawer-hint">
+                                                    When enabled, a Stream/FOH toggle appears in the mixer panel. Disable to restrict remote operators to stream mix only.
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
                         )}
 
                         {/* Empty state or Add Device */}

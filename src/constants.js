@@ -52,6 +52,9 @@ const PAIO = {
         'SAVE_OPERATOR_BRIDGE',
         'LOAD_OPERATOR_BRIDGES',
         'SAVE_OPERATOR_NAME',
+        'MIXER_FADER',
+        'MIXER_MUTE',
+        'QUERY_MIXER_STATE',
     ],
 
     // ─── Polling Intervals (ms) ──────────────────────────────────
@@ -60,6 +63,7 @@ const PAIO = {
         DEVICE_PING:  5000,
         BRIDGE:      10000,
         JOIN_CODE:    2000,
+        MIXER:        5000,
     },
 };
 

@@ -385,6 +385,8 @@ async function setupMeterSubscription() {
                                 mainWindow.webContents.send('operator-list-sync', data.data);
                             } else if (data.type === 'CONFIG_PUSHED') {
                                 mainWindow.webContents.send('config-pushed', data.data);
+                            } else if (data.type === 'MIXER_STATE' || data.type === 'MIXER_FADER_CHANGE' || data.type === 'MIXER_MUTE_CHANGE') {
+                                mainWindow.webContents.send('mixer-state-update', data);
                             }
                         }
                     } catch (error) {

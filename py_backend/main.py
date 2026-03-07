@@ -59,6 +59,7 @@ try:
     from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
     from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
+    from modules.x32_client import connect_x32, disconnect_x32, set_fader as x32_set_fader, set_mute as x32_set_mute, get_state as x32_get_state, get_status as x32_get_status
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -188,9 +189,32 @@ def dispatch_command(cmd_type, data):
         else:
             print(f"  ⏭️  ATEM IP blank or invalid — skipping ATEM connection")
 
+        # Audio mixer (X32/M32)
+        mixer_ip = (data.get('mixer_ip') or '').strip()
+        mixer_connected = False
+        mixer_state = None
+        if _is_valid_ip(mixer_ip):
+            try:
+                mix_bus = data.get('mixer_bus') or None
+                mixer_state = connect_x32(mixer_ip, 10023, mix_bus=mix_bus)
+                mixer_connected = True
+            except Exception as e:
+                print(f"  ⚠️ Mixer connection failed: {e}")
+        else:
+            if mixer_ip.upper() in ('SIM', 'SIMULATOR'):
+                try:
+                    mix_bus = data.get('mixer_bus') or None
+                    mixer_state = connect_x32(mixer_ip, 10023, mix_bus=mix_bus)
+                    mixer_connected = True
+                except Exception:
+                    pass
+
         response["message"] = f"Connected to {church_name}"
         response["cameras"] = visca_successes
         response["atem_connected"] = atem_success
+        response["mixer_connected"] = mixer_connected
+        if mixer_state:
+            response["mixer"] = mixer_state
 
         # Update API state cache
         update_state("connected", True)
@@ -241,6 +265,10 @@ def dispatch_command(cmd_type, data):
         print("🔌 Disconnecting from church...")
         disconnect_visca()
         disconnect_atem()
+        try:
+            disconnect_x32()
+        except Exception:
+            pass
         stop_decklink()
         stop_stream_server()
         response["message"] = "Disconnected"
@@ -716,6 +744,55 @@ def dispatch_command(cmd_type, data):
         except Exception as e:
             response = {"status": "error", "message": f"Failed to stop relay bridge: {str(e)}"}
 
+    # ── Audio Mixer (X32/M32) ─────────────────────────────────────
+    elif cmd_type == 'CONNECT_MIXER':
+        mixer_ip = (data.get('ip') or '').strip()
+        mixer_port = data.get('port', 10023)
+        mix_bus = data.get('mix_bus') or None  # e.g. '01' for Bus 1
+        try:
+            state = connect_x32(mixer_ip, mixer_port, mix_bus=mix_bus)
+            response["mixer"] = state
+            response["message"] = f"Mixer connected: {mixer_ip}"
+        except Exception as e:
+            response = {"status": "error", "message": f"Mixer connection failed: {str(e)}"}
+
+    elif cmd_type == 'DISCONNECT_MIXER':
+        try:
+            disconnect_x32()
+            response["message"] = "Mixer disconnected"
+        except Exception as e:
+            response = {"status": "error", "message": f"Mixer disconnect failed: {str(e)}"}
+
+    elif cmd_type == 'MIXER_FADER':
+        target = data.get('target', 'ch')  # 'ch', 'dca', 'bus', 'main'
+        index = data.get('index', 1)
+        value = data.get('value', 0.0)
+        bus = data.get('bus')  # Optional: send level to this bus
+        try:
+            x32_set_fader(target, index, value, bus=bus)
+            response["message"] = f"Fader set: {target}/{index} = {value}"
+        except Exception as e:
+            response = {"status": "error", "message": f"Mixer fader failed: {str(e)}"}
+
+    elif cmd_type == 'MIXER_MUTE':
+        target = data.get('target', 'ch')
+        index = data.get('index', 1)
+        muted = data.get('muted', True)
+        bus = data.get('bus')
+        try:
+            x32_set_mute(target, index, muted, bus=bus)
+            response["message"] = f"Mute set: {target}/{index} = {muted}"
+        except Exception as e:
+            response = {"status": "error", "message": f"Mixer mute failed: {str(e)}"}
+
+    elif cmd_type == 'QUERY_MIXER_STATE':
+        try:
+            state = x32_get_state()
+            response["mixer"] = state
+            response["message"] = "Mixer state retrieved"
+        except Exception as e:
+            response = {"status": "error", "message": f"Mixer query failed: {str(e)}"}
+
     elif cmd_type == 'RESET_ALL':
         # Wipe all persistent data — config.json back to empty
         try:
@@ -732,6 +809,10 @@ def dispatch_command(cmd_type, data):
                 pass
             try:
                 disconnect_visca()
+            except Exception:
+                pass
+            try:
+                disconnect_x32()
             except Exception:
                 pass
 
