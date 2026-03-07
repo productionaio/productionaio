@@ -1,7 +1,8 @@
 # ProductionAIO — Project Status
 
-> Last updated: 2026-02-27
-> Branch: `main` (merged from `claude/complete-todos-SrDfw`)
+> Last updated: 2026-03-06
+> Version: v0.5.0
+> Branch: `main`
 
 ---
 
@@ -25,7 +26,7 @@
 - [x] PTZJoystick component (joystick + preset recall)
 - [x] NetworkSelector (local IP detection)
 
-### Phase 2 — Remote Access (IN PROGRESS)
+### Phase 2 — Remote Access (DONE)
 - [x] Generic capture card support (V4L2, DeckLink, DShow, AVFoundation)
 - [x] go2rtc stream aggregator (RTSP → WebRTC)
 - [x] Video multiview player (WebRTC in Electron)
@@ -37,44 +38,41 @@
 - [x] 3-mode connection UI: Local / Cloud Relay / Direct Bridge
 - [x] VPS deployed: Hetzner CPX11, SSL via certbot, systemd service
 - [x] Deploy workflow: `bash relay/deploy.sh` (SCP + restart)
+- [x] GitHub Actions auto-deploy on push to main (relay + web-operator)
 - [x] Deployment docs: WORKFLOW.md, VPS-DEPLOY-SOP.md
-- [x] Toast notification system (replaced all `alert()` calls, user-friendly error messages)
+- [x] Toast notification system (replaced all `alert()` calls)
 - [x] OSC mute support for Behringer/Yamaha (`send_osc_mute()` in osc_client.py)
+- [x] **Web-based operator client** — vanilla JS SPA at `/operator/`, ATEM/PTZ/mixer/scene control via relay WebSocket
+- [x] **CSS variable consolidation** — 280+ hardcoded hex values replaced with CSS custom properties
+- [x] **Network interface binding** — `source_ip` parameter threads through scanner, X32 client, all probes
 
 ---
 
-## TODO
+## TODO — Round 5 (Next Up)
 
-### Phase 2 — Remote Access (remaining)
-- [ ] **Web-based operator client** — lightweight HTML/JS control surface served from productionaio.com so operators don't need the Electron app. Faders, PTZ, scenes. Connect via join code.
-- [x] **OSC mute support** — Behringer X32/M32 (`/ch/XX/mix/on`) and Yamaha QL/CL/TF (`/ch/XX/on`) mute toggle via OSC. Sim mode supported.
-- [x] **Toast notification system** — Replaced all browser `alert()` calls and raw `error.message` exposure with styled toast notifications (success/error/warning/info). Global `toast.*` API available to all components.
-- [x] **Bridge robustness fixes** — Fixed bare `except:` handlers in osc_server/visca_client, null-safe relay bridge ID, ZMQ receive timeout (10s), bridge disconnect race condition.
-- [x] **Connection mode indicator** — Header badge shows Local (green), Bridge (blue), or Cloud (purple) connection mode. IPC channel for renderer to query mode.
-- [x] **Scene store/recall feedback** — Toast notifications on store/recall success/failure. Loading states with pulse animation on scene buttons.
-- [x] **Client setup wizard** — Step-by-step setup with network auto-detection, device testing, and profile creation. Auto-shows on first launch.
-- [x] **Remote setup delegation** — "Easy mode" remote setup: app phones home for join code, operator connects via relay to scan/configure devices remotely.
-- [x] **Network device scanner** — Python module scans LAN for Behringer, Yamaha, A&H, VISCA cameras, ATEM switchers with parallel probing.
-- [x] **setRelayBridges bug fix** — Added missing state declaration in SystemSetupDrawer.jsx.
-- [ ] **Deploy pipeline polish** — test `relay/deploy.sh` from dev machine (needs SSH key to VPS)
+### Part A: Fix Operator Join (Currently 100% Broken) — Steps 1-6
+This is the CRITICAL priority. The Electron operator join flow doesn't work end-to-end.
 
-### Phase 3 — AI Agent
-- [ ] Audio analysis — detect silence, feedback, clipping
-- [ ] Rules engine — "if pastor mic active, duck music to -12dB"
-- [ ] Auto-mixing — gain riding, automix groups
-- [ ] REST API extensions for agent commands
+**Step 1**: Fix `handleOperatorJoin` in `src/App.jsx` — change `result.success` → `result.status === 'ok'`
+**Step 2**: Forward metadata in `main.js` `connectRelayOperator` — relay `joined` response has `metadata` + `persistentId`
+**Step 3**: Send device metadata during bridge registration — currently `metadata: {}` (empty). Add `UPDATE_RELAY_METADATA` command in `ws_bridge.py` + `main.py`, call after `handleConnect`
+**Step 4**: Bootstrap operator state after join — build virtual `connectedChurch`, query mixer/ATEM state
+**Step 5**: Add `backend-status` IPC listener — currently MISSING entirely. Handle bridge disconnection
+**Step 6**: Operator-specific header — hide "Save" for operators, "Disconnect" returns to dashboard
 
-### Phase 4 — Distribution & Multi-Church
-- [ ] Multi-mixer support (run multiple mixer clients simultaneously)
-- [ ] **App split: Host vs Client**
-  - **Host** (church admin): Full Electron app + multi-church management, bridge config, user access control, multi-operator oversight
-  - **Client** (remote operator): Lightweight control surface — eventually the web app from Phase 2
-- [ ] Packaging (electron-builder, auto-update)
-- [ ] Licensing / auth system
+### Part B: UX Rethink — Steps 7-8
+**Step 7**: Client auto-connect — skip dashboard if config exists, go straight to control surface
+**Step 8**: Operator dashboard — saved bridge cards with online/offline, `operator_bridges` in config.json
+
+### Part C: Code Quality — Steps 10, 12
+**Step 10**: Create `src/constants.js` — VIEW_STATES, CONNECTION_MODES, RELAY_URL
+**Step 12**: Operator name input — text field on dashboard, sent during relay join
+
+See `docs/plan.md` for full implementation details per step.
 
 ---
 
-## Architecture Quick Reference
+## Architecture
 
 ```
 ┌──────────────────────────────────────────────────┐
@@ -87,8 +85,10 @@
 │ Python Backend (py_backend/main.py)              │
 │  ├── sq_client.py     — SQ MIDI/TCP             │
 │  ├── osc_client.py    — X32/Yamaha OSC          │
+│  ├── x32_client.py    — X32 raw UDP (source_ip) │
 │  ├── atem_client.py   — ATEM UDP                │
 │  ├── visca_client.py  — PTZ VISCA-over-IP       │
+│  ├── network_scanner.py — LAN device discovery   │
 │  ├── video_capture.py — capture cards            │
 │  ├── stream_server.py — go2rtc                   │
 │  ├── ws_bridge.py     — WS bridge + relay client │
@@ -100,9 +100,43 @@
 │  ├── WS /operate  ← operator joins via code      │
 │  ├── HTTP /       ← dashboard                    │
 │  ├── /join/:code  ← operator landing page        │
+│  ├── /operator/   ← web operator SPA (NEW v0.5)  │
 │  └── /api/*       ← bridge list, code resolve    │
+├──────────────────────────────────────────────────┤
+│ Web Operator (web-operator/)                     │
+│  ├── index.html   — SPA shell                    │
+│  ├── style.css    — dark theme, mobile-first     │
+│  └── app.js       — vanilla JS, WS client        │
+│     Connects via WSS to /operate endpoint        │
+│     ATEM, PTZ joystick, mixer faders, scenes     │
 └──────────────────────────────────────────────────┘
 ```
+
+## Relay Protocol Quick Reference
+
+Commands from operator to relay follow this format — **data MUST be nested under a `data` key**:
+
+```json
+{
+  "type": "ATEM_COMMAND",
+  "data": { "atem_id": "atem_1", "command": "set_program", "input": 1, "me": 0 },
+  "id": "web_1_1709752800000"
+}
+```
+
+The bridge's `ws_bridge.py` (line ~605) extracts: `data = msg.get('data', {})`. If data fields are spread at the top level instead of nested, the bridge sees empty data and commands silently fail.
+
+**Key message types:**
+| Direction | Type | Purpose |
+|-----------|------|---------|
+| Op→Relay | `join` | Join with `{ joinCode, name }` |
+| Relay→Op | `joined` | Confirm with `{ operatorId, bridgeName, metadata, hasProject }` |
+| Op→Relay | `ATEM_COMMAND` | ATEM control (data: `{ atem_id, command, input, me }`) |
+| Op→Relay | `PTZ_COMMAND` | Camera control (data: `{ camera_id, command, ... }`) |
+| Op→Relay | `MIXER_COMMAND` | Mixer control (data: `{ command, channel, value }`) |
+| Op→Relay | `SCENE_COMMAND` | Scene recall (data: `{ command, scene_index }`) |
+| Relay→Op | `response` | Command result with matching `id` |
+| Relay→Op | `event` | Push event (e.g., `DEVICE_STATUS`) |
 
 ## Key Files
 
@@ -112,32 +146,46 @@
 | `py_backend/main.py` | Python entry point, CLI args, command dispatch |
 | `py_backend/modules/sq_client.py` | Allen & Heath SQ mixer |
 | `py_backend/modules/osc_client.py` | Behringer/Yamaha mixer |
+| `py_backend/modules/x32_client.py` | X32 raw UDP client (source_ip binding) |
 | `py_backend/modules/atem_client.py` | ATEM video switcher |
 | `py_backend/modules/visca_client.py` | PTZ cameras |
 | `py_backend/modules/ws_bridge.py` | WS bridge + relay client |
+| `py_backend/modules/network_scanner.py` | LAN device scanner (source_ip binding) |
 | `py_backend/modules/video_capture.py` | Capture card enumeration |
 | `py_backend/modules/stream_server.py` | go2rtc RTSP aggregator |
 | `py_backend/modules/api_server.py` | REST API on :8080 |
 | `relay/server.js` | Relay server (runs on VPS) |
 | `relay/deploy.sh` | Deploy relay updates to VPS |
 | `relay/deploy-relay.sh` | First-time VPS bootstrap |
+| `web-operator/index.html` | Web operator SPA shell |
+| `web-operator/style.css` | Web operator dark theme |
+| `web-operator/app.js` | Web operator vanilla JS client |
 | `src/components/SystemSetupDrawer.jsx` | Device config UI |
 | `src/components/ATEMControl.jsx` | ATEM switcher UI |
 | `src/components/PTZJoystick.jsx` | PTZ camera UI |
+| `src/styles/main.css` | Main CSS with CSS custom properties |
+| `.github/workflows/deploy-relay.yml` | Auto-deploy on push (relay + web-operator) |
+| `.github/workflows/ci.yml` | Lint and syntax check |
 
 ## VPS Info
 
 | Item | Value |
 |------|-------|
-| Domain | productionaio.com |
-| IP | 178.156.243.186 |
+| Domain | productionaio.com (behind Cloudflare) |
+| Direct IP | 178.156.243.186 |
 | Provider | Hetzner CPX11 (2 vCPU, 2GB RAM) |
 | Relay port | 3100 (nginx proxies 443 → 3100) |
 | Service | `productionaio-relay.service` |
-| Deploy | `bash relay/deploy.sh` from dev machine |
+| Deploy | Auto via GitHub Actions on push to main |
+| Manual deploy | `bash relay/deploy.sh` (uses direct IP) |
+| Web operator | https://bridge.productionaio.com/operator/ |
+| SSH | `ssh root@178.156.243.186` |
+| Logs | `ssh root@178.156.243.186 journalctl -u productionaio-relay -n 50` |
 
 ## Technical Gotchas
 
+- **DNS via Cloudflare**: `productionaio.com` resolves to Cloudflare IPs (`172.67.x.x`, `104.21.x.x`), NOT the VPS. SSH/SCP must use direct IP `178.156.243.186`
+- **Relay command format**: Data MUST be nested under `data` key: `{ type, data: {...}, id }`. Top-level spread silently fails.
 - **SQ NRPN MSB**: 0x00 = Assign (mute), 0x40 = Level (fader) — don't confuse
 - **SVG Y-axis flipped**: `arcStart = 135` (not -135) for 7:30 position
 - **SQ zero bytes**: SQ sends nothing back on NRPN queries; user must enable MIDI feedback on mixer
@@ -145,3 +193,37 @@
 - **Meter fallback**: Must publish for all cached channels, not just `_fader_values.items()`
 - **Auto-reconnect**: Keep ZMQ PUB alive across reconnections, only recreate TCP socket
 - **RELAY_SECRET vs Join Code**: RELAY_SECRET is the admin key for bridge registration (private), join codes are generated for operators (shareable)
+- **Network interface binding**: `source_ip` threads through `x32_client.connect_x32()`, `network_scanner.scan_network()`, and `test_device()`. VISCA/ATEM libraries don't expose bind options (deferred — OS routing handles single-LAN)
+- **Web operator static files**: `relay/server.js` auto-detects dev vs prod path for `web-operator/` directory using `fs.existsSync()`
+- **GitHub Actions deploy**: Triggers on push to main when `relay/**` or `web-operator/**` change. Requires `VPS_SSH_KEY` secret (SSH private key)
+
+## Tech Stack
+
+| Layer | Technology |
+|-------|-----------|
+| Desktop app | Electron 28 + React (Babel standalone, no bundler) |
+| Backend | Python 3.11, ZeroMQ, asyncio |
+| Relay server | Node.js, Express, ws (WebSocket) |
+| Web operator | Vanilla HTML/CSS/JS (no framework, no build step) |
+| VPS | Ubuntu 22.04, nginx, certbot, systemd |
+| CI/CD | GitHub Actions |
+| CSS | Custom properties (`:root` variables), no preprocessor |
+
+## Component Architecture (Electron)
+
+Components are global functions loaded via `<script type="text/babel">` — no import/export. State flows through React hooks, IPC bridges to main.js, ZMQ commands to Python backend.
+
+```
+App.jsx (root)
+├── LoadingScreen
+├── RoleSelectScreen
+├── DashboardScreen
+├── SetupWizard
+├── ControlSurface
+│   ├── ATEMControl
+│   ├── MixerPanel (DraggablePanel)
+│   │   └── MixerFaderStrip × N
+│   ├── PTZJoystick
+│   └── SceneManager
+└── SystemSetupDrawer
+```
