@@ -18,12 +18,16 @@
  *   GET /dashboard    — admin dashboard (requires ?secret=RELAY_SECRET)
  *   GET /join/:code   — join page for operators (shows code + instructions)
  *   GET /api/bridges  — list registered bridges (requires x-relay-secret header)
+ *   GET /api/bridge/:persistentId/status — check bridge online status (public)
+ *   GET /api/known-bridges — list all known bridges from registry (public)
  */
 
 const http = require('http');
 const express = require('express');
 const { WebSocketServer, WebSocket } = require('ws');
 const { v4: uuidv4 } = require('uuid');
+const fs = require('fs');
+const path = require('path');
 
 // ─── Config ─────────────────────────────────────────────────────────
 const PORT = parseInt(process.env.PORT || '3100', 10);
@@ -36,11 +40,21 @@ const BRIDGE_TIMEOUT = 90000;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I/O/0/1 (avoid ambiguity)
 
 function generateJoinCode() {
-  let a = '', b = '';
-  for (let i = 0; i < 4; i++) {
-    a += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
-    b += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  let attempts = 0;
+  while (attempts < 20) {
+    let a = '', b = '';
+    for (let i = 0; i < 4; i++) {
+      a += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+      b += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    }
+    const code = `${a}-${b}`;
+    if (!joinCodes.has(code)) return code;
+    attempts++;
   }
+  // Fallback: 6-char suffix if all 4-char codes collide (extremely unlikely)
+  let a = '', b = '';
+  for (let i = 0; i < 4; i++) a += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  for (let i = 0; i < 6; i++) b += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
   return `${a}-${b}`;
 }
 
@@ -60,15 +74,43 @@ function findBridgeByCode(code) {
 const bridges = new Map();
 const operators = new Map();
 
+// ─── Persistent Bridge Registry ─────────────────────────────────────
+// Stores known bridges so operators can reconnect after code expires
+const REGISTRY_PATH = path.join(__dirname, 'bridge-registry.json');
+
+let bridgeRegistry = {};  // { persistentId: { name, lastSeen, lastJoinCode } }
+const persistentToBridgeId = new Map();  // persistentId → current bridgeId (online lookup)
+
+function loadRegistry() {
+  try {
+    if (fs.existsSync(REGISTRY_PATH)) {
+      bridgeRegistry = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8'));
+      console.log(`  Registry: loaded ${Object.keys(bridgeRegistry).length} known bridges`);
+    }
+  } catch (e) {
+    console.error('  Registry: failed to load:', e.message);
+    bridgeRegistry = {};
+  }
+}
+
+function saveRegistry() {
+  try {
+    fs.writeFileSync(REGISTRY_PATH, JSON.stringify(bridgeRegistry, null, 2));
+  } catch (e) {
+    console.error('  Registry: failed to save:', e.message);
+  }
+}
+
+loadRegistry();
+
 // ─── Express + HTTP ─────────────────────────────────────────────────
-const path = require('path');
 const app = express();
 app.use(express.json());
 
 // Serve the web-based operator client at /operator
 // In dev: web-operator/ is a sibling to relay/ in the repo
 // In prod: web-operator/ is copied alongside server.js in /opt/productionaio-relay/
-const webOperatorPath = require('fs').existsSync(path.join(__dirname, 'web-operator'))
+const webOperatorPath = fs.existsSync(path.join(__dirname, 'web-operator'))
   ? path.join(__dirname, 'web-operator')           // prod (deployed)
   : path.join(__dirname, '..', 'web-operator');     // dev (repo structure)
 app.use('/operator', express.static(webOperatorPath));
@@ -197,6 +239,28 @@ app.get('/dashboard', (req, res) => {
           </div>
         </div>`).join('')}
     </div>
+    <div class="card">
+      <h3>Known Bridges (Registry)</h3>
+      ${Object.entries(bridgeRegistry).length === 0
+        ? '<div class="empty">No bridges have connected yet</div>'
+        : Object.entries(bridgeRegistry).map(([pid, entry]) => {
+            const currentBridgeId = persistentToBridgeId.get(pid);
+            const bridge = currentBridgeId ? bridges.get(currentBridgeId) : null;
+            return `
+        <div class="bridge-item" style="border-left-color: ${bridge ? '#22c55e' : '#555'};">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="bridge-name">${esc(entry.name)}</span>
+            ${bridge
+              ? '<span style="color:#22c55e;font-weight:600;font-size:0.85rem;">ONLINE</span>'
+              : '<span style="color:#555;font-size:0.85rem;">Offline</span>'}
+          </div>
+          <div class="bridge-meta">
+            Last seen: ${entry.lastSeen} &bull;
+            ID: ${pid.slice(0, 8)}...
+          </div>
+        </div>`;
+          }).join('')}
+    </div>
   </div>
 </body>
 </html>`);
@@ -286,6 +350,43 @@ app.get('/api/bridges', (req, res) => {
   res.json({ bridges: list, operators: operators.size });
 });
 
+// API: check if a bridge is online by persistent ID (no auth needed)
+app.get('/api/bridge/:persistentId/status', (req, res) => {
+  const pid = req.params.persistentId;
+  const currentBridgeId = persistentToBridgeId.get(pid);
+  const bridge = currentBridgeId ? bridges.get(currentBridgeId) : null;
+  const registryEntry = bridgeRegistry[pid];
+
+  if (!registryEntry) {
+    return res.status(404).json({ error: 'Unknown bridge', online: false });
+  }
+
+  res.json({
+    persistentId: pid,
+    name: registryEntry.name,
+    online: !!bridge,
+    lastSeen: registryEntry.lastSeen,
+    joinCode: bridge ? bridge.joinCode : null,
+    operators: bridge ? bridge.operators.size : 0,
+  });
+});
+
+// API: list all known bridges from registry (no auth needed, public info only)
+app.get('/api/known-bridges', (req, res) => {
+  const result = [];
+  for (const [pid, entry] of Object.entries(bridgeRegistry)) {
+    const currentBridgeId = persistentToBridgeId.get(pid);
+    const bridge = currentBridgeId ? bridges.get(currentBridgeId) : null;
+    result.push({
+      persistentId: pid,
+      name: entry.name,
+      online: !!bridge,
+      lastSeen: entry.lastSeen,
+    });
+  }
+  res.json({ bridges: result });
+});
+
 // ─── HTTP Server + WebSocket Servers ────────────────────────────────
 const server = http.createServer(app);
 const bridgeWss = new WebSocketServer({ noServer: true });
@@ -332,10 +433,11 @@ bridgeWss.on('connection', (ws, req) => {
       bridgeId = uuidv4();
       authenticated = true;
       const name = msg.name || 'Unnamed Bridge';
+      const persistentId = msg.persistent_id || null;
       const joinCode = generateJoinCode();
 
       bridges.set(bridgeId, {
-        ws, bridgeId, name, joinCode,
+        ws, bridgeId, name, joinCode, persistentId,
         token: msg.token,
         operators: new Set(),
         lastHeartbeat: Date.now(),
@@ -345,12 +447,24 @@ bridgeWss.on('connection', (ws, req) => {
 
       joinCodes.set(joinCode, bridgeId);
 
+      // Track persistent ID for reconnection
+      if (persistentId) {
+        persistentToBridgeId.set(persistentId, bridgeId);
+        bridgeRegistry[persistentId] = {
+          name,
+          lastSeen: new Date().toISOString(),
+          lastJoinCode: joinCode,
+        };
+        saveRegistry();
+      }
+
       ws.send(JSON.stringify({
-        type: 'registered', bridgeId, joinCode,
+        type: 'registered', bridgeId, joinCode, persistentId,
         message: `Registered as "${name}" — Join code: ${joinCode}`,
       }));
 
-      console.log(`[bridge] Registered: "${name}" (${bridgeId.slice(0, 8)}...) — code: ${joinCode}`);
+      console.log(`[bridge] Registered: "${name}" (${bridgeId.slice(0, 8)}...) — code: ${joinCode}` +
+        (persistentId ? ` — persistent: ${persistentId.slice(0, 8)}...` : ''));
       return;
     }
 
@@ -421,11 +535,25 @@ bridgeWss.on('connection', (ws, req) => {
       if (bridge) {
         // Clean up join code
         if (bridge.joinCode) joinCodes.delete(bridge.joinCode);
+        // Clean up persistent mapping (only if still pointing to this bridge)
+        if (bridge.persistentId) {
+          if (persistentToBridgeId.get(bridge.persistentId) === bridgeId) {
+            persistentToBridgeId.delete(bridge.persistentId);
+          }
+          if (bridgeRegistry[bridge.persistentId]) {
+            bridgeRegistry[bridge.persistentId].lastSeen = new Date().toISOString();
+            saveRegistry();
+          }
+        }
         // Notify operators
         for (const opId of bridge.operators) {
           const op = operators.get(opId);
           if (op && op.ws.readyState === WebSocket.OPEN) {
-            op.ws.send(JSON.stringify({ type: 'bridge_disconnected', message: 'Bridge has disconnected' }));
+            op.ws.send(JSON.stringify({
+              type: 'bridge_disconnected',
+              message: 'Bridge has disconnected',
+              persistentId: bridge.persistentId || null,
+            }));
           }
         }
       }
@@ -470,6 +598,22 @@ operatorWss.on('connection', (ws, req) => {
           ws.send(JSON.stringify({ type: 'error', message: 'Invalid or expired join code' }));
           ws.close(); return;
         }
+      } else if (msg.persistentId) {
+        // Join by persistent bridge ID — no token needed
+        resolvedBridgeId = persistentToBridgeId.get(msg.persistentId);
+        if (!resolvedBridgeId) {
+          const known = bridgeRegistry[msg.persistentId];
+          if (known) {
+            ws.send(JSON.stringify({
+              type: 'error',
+              message: `"${known.name}" is currently offline. Last seen ${known.lastSeen}.`,
+              offline: true, bridgeName: known.name, persistentId: msg.persistentId,
+            }));
+          } else {
+            ws.send(JSON.stringify({ type: 'error', message: 'Unknown bridge ID' }));
+          }
+          ws.close(); return;
+        }
       } else if (msg.token) {
         // Legacy: join by token + optional bridgeId
         if (msg.token !== RELAY_SECRET) {
@@ -487,7 +631,7 @@ operatorWss.on('connection', (ws, req) => {
           return;
         }
       } else {
-        ws.send(JSON.stringify({ type: 'error', message: 'Provide a join code or token' }));
+        ws.send(JSON.stringify({ type: 'error', message: 'Provide a join code, persistent ID, or token' }));
         ws.close(); return;
       }
 
@@ -508,6 +652,7 @@ operatorWss.on('connection', (ws, req) => {
       ws.send(JSON.stringify({
         type: 'joined', operatorId, bridgeId: targetBridgeId,
         bridgeName: targetBridge.name,
+        persistentId: targetBridge.persistentId || null,
         metadata: targetBridge.metadata || {},
         hasProject: targetBridge.hasProject || false,
         projectName: targetBridge.projectName || '',
@@ -518,7 +663,8 @@ operatorWss.on('connection', (ws, req) => {
         targetBridge.ws.send(JSON.stringify({ type: 'operator_joined', operatorId, name, totalOperators: targetBridge.operators.size }));
       }
 
-      console.log(`[operator] "${name}" joined bridge "${targetBridge.name}" ${msg.joinCode ? `(code: ${msg.joinCode})` : ''}`);
+      console.log(`[operator] "${name}" joined bridge "${targetBridge.name}" ` +
+        `${msg.joinCode ? `(code: ${msg.joinCode})` : msg.persistentId ? `(persistent: ${msg.persistentId.slice(0, 8)}...)` : ''}`);
       return;
     }
 
@@ -563,15 +709,56 @@ operatorWss.on('connection', (ws, req) => {
 // ─── Heartbeat / Cleanup ────────────────────────────────────────────
 setInterval(() => {
   const now = Date.now();
+  let registryDirty = false;
   for (const [id, bridge] of bridges) {
     if (now - bridge.lastHeartbeat > BRIDGE_TIMEOUT) {
       console.log(`[cleanup] Bridge "${bridge.name}" timed out, removing`);
       if (bridge.joinCode) joinCodes.delete(bridge.joinCode);
+      // Clean up persistent mapping (guard: only if still pointing to this bridge)
+      if (bridge.persistentId) {
+        if (persistentToBridgeId.get(bridge.persistentId) === id) {
+          persistentToBridgeId.delete(bridge.persistentId);
+        }
+        if (bridgeRegistry[bridge.persistentId]) {
+          bridgeRegistry[bridge.persistentId].lastSeen = new Date().toISOString();
+          registryDirty = true;
+        }
+      }
+      // Notify operators
+      for (const opId of bridge.operators) {
+        const op = operators.get(opId);
+        if (op && op.ws.readyState === WebSocket.OPEN) {
+          op.ws.send(JSON.stringify({
+            type: 'bridge_disconnected',
+            message: 'Bridge timed out',
+            persistentId: bridge.persistentId || null,
+          }));
+        }
+      }
       bridge.ws.close();
       bridges.delete(id);
     }
   }
+  if (registryDirty) saveRegistry();
 }, HEARTBEAT_INTERVAL);
+
+// ─── Registry Maintenance — prune entries older than 90 days ────────
+setInterval(() => {
+  const now = Date.now();
+  const NINETY_DAYS = 90 * 24 * 60 * 60 * 1000;
+  let pruned = 0;
+  for (const [pid, entry] of Object.entries(bridgeRegistry)) {
+    const lastSeen = new Date(entry.lastSeen).getTime();
+    if (now - lastSeen > NINETY_DAYS) {
+      delete bridgeRegistry[pid];
+      pruned++;
+    }
+  }
+  if (pruned > 0) {
+    saveRegistry();
+    console.log(`[registry] Pruned ${pruned} stale entries (>90 days)`);
+  }
+}, 24 * 60 * 60 * 1000);  // Every 24 hours
 
 // ─── Start ──────────────────────────────────────────────────────────
 server.listen(PORT, () => {
@@ -584,5 +771,7 @@ server.listen(PORT, () => {
   console.log(`  Join by code:  http://localhost:${PORT}/join/CODE`);
   console.log(`  Web Operator:  http://localhost:${PORT}/operator/`);
   console.log(`  API:           http://localhost:${PORT}/api/bridges`);
-  console.log(`\n  RELAY_SECRET: ${RELAY_SECRET === 'changeme' ? '⚠️  DEFAULT' : '✅ custom'}\n`);
+  console.log(`  Known bridges: http://localhost:${PORT}/api/known-bridges`);
+  console.log(`\n  RELAY_SECRET: ${RELAY_SECRET === 'changeme' ? '⚠️  DEFAULT' : '✅ custom'}`);
+  console.log(`  Registry:    ${Object.keys(bridgeRegistry).length} known bridges\n`);
 });

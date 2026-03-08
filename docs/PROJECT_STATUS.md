@@ -1,6 +1,6 @@
 # ProductionAIO — Project Status
 
-> Last updated: 2026-03-06
+> Last updated: 2026-03-07
 > Version: v0.5.0
 > Branch: `main`
 
@@ -46,29 +46,34 @@
 - [x] **CSS variable consolidation** — 280+ hardcoded hex values replaced with CSS custom properties
 - [x] **Network interface binding** — `source_ip` parameter threads through scanner, X32 client, all probes
 
+### Phase 3 — Operator Flow + UX (DONE)
+- [x] Fix `handleOperatorJoin` — `result.status === 'ok'` + virtual `connectedChurch` from relay metadata
+- [x] Forward metadata in `connectRelayOperator` — relay `joined` response has `metadata` + `persistentId`
+- [x] Send device metadata via `UPDATE_RELAY_METADATA` — `ws_bridge.py` + `main.py`, called after `handleConnect`
+- [x] Bootstrap operator state after join — virtual church, query mixer/ATEM state
+- [x] `backend-status` IPC listener — handle bridge disconnection, cleanup state
+- [x] Operator-specific header — hide "Save" for operators, "Disconnect" returns to dashboard, Cloud badge
+- [x] Client auto-connect — skip dashboard if config/profile exists, go straight to control surface
+- [x] Operator dashboard — saved bridge cards with online/offline, `operator_bridges` in config.json
+- [x] `src/constants.js` — VIEW_STATES, CONNECTION_MODES, RELAY_URL, RELAY_TOKEN
+- [x] CSS status color variables — `--success`, `--warning`, `--error`, `--danger` + dim variants
+- [x] Network interface selection — `NetworkSelector.jsx` + `SetupWizard.jsx` dropdowns
+- [x] Operator name input — text field on dashboard, persisted in config
+
 ---
 
-## TODO — Round 5 (Next Up)
-
-### Part A: Fix Operator Join (Currently 100% Broken) — Steps 1-6
-This is the CRITICAL priority. The Electron operator join flow doesn't work end-to-end.
-
-**Step 1**: Fix `handleOperatorJoin` in `src/App.jsx` — change `result.success` → `result.status === 'ok'`
-**Step 2**: Forward metadata in `main.js` `connectRelayOperator` — relay `joined` response has `metadata` + `persistentId`
-**Step 3**: Send device metadata during bridge registration — currently `metadata: {}` (empty). Add `UPDATE_RELAY_METADATA` command in `ws_bridge.py` + `main.py`, call after `handleConnect`
-**Step 4**: Bootstrap operator state after join — build virtual `connectedChurch`, query mixer/ATEM state
-**Step 5**: Add `backend-status` IPC listener — currently MISSING entirely. Handle bridge disconnection
-**Step 6**: Operator-specific header — hide "Save" for operators, "Disconnect" returns to dashboard
-
-### Part B: UX Rethink — Steps 7-8
-**Step 7**: Client auto-connect — skip dashboard if config exists, go straight to control surface
-**Step 8**: Operator dashboard — saved bridge cards with online/offline, `operator_bridges` in config.json
-
-### Part C: Code Quality — Steps 10, 12
-**Step 10**: Create `src/constants.js` — VIEW_STATES, CONNECTION_MODES, RELAY_URL
-**Step 12**: Operator name input — text field on dashboard, sent during relay join
-
-See `docs/plan.md` for full implementation details per step.
+### Phase 4 — Relay Persistent Bridges (DONE)
+- [x] Join code collision detection — `generateJoinCode()` retries up to 20 times
+- [x] Bridge registry — JSON file persistence (`bridge-registry.json`)
+- [x] Bridge registration accepts `persistent_id` from client profiles
+- [x] Bridge disconnect cleanup — update registry, notify operators with `persistentId`
+- [x] Operator join by `persistentId` — no code needed for returning operators
+- [x] New API endpoints — `GET /api/bridge/:persistentId/status`, `GET /api/known-bridges`
+- [x] Dashboard "Known Bridges" section with online/offline status
+- [x] Registry maintenance — 24-hour cleanup, prune entries older than 90 days
+- [x] Heartbeat timeout cleanup — properly cleans up persistent mappings with race condition guard
+- [x] Electron: forward `persistentId` in operator join flow + saved bridge reconnection
+- [x] Web operator: save `persistentId` to localStorage, "Reconnect" button on join screen
 
 ---
 
@@ -100,8 +105,9 @@ See `docs/plan.md` for full implementation details per step.
 │  ├── WS /operate  ← operator joins via code      │
 │  ├── HTTP /       ← dashboard                    │
 │  ├── /join/:code  ← operator landing page        │
-│  ├── /operator/   ← web operator SPA (NEW v0.5)  │
-│  └── /api/*       ← bridge list, code resolve    │
+│  ├── /operator/   ← web operator SPA             │
+│  └── /api/*       ← bridges, known-bridges,      │
+│                      bridge/:id/status            │
 ├──────────────────────────────────────────────────┤
 │ Web Operator (web-operator/)                     │
 │  ├── index.html   — SPA shell                    │
@@ -129,7 +135,7 @@ The bridge's `ws_bridge.py` (line ~605) extracts: `data = msg.get('data', {})`. 
 **Key message types:**
 | Direction | Type | Purpose |
 |-----------|------|---------|
-| Op→Relay | `join` | Join with `{ joinCode, name }` |
+| Op→Relay | `join` | Join with `{ joinCode, name }` or `{ persistentId, name }` |
 | Relay→Op | `joined` | Confirm with `{ operatorId, bridgeName, metadata, hasProject }` |
 | Op→Relay | `ATEM_COMMAND` | ATEM control (data: `{ atem_id, command, input, me }`) |
 | Op→Relay | `PTZ_COMMAND` | Camera control (data: `{ camera_id, command, ... }`) |

@@ -80,6 +80,17 @@ function DashboardScreen({
         }
     };
 
+    const handleJoinSubmitWithPersistentId = async (persistentId) => {
+        setIsJoining(true);
+        setJoinError('');
+        try {
+            await onOperatorJoin(null, operatorName || 'Operator', persistentId);
+        } catch (err) {
+            setJoinError(err.message || 'Failed to connect');
+            setIsJoining(false);
+        }
+    };
+
     const handleJoinKeyDown = (e) => {
         if (e.key === 'Enter') handleJoinSubmit();
     };
@@ -247,12 +258,14 @@ function DashboardScreen({
                                             key={bridge.persistentId || idx}
                                             className="saved-bridge-card"
                                             onClick={() => {
-                                                // Pre-fill the last join code — user can edit before connecting
-                                                if (bridge.lastJoinCode) {
+                                                if (bridge.persistentId) {
+                                                    // Reconnect directly via persistent ID
+                                                    handleJoinSubmitWithPersistentId(bridge.persistentId);
+                                                } else if (bridge.lastJoinCode) {
                                                     setJoinCode(bridge.lastJoinCode);
                                                 }
                                             }}
-                                            title={`Click to use last join code${bridge.persistentId ? `\nID: ${bridge.persistentId}` : ''}`}
+                                            title={bridge.persistentId ? 'Click to reconnect' : `Click to use last join code`}
                                         >
                                             <div className="saved-bridge-name">{bridge.name || 'Unknown Bridge'}</div>
                                             <div className="saved-bridge-devices">

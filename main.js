@@ -571,7 +571,7 @@ function sendToRemoteBridge(type, data) {
 
 // ────────────────────── Relay Operator Connection ──────────────────────
 
-function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode) {
+function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode, persistentId) {
     return new Promise((resolve, reject) => {
         remoteBridgeMode = true;
 
@@ -602,9 +602,11 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode)
                 type: 'join',
                 name: operatorName || 'Remote Operator',
             };
-            // Join by code (simple) or by token+bridgeId (legacy)
+            // Join by code, persistent ID, or token+bridgeId (legacy)
             if (joinCode) {
                 joinMsg.joinCode = joinCode;
+            } else if (persistentId) {
+                joinMsg.persistentId = persistentId;
             } else {
                 joinMsg.token = token;
                 joinMsg.bridgeId = bridgeId || null;
@@ -955,9 +957,9 @@ ipcMain.handle('disconnect-remote-bridge', async () => {
 });
 
 // Relay operator connection
-ipcMain.handle('connect-relay', async (event, { relayUrl, token, bridgeId, operatorName, joinCode }) => {
+ipcMain.handle('connect-relay', async (event, { relayUrl, token, bridgeId, operatorName, joinCode, persistentId }) => {
     try {
-        const result = await connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode);
+        const result = await connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode, persistentId);
         return result;
     } catch (error) {
         return { status: 'error', message: error.message || String(error) };

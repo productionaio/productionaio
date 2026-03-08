@@ -92,7 +92,7 @@
   }
 
   // ─── WebSocket ──────────────────────────────────────────────
-  function connect(joinCode, operatorName) {
+  function connect(joinCode, operatorName, persistentId) {
     if (state.ws) {
       state.ws.close();
       state.ws = null;
@@ -104,11 +104,16 @@
     state.ws = ws;
 
     ws.onopen = () => {
-      ws.send(JSON.stringify({
+      const joinMsg = {
         type: 'join',
-        joinCode: joinCode.trim().toUpperCase(),
         name: operatorName.trim() || 'Web Operator',
-      }));
+      };
+      if (persistentId) {
+        joinMsg.persistentId = persistentId;
+      } else {
+        joinMsg.joinCode = joinCode.trim().toUpperCase();
+      }
+      ws.send(JSON.stringify(joinMsg));
     };
 
     ws.onmessage = (evt) => {
@@ -184,6 +189,12 @@
         state.hasProject = msg.hasProject || false;
         state.view = 'control';
 
+        // Save persistent ID for reconnection
+        if (msg.persistentId) {
+          localStorage.setItem('paio-persistent-id', msg.persistentId);
+          localStorage.setItem('paio-bridge-name', msg.bridgeName || 'Bridge');
+        }
+
         // Parse metadata for device info
         parseBridgeMetadata(msg.metadata || {});
 
@@ -227,6 +238,10 @@
         break;
 
       case 'bridge_disconnected':
+        // Save persistent ID for reconnection if provided
+        if (msg.persistentId) {
+          localStorage.setItem('paio-persistent-id', msg.persistentId);
+        }
         showToast('Bridge went offline', 'error');
         disconnect();
         break;
@@ -581,38 +596,62 @@
     const params = new URLSearchParams(window.location.search);
     const preCode = params.get('code') || '';
     const savedName = localStorage.getItem('paio-operator-name') || '';
+    const savedPersistentId = localStorage.getItem('paio-persistent-id');
+    const savedBridgeName = localStorage.getItem('paio-bridge-name');
+
+    const formChildren = [];
+
+    // Reconnect option if we have a saved bridge
+    if (savedPersistentId && savedBridgeName) {
+      formChildren.push(
+        el('button', {
+          className: 'btn btn-primary',
+          style: { marginBottom: '16px', width: '100%' },
+          onClick: () => {
+            const name = ($('#join-name') || {}).value || savedName;
+            if (name) localStorage.setItem('paio-operator-name', name);
+            connect(null, name || 'Web Operator', savedPersistentId);
+          },
+        }, `Reconnect to ${savedBridgeName}`),
+        el('div', {
+          style: { textAlign: 'center', color: 'var(--text-dim, #666)', fontSize: '0.85rem', marginBottom: '12px' },
+        }, 'or join with a new code'),
+      );
+    }
+
+    formChildren.push(
+      el('label', null, 'Join Code'),
+      el('input', {
+        type: 'text',
+        id: 'join-code',
+        placeholder: 'XXXX-YYYY',
+        value: preCode,
+        maxLength: '9',
+        autocomplete: 'off',
+        autocapitalize: 'characters',
+      }),
+      el('label', null, 'Your Name'),
+      el('input', {
+        type: 'text',
+        id: 'join-name',
+        className: 'name-input',
+        placeholder: 'Operator name',
+        value: savedName,
+        autocomplete: 'name',
+      }),
+      el('div', { className: 'join-error', id: 'join-error' }),
+      el('button', {
+        className: 'btn btn-primary',
+        id: 'join-btn',
+        onClick: handleJoinClick,
+      }, 'Connect'),
+    );
 
     const screen = el('div', { className: 'join-screen' },
       el('div', { className: 'join-logo' }, '\uD83C\uDFAC'),
       el('div', { className: 'join-title' }, 'ProductionAIO'),
       el('div', { className: 'join-subtitle' }, 'Remote Operator'),
-      el('div', { className: 'join-form' },
-        el('label', null, 'Join Code'),
-        el('input', {
-          type: 'text',
-          id: 'join-code',
-          placeholder: 'XXXX-YYYY',
-          value: preCode,
-          maxLength: '9',
-          autocomplete: 'off',
-          autocapitalize: 'characters',
-        }),
-        el('label', null, 'Your Name'),
-        el('input', {
-          type: 'text',
-          id: 'join-name',
-          className: 'name-input',
-          placeholder: 'Operator name',
-          value: savedName,
-          autocomplete: 'name',
-        }),
-        el('div', { className: 'join-error', id: 'join-error' }),
-        el('button', {
-          className: 'btn btn-primary',
-          id: 'join-btn',
-          onClick: handleJoinClick,
-        }, 'Connect'),
-      ),
+      el('div', { className: 'join-form' }, ...formChildren),
     );
 
     // Auto-format join code input
@@ -620,7 +659,7 @@
       const input = $('#join-code');
       if (input) {
         input.addEventListener('input', formatJoinCode);
-        input.focus();
+        if (!savedPersistentId) input.focus();
       }
     }, 50);
 
