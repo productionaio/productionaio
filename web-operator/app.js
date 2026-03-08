@@ -18,7 +18,7 @@
 
   // ─── State ──────────────────────────────────────────────────
   const state = {
-    view: 'join',           // 'join' | 'connecting' | 'control' | 'error'
+    view: 'join',           // 'join' | 'connecting' | 'control' | 'error' | 'reconnecting'
     ws: null,
     operatorId: null,
     bridgeId: null,
@@ -48,6 +48,13 @@
     pingInterval: null,
     pendingRequests: new Map(),
     requestCounter: 0,
+
+    // Reconnect
+    reconnectTimer: null,
+    reconnectAttempt: 0,
+    reconnectMaxAttempts: 10,
+    lastOperatorName: '',
+    intentionalDisconnect: false,
 
     // UI
     collapsedSections: {},
@@ -97,7 +104,11 @@
       state.ws.close();
       state.ws = null;
     }
-    state.view = 'connecting';
+    state.intentionalDisconnect = false;
+    state.lastOperatorName = operatorName || state.lastOperatorName || 'Web Operator';
+    if (state.view !== 'reconnecting') {
+      state.view = 'connecting';
+    }
     render();
 
     const ws = new WebSocket(RELAY_URL);
@@ -106,7 +117,7 @@
     ws.onopen = () => {
       const joinMsg = {
         type: 'join',
-        name: operatorName.trim() || 'Web Operator',
+        name: (operatorName || state.lastOperatorName).trim() || 'Web Operator',
       };
       if (persistentId) {
         joinMsg.persistentId = persistentId;
@@ -123,7 +134,10 @@
     };
 
     ws.onerror = () => {
-      showToast('Connection error', 'error');
+      // Only show toast if not in auto-reconnect cycle
+      if (state.reconnectAttempt === 0) {
+        showToast('Connection error', 'error');
+      }
     };
 
     ws.onclose = (evt) => {
@@ -131,18 +145,59 @@
       state.pingInterval = null;
       state.ws = null;
 
-      if (state.view === 'control') {
-        showToast('Disconnected from bridge', 'error');
+      if (state.intentionalDisconnect) {
+        // User clicked disconnect — go to join
         state.view = 'join';
         render();
-      } else if (state.view === 'connecting') {
+        return;
+      }
+
+      // Auto-reconnect if we were in control view or reconnecting
+      const persistId = localStorage.getItem('paio-persistent-id');
+      if ((state.view === 'control' || state.view === 'reconnecting') && persistId) {
+        attemptReconnect(persistId);
+      } else if (state.view === 'connecting' || state.view === 'reconnecting') {
+        // Failed during initial connect or reconnect with no persistent ID
+        if (persistId && state.reconnectAttempt < state.reconnectMaxAttempts) {
+          attemptReconnect(persistId);
+        } else {
+          state.reconnectAttempt = 0;
+          state.view = 'join';
+          render();
+        }
+      } else {
         state.view = 'join';
         render();
       }
     };
   }
 
+  function attemptReconnect(persistentId) {
+    state.reconnectAttempt++;
+    if (state.reconnectAttempt > state.reconnectMaxAttempts) {
+      showToast('Could not reconnect — too many attempts', 'error');
+      state.reconnectAttempt = 0;
+      state.view = 'join';
+      render();
+      return;
+    }
+
+    // Exponential backoff: 1s, 2s, 4s, 8s... capped at 15s
+    const delay = Math.min(1000 * Math.pow(2, state.reconnectAttempt - 1), 15000);
+    state.view = 'reconnecting';
+    render();
+
+    clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = setTimeout(() => {
+      if (state.intentionalDisconnect) return;
+      connect(null, state.lastOperatorName, persistentId);
+    }, delay);
+  }
+
   function disconnect() {
+    state.intentionalDisconnect = true;
+    clearTimeout(state.reconnectTimer);
+    state.reconnectAttempt = 0;
     if (state.ws) {
       state.ws.close();
       state.ws = null;
@@ -188,6 +243,7 @@
         state.metadata = msg.metadata || {};
         state.hasProject = msg.hasProject || false;
         state.view = 'control';
+        state.reconnectAttempt = 0; // Reset on successful connect
 
         // Save persistent ID for reconnection
         if (msg.persistentId) {
@@ -205,7 +261,11 @@
         queryInitialState();
 
         render();
-        showToast(`Connected to ${state.bridgeName}`, 'success');
+        if (state.reconnectAttempt === 0) {
+          showToast(`Connected to ${state.bridgeName}`, 'success');
+        } else {
+          showToast(`Reconnected to ${state.bridgeName}`, 'success');
+        }
         break;
 
       case 'response': {
@@ -242,8 +302,12 @@
         if (msg.persistentId) {
           localStorage.setItem('paio-persistent-id', msg.persistentId);
         }
-        showToast('Bridge went offline', 'error');
-        disconnect();
+        showToast('Bridge went offline — reconnecting...', 'error');
+        // Don't fully disconnect — let onclose handler trigger auto-reconnect
+        clearInterval(state.pingInterval);
+        state.pingInterval = null;
+        state.pendingRequests.clear();
+        // ws will close naturally, triggering onclose → attemptReconnect
         break;
 
       case 'error':
@@ -583,6 +647,9 @@
       case 'connecting':
         container.appendChild(renderConnectingScreen());
         break;
+      case 'reconnecting':
+        container.appendChild(renderReconnectingScreen());
+        break;
       case 'control':
         container.appendChild(renderHeader());
         container.appendChild(renderControlSurface());
@@ -700,6 +767,32 @@
         className: 'btn btn-ghost',
         style: { marginTop: '16px', width: '140px' },
         onClick: disconnect,
+      }, 'Cancel'),
+    );
+  }
+
+  function renderReconnectingScreen() {
+    const delay = Math.min(1000 * Math.pow(2, state.reconnectAttempt - 1), 15000);
+    const delaySec = Math.round(delay / 1000);
+    return el('div', { className: 'join-screen' },
+      el('div', { className: 'join-spinner' }),
+      el('div', { className: 'join-title', style: { marginTop: '16px' } }, 'Reconnecting...'),
+      el('div', { className: 'join-subtitle' },
+        `Attempt ${state.reconnectAttempt}/${state.reconnectMaxAttempts} — retrying in ${delaySec}s`
+      ),
+      el('div', { className: 'join-subtitle', style: { marginTop: '8px', opacity: 0.6 } },
+        state.bridgeName ? `to ${state.bridgeName}` : ''
+      ),
+      el('button', {
+        className: 'btn btn-ghost',
+        style: { marginTop: '16px', width: '140px' },
+        onClick: () => {
+          clearTimeout(state.reconnectTimer);
+          state.reconnectAttempt = 0;
+          state.intentionalDisconnect = true;
+          state.view = 'join';
+          render();
+        },
       }, 'Cancel'),
     );
   }
