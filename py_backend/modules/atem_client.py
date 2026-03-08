@@ -361,6 +361,18 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
                     print(f"  ⚠️  ATEM: Could not set transition style: {e}")
             print(f"  🎨 ATEM: {atem_id} Transition style ME{me} -> {style}")
 
+        elif command_type == "ftb":
+            if isinstance(switcher, AtemSimulator):
+                with switcher._lock:
+                    st = switcher._ensure_me(me)
+                    st.history.append(("ftb", {"me": me}))
+            else:
+                try:
+                    switcher.execFadeToBlackME(me)
+                except Exception as e:
+                    print(f"  ⚠️  ATEM: FTB fallback — execFadeToBlackME failed: {e}")
+            print(f"  ⬛ ATEM: {atem_id} FTB on ME{me}")
+
         else:
             print(f"  ⚠️  ATEM: Unknown command type '{command_type}'")
             return False

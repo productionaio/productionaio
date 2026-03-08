@@ -30,6 +30,7 @@
     atemInputs: 8,
     atemProgram: null,
     atemPreview: null,
+    transitionStyle: 'mix',
 
     // PTZ
     cameras: [],
@@ -435,7 +436,27 @@
       atem_id: 'atem1',
       command: 'auto',
       me: 0,
+      style: state.transitionStyle,
     });
+  }
+
+  function atemFTB() {
+    sendCommand('ATEM_COMMAND', {
+      atem_id: 'atem1',
+      command: 'ftb',
+      me: 0,
+    });
+  }
+
+  function atemSetTransitionStyle(style) {
+    state.transitionStyle = style;
+    sendCommand('ATEM_COMMAND', {
+      atem_id: 'atem1',
+      command: 'set_transition_style',
+      me: 0,
+      style: style,
+    });
+    renderTransitionButtons();
   }
 
   // ─── PTZ Actions ───────────────────────────────────────────
@@ -893,10 +914,30 @@
     const transRow = el('div', { className: 'atem-transition-row' });
     transRow.appendChild(el('button', { className: 'atem-cut-btn', onClick: atemCut }, 'CUT'));
     transRow.appendChild(el('button', { className: 'atem-auto-btn', onClick: atemAuto }, 'AUTO'));
+    transRow.appendChild(el('button', { className: 'atem-ftb-btn', onClick: atemFTB }, 'FTB'));
     body.appendChild(transRow);
+
+    // Transition style buttons
+    const styleRow = el('div', { className: 'atem-style-row', id: 'atem-style-row' });
+    ['mix', 'dip', 'wipe'].forEach(style => {
+      styleRow.appendChild(el('button', {
+        className: `atem-style-btn ${state.transitionStyle === style ? 'active' : ''}`,
+        'data-style': style,
+        onClick: () => atemSetTransitionStyle(style),
+      }, style.charAt(0).toUpperCase() + style.slice(1)));
+    });
+    body.appendChild(styleRow);
 
     section.appendChild(body);
     return section;
+  }
+
+  function renderTransitionButtons() {
+    const row = $('#atem-style-row');
+    if (!row) return;
+    row.querySelectorAll('.atem-style-btn').forEach(btn => {
+      btn.className = `atem-style-btn ${btn.dataset.style === state.transitionStyle ? 'active' : ''}`;
+    });
   }
 
   function renderAtemButtons() {
@@ -1158,10 +1199,85 @@
   // ─── Init ──────────────────────────────────────────────────
   render();
 
-  // Handle Enter key on join screen
+  // ─── Keyboard Shortcuts ──────────────────────────────────
+  const ptzKeysHeld = new Set();
+
   document.addEventListener('keydown', (e) => {
+    // Join screen: Enter to connect
     if (e.key === 'Enter' && state.view === 'join') {
       handleJoinClick();
+      return;
+    }
+
+    // Control view shortcuts
+    if (state.view !== 'control') return;
+
+    // Skip when typing in inputs
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+    const meta = state.metadata;
+    const hasAtem = !!meta.atem_ip;
+    const hasCameras = state.cameras.length > 0;
+
+    // 1-8: Set preview (Shift+1-8: set program)
+    if (hasAtem && e.key >= '1' && e.key <= '8' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      const num = parseInt(e.key);
+      if (e.shiftKey) {
+        atemSetProgram(num);
+      } else {
+        atemSetPreview(num);
+      }
+      return;
+    }
+
+    // Space: CUT
+    if (e.key === ' ' && hasAtem && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      atemCut();
+      return;
+    }
+
+    // Enter: AUTO
+    if (e.key === 'Enter' && hasAtem && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      atemAuto();
+      return;
+    }
+
+    // F: Fade to Black
+    if ((e.key === 'f' || e.key === 'F') && hasAtem && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      atemFTB();
+      return;
+    }
+
+    // Arrow keys: PTZ pan/tilt
+    if (hasCameras && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      const arrowMap = {
+        'ArrowLeft': 'left',
+        'ArrowRight': 'right',
+        'ArrowUp': 'up',
+        'ArrowDown': 'down',
+      };
+      const direction = arrowMap[e.key];
+      if (direction) {
+        e.preventDefault();
+        if (!ptzKeysHeld.has(e.key)) {
+          ptzKeysHeld.add(e.key);
+          ptzMove(direction, 5);
+        }
+      }
+    }
+  });
+
+  document.addEventListener('keyup', (e) => {
+    if (ptzKeysHeld.has(e.key)) {
+      ptzKeysHeld.delete(e.key);
+      if (ptzKeysHeld.size === 0) {
+        ptzStop();
+      }
     }
   });
 })();

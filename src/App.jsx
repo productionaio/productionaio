@@ -26,27 +26,9 @@ function App() {
     const [updateAvailable, setUpdateAvailable] = React.useState(null); // { version }
     const [mixerState, setMixerState] = React.useState(null); // { channels, dcas, buses, main, mix_bus, connected }
 
-    // ─── Panel Layout (draggable, collapsible, persistent) ───────────
-    const DEFAULT_LAYOUT = {
-        leftColumn: ['multiview', 'ptz'],
-        rightColumn: ['atem', 'scenes', 'mixer', 'telemetry'],
-        collapsed: {},
-        splitPercent: 72,
-    };
-
-    const [panelLayout, setPanelLayout] = React.useState(() => {
-        try {
-            const saved = localStorage.getItem('paio-panel-layout');
-            if (saved) {
-                const parsed = JSON.parse(saved);
-                // Migration: ensure all panel IDs exist
-                const ALL = ['multiview','ptz','atem','scenes','mixer','telemetry'];
-                const existing = new Set([...(parsed.leftColumn || []), ...(parsed.rightColumn || [])]);
-                ALL.forEach(id => { if (!existing.has(id)) (parsed.rightColumn || []).push(id); });
-                return { ...DEFAULT_LAYOUT, ...parsed };
-            }
-        } catch (e) {}
-        return DEFAULT_LAYOUT;
+    // ─── Workspace Tab (persistent) ───────────────────────────────────
+    const [activeTab, setActiveTab] = React.useState(() => {
+        return localStorage.getItem('paio-active-tab') || 'ptz';
     });
 
     // View state machine
@@ -675,9 +657,10 @@ function App() {
         };
 
         poll(); // initial
-        const interval = setInterval(poll, POLL.ATEM);
+        const rate = connectionMode === MODE.RELAY ? POLL.ATEM_RELAY : POLL.ATEM;
+        const interval = setInterval(poll, rate);
         return () => clearInterval(interval);
-    }, [connectedChurch?.atem_ip, connectedChurch?.atem_id]);
+    }, [connectedChurch?.atem_ip, connectedChurch?.atem_id, connectionMode]);
 
 
     // Device ping monitoring
@@ -773,69 +756,11 @@ function App() {
         return () => clearInterval(interval);
     }, [connectedChurch?.mixer_ip]);
 
-    // Persist panel layout to localStorage
+    // Persist active tab to localStorage
     React.useEffect(() => {
-        try { localStorage.setItem('paio-panel-layout', JSON.stringify(panelLayout)); }
+        try { localStorage.setItem('paio-active-tab', activeTab); }
         catch (e) {}
-    }, [panelLayout]);
-
-    // Panel drag-and-drop handlers
-    const handlePanelDrop = (draggedId, targetId, position) => {
-        setPanelLayout(prev => {
-            const next = {
-                ...prev,
-                leftColumn: [...prev.leftColumn],
-                rightColumn: [...prev.rightColumn],
-            };
-            // Remove dragged panel from its current column
-            next.leftColumn = next.leftColumn.filter(id => id !== draggedId);
-            next.rightColumn = next.rightColumn.filter(id => id !== draggedId);
-            // Find which column the target is in and insert
-            const targetInLeft = next.leftColumn.indexOf(targetId);
-            const targetInRight = next.rightColumn.indexOf(targetId);
-            if (targetInLeft !== -1) {
-                const idx = position === 'above' ? targetInLeft : targetInLeft + 1;
-                next.leftColumn.splice(idx, 0, draggedId);
-            } else if (targetInRight !== -1) {
-                const idx = position === 'above' ? targetInRight : targetInRight + 1;
-                next.rightColumn.splice(idx, 0, draggedId);
-            }
-            return next;
-        });
-    };
-
-    const handleColumnDrop = (columnSide, e) => {
-        e.preventDefault();
-        const draggedId = e.dataTransfer.getData('text/plain');
-        if (!draggedId) return;
-        setPanelLayout(prev => {
-            const next = {
-                ...prev,
-                leftColumn: [...prev.leftColumn.filter(id => id !== draggedId)],
-                rightColumn: [...prev.rightColumn.filter(id => id !== draggedId)],
-            };
-            if (columnSide === 'left') {
-                next.leftColumn.push(draggedId);
-            } else {
-                next.rightColumn.push(draggedId);
-            }
-            return next;
-        });
-    };
-
-    const handleToggleCollapse = (panelId) => {
-        setPanelLayout(prev => ({
-            ...prev,
-            collapsed: {
-                ...prev.collapsed,
-                [panelId]: !prev.collapsed[panelId],
-            },
-        }));
-    };
-
-    const handleColumnResize = (newPercent) => {
-        setPanelLayout(prev => ({ ...prev, splitPercent: newPercent }));
-    };
+    }, [activeTab]);
 
     // Keyboard Shortcuts
     React.useEffect(() => {
@@ -897,6 +822,14 @@ function App() {
                 e.preventDefault();
                 handleATEMCommand(connectedChurch.atem_id || 'atem1', {
                     command: 'auto', me: 0, flip_flop: true
+                });
+            }
+
+            // F: Fade to Black
+            if ((e.key === 'f' || e.key === 'F') && connectedChurch?.atem_ip && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                handleATEMCommand(connectedChurch.atem_id || 'atem1', {
+                    command: 'ftb', me: 0
                 });
             }
 
@@ -1561,15 +1494,6 @@ function App() {
                                     </svg>
                                 </button>
                             )}
-                            {/* Reset Layout */}
-                            <button className="btn-header-action" onClick={() => setPanelLayout(DEFAULT_LAYOUT)} title="Reset panel layout">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <rect x="3" y="3" width="7" height="7" />
-                                    <rect x="14" y="3" width="7" height="7" />
-                                    <rect x="14" y="14" width="7" height="7" />
-                                    <rect x="3" y="14" width="7" height="7" />
-                                </svg>
-                            </button>
                             {/* Disconnect */}
                             <button className="btn-disconnect" onClick={handleDisconnect}>Disconnect</button>
                         </>
@@ -1593,242 +1517,214 @@ function App() {
                         <button className="btn-resume-inline" onClick={() => setLocalControlDisabled(false)}>Resume</button>
                     </div>
                 )}
-                {/* ─── Panel Registry ─────────────────────────────── */}
-                {(() => {
-                    const panelRegistry = {
-                        multiview: {
-                            title: 'Multiview',
-                            visible: true,
-                            content: (
-                                <div className="multiview-single">
-                                    <div className="mv-feed mv-feed-full">
-                                        {connectedChurch ? (
-                                            <VideoPlayer streamUrl={`decklink://multiview`} label="ATEM Multiview" cameraId="decklink-multiview" />
-                                        ) : (
-                                            <div className="mv-placeholder"><div className="mv-icon">NO SIGNAL</div></div>
-                                        )}
-                                    </div>
+                {/* ─── Stacked Workspace ────────────────────────── */}
+                <div className={`workspace-stack ${localControlDisabled ? 'controls-disabled' : ''}`}>
+                    {/* Zone 1: Multiview */}
+                    {connectedChurch && (
+                        <div className="workspace-zone zone-multiview">
+                            <div className="multiview-single">
+                                <div className="mv-feed mv-feed-full">
+                                    <VideoPlayer streamUrl={`decklink://multiview`} label="ATEM Multiview" cameraId="decklink-multiview" />
                                 </div>
-                            ),
-                        },
-                        ptz: {
-                            title: 'PTZ Control',
-                            visible: !!(connectedChurch && cameras.length > 0),
-                            content: (
-                                <div className="ptz-tabbed">
-                                    <div className="ptz-tabs">
-                                        {cameras.map((camera) => (
-                                            <button
-                                                key={camera.id}
-                                                className={`ptz-tab ${selectedCamera === camera.id ? 'active' : ''}`}
-                                                onClick={() => setSelectedCamera(camera.id)}
-                                                type="button"
-                                            >
-                                                {camera.id}
-                                            </button>
-                                        ))}
-                                    </div>
-                                    {(() => {
-                                        const cam = cameras.find(c => c.id === selectedCamera);
-                                        if (!cam) return null;
-                                        return (
-                                            <div className="ptz-active-control">
-                                                <PTZJoystick
-                                                    cameraId={cam.id}
-                                                    onMove={(moveData) => handlePTZMove(cam.id, moveData)}
-                                                    onStop={() => handlePTZStop(cam.id)}
-                                                    speedMultiplier={ptzSpeed}
-                                                />
-                                                <div className="ptz-right-controls">
-                                                    <PTZPresets
-                                                        cameraId={cam.id}
-                                                        onRecall={handlePTZRecallPreset}
-                                                        onStore={handlePTZStorePreset}
-                                                        presetLabels={presetLabels}
-                                                        onPresetLabelsChange={handlePresetLabelsChange}
-                                                    />
-                                                    <div className="ptz-speed-control">
-                                                        <label>Speed</label>
-                                                        <input
-                                                            type="range"
-                                                            min="0.25"
-                                                            max="2"
-                                                            step="0.25"
-                                                            value={ptzSpeed}
-                                                            onChange={(e) => handlePtzSpeedChange(parseFloat(e.target.value))}
-                                                            className="ptz-speed-slider"
-                                                        />
-                                                        <span className="ptz-speed-value">{ptzSpeed}x</span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        );
-                                    })()}
-                                </div>
-                            ),
-                        },
-                        atem: {
-                            title: 'ATEM Switcher',
-                            visible: !!(connectedChurch && connectedChurch.atem_ip),
-                            content: (
-                                <ATEMControl
-                                    atemId={connectedChurch?.atem_id || 'atem1'}
-                                    connected={true}
-                                    onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
-                                    sourceMap={sourceMap}
-                                    atemState={atemState}
-                                    sourceLabels={sourceLabels}
-                                    onSourceLabelsChange={handleSourceLabelsChange}
-                                />
-                            ),
-                        },
-                        scenes: {
-                            title: 'Scene Recall',
-                            visible: true,
-                            content: connectedChurch ? (
-                                <SceneRecall onRecall={handleRecallScene} onStore={handleStoreScene} storedSceneIds={storedSceneIds} sceneLoading={sceneLoading} sceneNames={sceneNames} onSceneNamesChange={handleSceneNamesChange} />
-                            ) : (
-                                <div className="empty-state">
-                                    <div className="empty-title">Scenes unavailable</div>
-                                    <div className="empty-subtitle">Connect to store and recall scenes.</div>
-                                </div>
-                            ),
-                        },
-                        mixer: {
-                            title: 'Audio Mixer',
-                            visible: !!(connectedChurch?.mixer_ip),
-                            content: (
-                                <MixerControl
-                                    mixerState={mixerState}
-                                    connected={!!mixerState}
-                                    onCommand={handleMixerCommand}
-                                    mixBus={connectedChurch?.mixer_bus || null}
-                                    showMainMix={connectedChurch?.mixer_show_main !== false}
-                                />
-                            ),
-                        },
-                        telemetry: {
-                            title: 'Devices',
-                            visible: !!connectedChurch,
-                            content: (
-                                <>
-                                    <div className="telemetry-grid">
-                                        {Object.entries(deviceStatus.atem || {}).map(([id, s]) => {
-                                            const ping = devicePings.atem;
-                                            return (
-                                                <div key={id} className={`telemetry-card device-${s.status}`}>
-                                                    <div className="telemetry-card-header">
-                                                        <span className={`telemetry-dot status-${s.status}`}>{'\u25CF'}</span>
-                                                        <span className="telemetry-name">ATEM</span>
-                                                    </div>
-                                                    <div className="telemetry-card-body">
-                                                        <span className="telemetry-status">{s.status}</span>
-                                                        {ping && (
-                                                            <span className={`telemetry-ping ${!ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok'}`}>
-                                                                {ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    {ping?.ip && <div className="telemetry-ip">{ping.ip}</div>}
-                                                </div>
-                                            );
-                                        })}
-                                        {Object.entries(deviceStatus.cameras || {}).map(([id, s]) => {
-                                            const ping = devicePings[id];
-                                            return (
-                                                <div key={id} className={`telemetry-card device-${s.status}`}>
-                                                    <div className="telemetry-card-header">
-                                                        <span className={`telemetry-dot status-${s.status}`}>{'\u25CF'}</span>
-                                                        <span className="telemetry-name">{id}</span>
-                                                    </div>
-                                                    <div className="telemetry-card-body">
-                                                        <span className="telemetry-status">{s.status}</span>
-                                                        {ping && (
-                                                            <span className={`telemetry-ping ${!ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok'}`}>
-                                                                {ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    {ping?.ip && <div className="telemetry-ip">{ping.ip}</div>}
-                                                </div>
-                                            );
-                                        })}
-                                        {connectedChurch?.mixer_ip && (
-                                            <div className={`telemetry-card device-${mixerState ? 'connected' : 'disconnected'}`}>
-                                                <div className="telemetry-card-header">
-                                                    <span className={`telemetry-dot status-${mixerState ? 'connected' : 'disconnected'}`}>{'\u25CF'}</span>
-                                                    <span className="telemetry-name">Mixer</span>
-                                                </div>
-                                                <div className="telemetry-card-body">
-                                                    <span className="telemetry-status">{mixerState ? 'connected' : 'disconnected'}</span>
-                                                </div>
-                                                <div className="telemetry-ip">{connectedChurch.mixer_ip}</div>
-                                            </div>
-                                        )}
-                                        {connectionMode === MODE.RELAY && (
-                                            <div className={`telemetry-card device-connected`}>
-                                                <div className="telemetry-card-header">
-                                                    <span className="telemetry-dot status-connected">{'\u25CF'}</span>
-                                                    <span className="telemetry-name">Relay</span>
-                                                </div>
-                                                <div className="telemetry-card-body">
-                                                    <span className="telemetry-status">connected</span>
-                                                    {relayLatency && (
-                                                        <span className={`telemetry-ping ${relayLatency.latency_ms > 300 ? 'ping-lost' : relayLatency.latency_ms > 100 ? 'ping-high' : 'ping-ok'}`}>
-                                                            {relayLatency.latency_ms}ms
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <div className="telemetry-ip">bridge.productionaio.com</div>
-                                            </div>
-                                        )}
-                                    </div>
-                                    <div className="telemetry-footer">
-                                        <span className="telemetry-status-text">{status}</span>
-                                    </div>
-                                </>
-                            ),
-                        },
-                    };
+                            </div>
+                        </div>
+                    )}
 
-                    const renderColumn = (panelIds, columnSide) => {
-                        const visible = panelIds.filter(id => panelRegistry[id]?.visible);
-                        return (
-                            <div
-                                className={`${columnSide}-panel panel-column`}
-                                onDragOver={e => e.preventDefault()}
-                                onDrop={e => handleColumnDrop(columnSide, e)}
-                            >
-                                {visible.map(id => (
-                                    <PanelWrapper
-                                        key={id}
-                                        panelId={id}
-                                        title={panelRegistry[id].title}
-                                        collapsed={!!panelLayout.collapsed[id]}
-                                        onToggleCollapse={handleToggleCollapse}
-                                        onDrop={handlePanelDrop}
-                                    >
-                                        {panelRegistry[id].content}
-                                    </PanelWrapper>
-                                ))}
-                                {visible.length === 0 && (
-                                    <div className="panel-column-empty">Drop panels here</div>
+                    {/* Zone 2: ATEM Switcher (always visible when connected) */}
+                    {connectedChurch?.atem_ip && (
+                        <div className="workspace-zone zone-atem">
+                            <ATEMControl
+                                atemId={connectedChurch?.atem_id || 'atem1'}
+                                connected={true}
+                                onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
+                                sourceMap={sourceMap}
+                                atemState={atemState}
+                                sourceLabels={sourceLabels}
+                                onSourceLabelsChange={handleSourceLabelsChange}
+                            />
+                        </div>
+                    )}
+
+                    {/* Zone 3: Tabbed control area */}
+                    {connectedChurch && (
+                        <div className="workspace-zone zone-tabs">
+                            <div className="workspace-tab-bar">
+                                {cameras.length > 0 && (
+                                    <button
+                                        className={`workspace-tab ${activeTab === 'ptz' ? 'active' : ''}`}
+                                        onClick={() => setActiveTab('ptz')}
+                                    >PTZ</button>
+                                )}
+                                {connectedChurch.mixer_ip && (
+                                    <button
+                                        className={`workspace-tab ${activeTab === 'mixer' ? 'active' : ''}`}
+                                        onClick={() => setActiveTab('mixer')}
+                                    >Mixer</button>
+                                )}
+                                <button
+                                    className={`workspace-tab ${activeTab === 'scenes' ? 'active' : ''}`}
+                                    onClick={() => setActiveTab('scenes')}
+                                >Scenes</button>
+                                <button
+                                    className={`workspace-tab ${activeTab === 'devices' ? 'active' : ''}`}
+                                    onClick={() => setActiveTab('devices')}
+                                >Devices</button>
+                            </div>
+
+                            <div className="workspace-tab-content">
+                                {/* PTZ Tab */}
+                                {activeTab === 'ptz' && cameras.length > 0 && (
+                                    <div className="ptz-tabbed">
+                                        <div className="ptz-tabs">
+                                            {cameras.map((camera) => (
+                                                <button
+                                                    key={camera.id}
+                                                    className={`ptz-tab ${selectedCamera === camera.id ? 'active' : ''}`}
+                                                    onClick={() => setSelectedCamera(camera.id)}
+                                                    type="button"
+                                                >
+                                                    {camera.id}
+                                                </button>
+                                            ))}
+                                        </div>
+                                        {(() => {
+                                            const cam = cameras.find(c => c.id === selectedCamera);
+                                            if (!cam) return null;
+                                            return (
+                                                <div className="ptz-active-control">
+                                                    <PTZJoystick
+                                                        cameraId={cam.id}
+                                                        onMove={(moveData) => handlePTZMove(cam.id, moveData)}
+                                                        onStop={() => handlePTZStop(cam.id)}
+                                                        speedMultiplier={ptzSpeed}
+                                                    />
+                                                    <div className="ptz-right-controls">
+                                                        <PTZPresets
+                                                            cameraId={cam.id}
+                                                            onRecall={handlePTZRecallPreset}
+                                                            onStore={handlePTZStorePreset}
+                                                            presetLabels={presetLabels}
+                                                            onPresetLabelsChange={handlePresetLabelsChange}
+                                                        />
+                                                        <div className="ptz-speed-control">
+                                                            <label>Speed</label>
+                                                            <input
+                                                                type="range"
+                                                                min="0.25"
+                                                                max="2"
+                                                                step="0.25"
+                                                                value={ptzSpeed}
+                                                                onChange={(e) => handlePtzSpeedChange(parseFloat(e.target.value))}
+                                                                className="ptz-speed-slider"
+                                                            />
+                                                            <span className="ptz-speed-value">{ptzSpeed}x</span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })()}
+                                    </div>
+                                )}
+
+                                {/* Mixer Tab */}
+                                {activeTab === 'mixer' && connectedChurch.mixer_ip && (
+                                    <MixerControl
+                                        mixerState={mixerState}
+                                        connected={!!mixerState}
+                                        onCommand={handleMixerCommand}
+                                        mixBus={connectedChurch?.mixer_bus || null}
+                                        showMainMix={connectedChurch?.mixer_show_main !== false}
+                                    />
+                                )}
+
+                                {/* Scenes Tab */}
+                                {activeTab === 'scenes' && (
+                                    <SceneRecall onRecall={handleRecallScene} onStore={handleStoreScene} storedSceneIds={storedSceneIds} sceneLoading={sceneLoading} sceneNames={sceneNames} onSceneNamesChange={handleSceneNamesChange} />
+                                )}
+
+                                {/* Devices Tab */}
+                                {activeTab === 'devices' && (
+                                    <>
+                                        <div className="telemetry-grid">
+                                            {Object.entries(deviceStatus.atem || {}).map(([id, s]) => {
+                                                const ping = devicePings.atem;
+                                                return (
+                                                    <div key={id} className={`telemetry-card device-${s.status}`}>
+                                                        <div className="telemetry-card-header">
+                                                            <span className={`telemetry-dot status-${s.status}`}>{'\u25CF'}</span>
+                                                            <span className="telemetry-name">ATEM</span>
+                                                        </div>
+                                                        <div className="telemetry-card-body">
+                                                            <span className="telemetry-status">{s.status}</span>
+                                                            {ping && (
+                                                                <span className={`telemetry-ping ${!ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok'}`}>
+                                                                    {ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        {ping?.ip && <div className="telemetry-ip">{ping.ip}</div>}
+                                                    </div>
+                                                );
+                                            })}
+                                            {Object.entries(deviceStatus.cameras || {}).map(([id, s]) => {
+                                                const ping = devicePings[id];
+                                                return (
+                                                    <div key={id} className={`telemetry-card device-${s.status}`}>
+                                                        <div className="telemetry-card-header">
+                                                            <span className={`telemetry-dot status-${s.status}`}>{'\u25CF'}</span>
+                                                            <span className="telemetry-name">{id}</span>
+                                                        </div>
+                                                        <div className="telemetry-card-body">
+                                                            <span className="telemetry-status">{s.status}</span>
+                                                            {ping && (
+                                                                <span className={`telemetry-ping ${!ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok'}`}>
+                                                                    {ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        {ping?.ip && <div className="telemetry-ip">{ping.ip}</div>}
+                                                    </div>
+                                                );
+                                            })}
+                                            {connectedChurch?.mixer_ip && (
+                                                <div className={`telemetry-card device-${mixerState ? 'connected' : 'disconnected'}`}>
+                                                    <div className="telemetry-card-header">
+                                                        <span className={`telemetry-dot status-${mixerState ? 'connected' : 'disconnected'}`}>{'\u25CF'}</span>
+                                                        <span className="telemetry-name">Mixer</span>
+                                                    </div>
+                                                    <div className="telemetry-card-body">
+                                                        <span className="telemetry-status">{mixerState ? 'connected' : 'disconnected'}</span>
+                                                    </div>
+                                                    <div className="telemetry-ip">{connectedChurch.mixer_ip}</div>
+                                                </div>
+                                            )}
+                                            {connectionMode === MODE.RELAY && (
+                                                <div className={`telemetry-card device-connected`}>
+                                                    <div className="telemetry-card-header">
+                                                        <span className="telemetry-dot status-connected">{'\u25CF'}</span>
+                                                        <span className="telemetry-name">Relay</span>
+                                                    </div>
+                                                    <div className="telemetry-card-body">
+                                                        <span className="telemetry-status">connected</span>
+                                                        {relayLatency && (
+                                                            <span className={`telemetry-ping ${relayLatency.latency_ms > 300 ? 'ping-lost' : relayLatency.latency_ms > 100 ? 'ping-high' : 'ping-ok'}`}>
+                                                                {relayLatency.latency_ms}ms
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="telemetry-ip">bridge.productionaio.com</div>
+                                                </div>
+                                            )}
+                                        </div>
+                                        <div className="telemetry-footer">
+                                            <span className="telemetry-status-text">{status}</span>
+                                        </div>
+                                    </>
                                 )}
                             </div>
-                        );
-                    };
-
-                    return (
-                        <div
-                            className={`main-control-panel ${localControlDisabled ? 'controls-disabled' : ''}`}
-                            style={{ gridTemplateColumns: `${panelLayout.splitPercent}% 6px 1fr` }}
-                        >
-                            {renderColumn(panelLayout.leftColumn, 'left')}
-                            <ColumnResizer onResize={handleColumnResize} />
-                            {renderColumn(panelLayout.rightColumn, 'right')}
                         </div>
-                    );
-                })()}
+                    )
+                }</div>
             </main>
             </>
             )}
@@ -1885,8 +1781,7 @@ function App() {
                     onFTB={() => {
                         if (!connectedChurch?.atem_ip) return;
                         handleATEMCommand(connectedChurch.atem_id || 'atem1', {
-                            command: 'auto', me: gamepadME, flip_flop: false,
-                            style: 'dip', rate: 30
+                            command: 'ftb', me: gamepadME
                         });
                     }}
                     onSetME={(me) => setGamepadME(me)}

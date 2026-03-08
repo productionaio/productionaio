@@ -60,6 +60,7 @@ const PAIO = {
     // ─── Polling Intervals (ms) ──────────────────────────────────
     POLL: {
         ATEM:          500,   // Fast tally sync — optimistic updates handle immediate feedback
+        ATEM_RELAY:   2000,   // Slower poll over relay to reduce bandwidth
         DEVICE_PING:  5000,
         BRIDGE:      10000,
         JOIN_CODE:    2000,
