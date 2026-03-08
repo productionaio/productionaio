@@ -269,13 +269,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   flex-direction: column;
 }
 
-.main-control-panel {
-  display: grid;
-  grid-template-columns: 1fr 400px;
-  gap: 8px;
-  height: 100%;
-  overflow: hidden;
-}
+/* workspace-stack handles layout now */
 
 .left-panel { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 .right-panel { display: flex; flex-direction: column; overflow: hidden; gap: 8px; }
@@ -1326,10 +1320,11 @@ select option { background: var(--void); color: var(--text); }
 
 .atem-transitions { display: flex; gap: 10px; align-items: stretch; }
 .atem-transition-left { flex: 1; display: flex; flex-direction: column; gap: 8px; }
-.atem-transition-controls { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.atem-transition-controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 
 .atem-btn-cut,
-.atem-btn-auto {
+.atem-btn-auto,
+.atem-btn-ftb {
   padding: 8px;
   border-radius: var(--radius);
   border: 1px solid var(--metal-border);
@@ -1344,6 +1339,7 @@ select option { background: var(--void); color: var(--text); }
 
 .atem-btn-cut:hover { border-color: rgba(255, 40, 40, 0.4); color: #ff4444; background: rgba(255, 40, 40, 0.06); }
 .atem-btn-auto:hover { border-color: var(--water-mid); color: var(--glow); background: var(--water-faint); }
+.atem-btn-ftb:hover { border-color: rgba(255, 180, 0, 0.4); color: #ffb400; background: rgba(255, 180, 0, 0.06); }
 
 .atem-transition-style { display: flex; gap: 3px; }
 
@@ -3384,136 +3380,97 @@ select option { background: var(--void); color: var(--text); }
   background: var(--void);
 }
 
-.main-control-panel {
-  display: grid;
-  /* grid-template-columns set via inline style: splitPercent% 6px 1fr */
-  gap: 0;
+/* ────────────────────── Workspace Stack Layout ────────────────── */
+
+.workspace-stack {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   overflow: hidden;
+  gap: 0;
 }
 
-
-/* ────────────────────── Panel Wrapper (draggable/collapsible) ─── */
-
-.panel-wrapper {
-  background: var(--card);
-  border: 1px solid var(--metal-border);
-  border-radius: var(--radius);
-  background-image: var(--metal);
-  display: flex;
-  flex-direction: column;
-  transition: border-color 0.12s, opacity 0.12s;
-}
-.panel-wrapper[data-panel-id="multiview"] {
-  flex: 1;
-  min-height: 200px;
-}
-.panel-collapsed { /* collapsed: header only */ }
-
-.panel-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  cursor: grab;
-  user-select: none;
-  border-bottom: 1px solid transparent;
-}
-.panel-header:active { cursor: grabbing; }
-.panel-wrapper:not(.panel-collapsed) .panel-header {
-  border-bottom-color: var(--metal-border);
+.workspace-zone {
+  flex-shrink: 0;
 }
 
-.panel-drag-handle {
-  color: var(--text-dim);
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-}
-.panel-drag-handle:hover { color: var(--text-muted); }
-
-.panel-title {
-  flex: 1;
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-}
-
-.panel-collapse-btn {
-  background: none;
-  border: none;
-  color: var(--text-dim);
-  cursor: pointer;
-  padding: 2px;
-  display: flex;
-  align-items: center;
-  border-radius: var(--radius);
-}
-.panel-collapse-btn:hover { color: var(--text-muted); background: rgba(255,255,255,0.04); }
-
-.panel-content {
-  padding: 10px;
-  min-height: 0;
+.zone-multiview {
+  flex: 1 1 0;
+  min-height: 120px;
   overflow: hidden;
 }
-.panel-wrapper[data-panel-id="multiview"] .panel-content {
-  flex: 1;
+
+.zone-atem {
+  border-top: 1px solid var(--metal-border);
+  border-bottom: 1px solid var(--metal-border);
+  padding: 8px 10px;
+  background: var(--card);
+  background-image: var(--metal);
+}
+
+.zone-tabs {
+  flex: 0 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  overflow: hidden;
 }
 
-/* Drag feedback */
-.panel-dragging {
-  opacity: 0.35;
-  border: 1px dashed var(--water) !important;
-}
-.panel-drop-above {
-  border-top: 2px solid var(--water) !important;
-}
-.panel-drop-below {
-  border-bottom: 2px solid var(--water) !important;
-}
-
-/* Empty column placeholder */
-.panel-column-empty {
-  flex: 1;
+.workspace-tab-bar {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px dashed var(--metal-border);
-  border-radius: var(--radius);
+  gap: 0;
+  border-bottom: 1px solid var(--metal-border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.workspace-tab {
+  flex: 1;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
   color: var(--text-dim);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.12em;
-  min-height: 80px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: color 0.12s, border-color 0.12s;
 }
 
-/* Column Resizer */
-.column-resizer {
-  width: 6px;
-  cursor: col-resize;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.workspace-tab:hover {
+  color: var(--text-muted);
+}
+
+.workspace-tab.active {
+  color: var(--glow);
+  border-bottom-color: var(--water);
+}
+
+.workspace-tab-content {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+}
+
+.workspace-stack.controls-disabled {
   position: relative;
-  z-index: 5;
 }
-.column-resizer:hover .column-resizer-grip,
-.column-resizer:active .column-resizer-grip {
-  background: var(--water);
-  height: 48px;
+.workspace-stack.controls-disabled::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(0,0,0,0.45);
+  pointer-events: all;
+  z-index: 50;
 }
-.column-resizer-grip {
-  width: 2px;
-  height: 32px;
-  background: var(--text-dim);
-  border-radius: 1px;
-  transition: background 0.12s, height 0.12s;
+.workspace-stack.controls-disabled .zone-multiview,
+.workspace-stack.controls-disabled .zone-tabs[data-tab="devices"] {
+  pointer-events: auto;
+  position: relative;
+  z-index: 51;
 }
 
 .loading-progress-container {
@@ -3670,27 +3627,7 @@ select option { background: var(--void); color: var(--text); }
   color: #fff;
 }
 
-/* ────────────────────── Controls Disabled Overlay ────────────────────── */
-
-.main-control-panel.controls-disabled {
-  position: relative;
-  pointer-events: none;
-}
-.main-control-panel.controls-disabled::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: rgba(5, 5, 8, 0.45);
-  z-index: 10;
-  border-radius: inherit;
-}
-/* Keep the video feed visible but dim the controls */
-.main-control-panel.controls-disabled .panel-wrapper[data-panel-id="multiview"] {
-  opacity: 0.7;
-}
-.main-control-panel.controls-disabled .panel-wrapper:not([data-panel-id="multiview"]):not([data-panel-id="telemetry"]) {
-  opacity: 0.4;
-}
+/* Controls disabled overlay handled by .workspace-stack.controls-disabled */
 
 /* ── Telemetry Panel ── */
 .telemetry-section {

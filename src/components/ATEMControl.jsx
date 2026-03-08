@@ -76,6 +76,12 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState, sourc
         }
     };
 
+    const handleFTB = () => {
+        if (onCommand) {
+            onCommand({ command: 'ftb', me });
+        }
+    };
+
     const handleRateChange = (seconds) => {
         const frames = Math.round(seconds * ATEM_FPS);
         const clamped = Math.max(MIN_RATE_FRAMES, Math.min(MAX_RATE_FRAMES, frames));
@@ -224,6 +230,7 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState, sourc
                     <div className="atem-transition-controls">
                         <button className="atem-btn-cut" onClick={handleCut}>CUT</button>
                         <button className="atem-btn-auto" onClick={handleAuto}>AUTO</button>
+                        <button className="atem-btn-ftb" onClick={handleFTB}>FTB</button>
                     </div>
                     <div className="atem-transition-style">
                         {TRANSITION_STYLES.map(s => (
