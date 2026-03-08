@@ -4125,3 +4125,30 @@ select option { background: var(--void); color: var(--text); }
   width: 14px;
   height: 14px;
 }
+
+/* ── Gamepad Indicator ── */
+.gamepad-indicator {
+  position: fixed;
+  bottom: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  background: var(--card);
+  border: 1px solid var(--water-mid);
+  border-radius: var(--radius);
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--glow);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  z-index: 100;
+  background-image: var(--metal);
+  box-shadow: var(--glow-shadow);
+  animation: gamepadFadeIn 0.3s ease;
+}
+@keyframes gamepadFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}

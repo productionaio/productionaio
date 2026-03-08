@@ -325,11 +325,36 @@ function App() {
     };
 
     const handleATEMCommand = (atemId, commandData) => {
+        // ── Optimistic UI update — show tally change instantly ──
+        setAtemState(prev => {
+            if (!prev?.mes) return prev;
+            const me = String(commandData.me ?? 0);
+            const meState = prev.mes[me];
+            if (!meState) return prev;
+
+            const next = { ...prev, mes: { ...prev.mes, [me]: { ...meState } } };
+            const cmd = commandData.command;
+            if (cmd === 'preview' && commandData.input != null) {
+                next.mes[me].preview = commandData.input;
+            } else if (cmd === 'program' && commandData.input != null) {
+                next.mes[me].program = commandData.input;
+            } else if (cmd === 'cut') {
+                // Cut swaps program ↔ preview
+                next.mes[me].program = meState.preview;
+                next.mes[me].preview = meState.program;
+            } else if (cmd === 'auto') {
+                // Auto transition moves preview → program
+                next.mes[me].program = meState.preview;
+                next.mes[me].preview = meState.program;
+            }
+            return next;
+        });
+
+        // Send to backend — poll confirms/corrects optimistic state
         handleCommand('ATEM_COMMAND', {
             atem_id: atemId,
             ...commandData
         }).then(() => {
-            // Immediately poll ATEM state so UI updates without waiting for next 2s interval
             handleCommand('QUERY_ATEM_STATE', { atem_id: atemId }).then(resp => {
                 if (resp?.status === 'ok' && resp.atem_state) {
                     setAtemState(resp.atem_state);
@@ -633,6 +658,8 @@ function App() {
     }, [cameras]);
 
     const ptzKeysHeld = React.useRef(new Set()); // Track held arrow keys for smooth PTZ
+    const [gamepadTransStyle, setGamepadTransStyle] = React.useState('mix'); // Tracked for gamepad cycling
+    const [gamepadME, setGamepadME] = React.useState(0); // Current M/E for gamepad
 
     // Poll ATEM state when connected
     React.useEffect(() => {
@@ -1823,6 +1850,95 @@ function App() {
                 isConnected={!!connectedChurch && currentView === VIEW.CONTROL}
                 onLaunchWizard={() => setShowWizard(true)}
             />
+            {/* Gamepad Controller — always mounted when in control view */}
+            {currentView === VIEW.CONTROL && connectedChurch && (
+                <GamepadController
+                    enabled={!isModalOpen && !showWizard}
+                    atemInputCount={connectedChurch?.atem_ip ? 8 : 0}
+                    currentPreview={atemState?.mes?.['0']?.preview}
+                    currentME={gamepadME}
+                    maxME={1}
+                    transitionStyles={['mix', 'dip', 'wipe']}
+                    currentTransitionStyle={gamepadTransStyle}
+                    cameras={cameras}
+                    selectedCamera={selectedCamera}
+                    mixerChannelCount={mixerState?.channels ? Object.keys(mixerState.channels).length : 0}
+                    onCut={() => {
+                        if (!connectedChurch?.atem_ip) return;
+                        handleATEMCommand(connectedChurch.atem_id || 'atem1', {
+                            command: 'cut', me: gamepadME, flip_flop: true
+                        });
+                    }}
+                    onAuto={() => {
+                        if (!connectedChurch?.atem_ip) return;
+                        handleATEMCommand(connectedChurch.atem_id || 'atem1', {
+                            command: 'auto', me: gamepadME, flip_flop: true, style: gamepadTransStyle
+                        });
+                    }}
+                    onSetPreview={(input) => {
+                        if (!connectedChurch?.atem_ip) return;
+                        handleATEMCommand(connectedChurch.atem_id || 'atem1', {
+                            command: 'preview', input, me: gamepadME
+                        });
+                    }}
+                    onSetTransitionStyle={(style) => setGamepadTransStyle(style)}
+                    onFTB={() => {
+                        if (!connectedChurch?.atem_ip) return;
+                        handleATEMCommand(connectedChurch.atem_id || 'atem1', {
+                            command: 'auto', me: gamepadME, flip_flop: false,
+                            style: 'dip', rate: 30
+                        });
+                    }}
+                    onSetME={(me) => setGamepadME(me)}
+                    onPTZMove={(moveData) => {
+                        if (selectedCamera) handlePTZMove(selectedCamera, moveData);
+                    }}
+                    onPTZStop={() => {
+                        if (selectedCamera) handlePTZStop(selectedCamera);
+                    }}
+                    onPTZZoom={(zoomDir) => {
+                        if (!selectedCamera) return;
+                        if (zoomDir === 'zoom_stop') {
+                            handlePTZMove(selectedCamera, { direction: 'stop' });
+                        } else {
+                            handlePTZMove(selectedCamera, { direction: zoomDir, speed: 4 });
+                        }
+                    }}
+                    onPTZHome={() => {
+                        if (selectedCamera) handlePTZRecallPreset(selectedCamera, 1);
+                    }}
+                    onCyclePTZCamera={() => {
+                        if (cameras.length === 0) return;
+                        const currentIdx = cameras.findIndex(c => c.id === selectedCamera);
+                        const nextIdx = (currentIdx + 1) % cameras.length;
+                        setSelectedCamera(cameras[nextIdx].id);
+                    }}
+                    onMixerFader={(channelIdx, delta) => {
+                        if (!mixerState?.channels) return;
+                        const keys = Object.keys(mixerState.channels).sort((a, b) => a - b);
+                        const key = keys[channelIdx];
+                        if (key == null) return;
+                        const ch = mixerState.channels[key];
+                        if (!ch) return;
+                        const newVal = Math.max(0, Math.min(1, (ch.fader || 0) + delta));
+                        handleMixerCommand({ command: 'fader', target: 'ch', index: parseInt(key), value: newVal });
+                    }}
+                    onMixerMute={(channelIdx) => {
+                        if (!mixerState?.channels) return;
+                        const keys = Object.keys(mixerState.channels).sort((a, b) => a - b);
+                        const key = keys[channelIdx];
+                        if (key == null) return;
+                        const ch = mixerState.channels[key];
+                        if (!ch) return;
+                        handleMixerCommand({ command: 'mute', target: 'ch', index: parseInt(key), muted: !ch.mute });
+                    }}
+                    onRecallScene={() => {
+                        if (storedSceneIds.length > 0) {
+                            handleRecallScene(storedSceneIds[0]);
+                        }
+                    }}
+                />
+            )}
             <ToastContainer />
 
             {/* Setup Wizard — overlay on any view */}
