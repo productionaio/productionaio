@@ -88,3 +88,19 @@ jobs:
           generate_release_notes: true
           prerelease: false
           name: "ProductionAIO ${{ github.ref_name }}"
+
+  # Trigger immediate sync on VPS update mirror so electron-updater
+  # can fetch from updates.productionaio.com right away.
+  # (VPS also polls every 5 min via systemd timer as a fallback.)
+  sync-update-mirror:
+    needs: [finalize-release]
+    runs-on: ubuntu-latest
+    if: ${{ vars.VPS_SSH_KEY != '' || secrets.VPS_SSH_KEY != '' }}
+    steps:
+      - name: Trigger VPS mirror sync
+        uses: appleboy/ssh-action@v1
+        with:
+          host: 178.156.243.186
+          username: root
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: systemctl start paio-update-mirror.service
