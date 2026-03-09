@@ -47,6 +47,7 @@ const PAIO = {
         'QUERY_DEVICE_STATUS',
         'PING_DEVICES',
         'GET_JOIN_CODE',
+        'START_RELAY_BRIDGE',
         'UPDATE_RELAY_METADATA',
         'GET_NETWORK_INTERFACES',
         'SAVE_OPERATOR_BRIDGE',
@@ -55,6 +56,7 @@ const PAIO = {
         'MIXER_FADER',
         'MIXER_MUTE',
         'QUERY_MIXER_STATE',
+        'LOAD_SCENES',
     ],
 
     // ─── Polling Intervals (ms) ──────────────────────────────────
