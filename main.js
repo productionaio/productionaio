@@ -1241,6 +1241,24 @@ app.whenReady().then(() => {
                 }
             });
 
+            autoUpdater.on('update-downloaded', () => {
+                safeLog('📦 Update downloaded — prompting restart');
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('update-downloaded');
+                }
+            });
+
+            autoUpdater.on('download-progress', (progress) => {
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('update-download-progress', {
+                        percent: Math.round(progress.percent),
+                        bytesPerSecond: progress.bytesPerSecond,
+                        transferred: progress.transferred,
+                        total: progress.total,
+                    });
+                }
+            });
+
             autoUpdater.on('error', (err) => {
                 safeLog(`⚠️ Auto-updater error: ${err.message}`);
                 if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1329,15 +1347,10 @@ app.whenReady().then(() => {
     ipcMain.handle('download-update', async () => {
         if (appAutoUpdater) {
             try {
-                appAutoUpdater.on('update-downloaded', () => {
-                    safeLog('📦 Update downloaded — prompting restart');
-                    if (mainWindow && !mainWindow.isDestroyed()) {
-                        mainWindow.webContents.send('update-downloaded');
-                    }
-                });
-                appAutoUpdater.downloadUpdate();
+                await appAutoUpdater.downloadUpdate();
                 return { status: 'downloading' };
             } catch (e) {
+                safeLog(`⚠️ Update download failed: ${e.message}`);
                 return { status: 'error', message: e.message };
             }
         }
@@ -1347,7 +1360,8 @@ app.whenReady().then(() => {
     // IPC: install update and restart
     ipcMain.handle('install-update', async () => {
         if (appAutoUpdater) {
-            appAutoUpdater.quitAndInstall();
+            // isSilent=false (show installer), isForceRunAfter=true (restart app after install)
+            appAutoUpdater.quitAndInstall(false, true);
         }
     });
 
