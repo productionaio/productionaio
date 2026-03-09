@@ -69,11 +69,17 @@
     "dmg": {
       "artifactName": "${productName}-${version}-Mac-${arch}.${ext}"
     },
-    "publish": [{
-      "provider": "github",
-      "owner": "augusteye",
-      "repo": "productionaio"
-    }],
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://updates.productionaio.com"
+      },
+      {
+        "provider": "github",
+        "owner": "augusteye",
+        "repo": "productionaio"
+      }
+    ],
     "extraResources": [
       {
         "from": "py_backend/dist/paio-backend",

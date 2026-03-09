@@ -1276,37 +1276,23 @@ app.whenReady().then(() => {
             }
         }
 
-        // Fallback: check GitHub API for latest release (works for public repos,
-        // private repos need a token set via GITHUB_TOKEN env var)
+        // Fallback: check the update server for latest.yml / latest-mac.yml
         try {
             const https = require('https');
+            const ymlFile = process.platform === 'darwin' ? 'latest-mac.yml' : 'latest.yml';
             const latestVersion = await new Promise((resolve, reject) => {
-                const options = {
-                    hostname: 'api.github.com',
-                    path: '/repos/augusteye/productionaio/releases/latest',
-                    headers: {
-                        'User-Agent': 'ProductionAIO-Updater',
-                        'Accept': 'application/vnd.github.v3+json',
-                    },
-                };
-                // Add auth token if available (needed for private repos)
-                const ghToken = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
-                if (ghToken) {
-                    options.headers['Authorization'] = `token ${ghToken}`;
-                }
-                const req = https.get(options, (res) => {
+                const req = https.get(`https://updates.productionaio.com/${ymlFile}`, (res) => {
                     let data = '';
                     res.on('data', chunk => data += chunk);
                     res.on('end', () => {
                         try {
-                            if (res.statusCode === 404) {
-                                // No releases yet or private repo without token
+                            if (res.statusCode !== 200) {
                                 resolve(null);
                                 return;
                             }
-                            const json = JSON.parse(data);
-                            const tag = (json.tag_name || '').replace(/^v/, '');
-                            resolve(tag || null);
+                            // Parse version from YAML (simple regex — avoids yaml dependency)
+                            const match = data.match(/^version:\s*(.+)$/m);
+                            resolve(match ? match[1].trim() : null);
                         } catch (e) {
                             reject(e);
                         }
