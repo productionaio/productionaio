@@ -3395,8 +3395,9 @@ select option { background: var(--void); color: var(--text); }
 }
 
 .zone-multiview {
-  flex: 1 1 0;
-  min-height: 120px;
+  flex: 2 1 0;
+  min-height: 80px;
+  max-height: 45%;
   overflow: hidden;
 }
 
@@ -3409,8 +3410,8 @@ select option { background: var(--void); color: var(--text); }
 }
 
 .zone-tabs {
-  flex: 0 1 auto;
-  min-height: 0;
+  flex: 3 1 0;
+  min-height: 120px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
