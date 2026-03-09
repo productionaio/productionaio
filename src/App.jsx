@@ -1448,7 +1448,7 @@ function App() {
                             });
                         }}>Update</button>
                     )}
-                    <button onClick={() => setUpdateAvailable(null)}>×</button>
+                    <button className="update-dismiss" onClick={() => setUpdateAvailable(null)}>×</button>
                 </div>
             )}
 

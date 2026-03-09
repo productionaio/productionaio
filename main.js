@@ -1257,6 +1257,19 @@ app.whenReady().then(() => {
         }
     }
 
+    // Simple semver comparison: returns true if a > b (e.g. "0.6.3" > "0.6.2")
+    const isNewerVersion = (a, b) => {
+        const pa = (a || '').split('.').map(Number);
+        const pb = (b || '').split('.').map(Number);
+        for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+            const na = pa[i] || 0;
+            const nb = pb[i] || 0;
+            if (na > nb) return true;
+            if (na < nb) return false;
+        }
+        return false;
+    };
+
     // IPC: manual check for updates (from menu or renderer)
     ipcMain.handle('check-for-updates', async () => {
         const currentVersion = app.getVersion();
@@ -1266,13 +1279,13 @@ app.whenReady().then(() => {
             try {
                 const result = await appAutoUpdater.checkForUpdates();
                 const latestVersion = result?.updateInfo?.version;
-                if (latestVersion && latestVersion !== currentVersion) {
+                if (latestVersion && isNewerVersion(latestVersion, currentVersion)) {
                     return { status: 'update-available', version: latestVersion, currentVersion };
                 }
                 return { status: 'up-to-date', currentVersion };
             } catch (e) {
-                // electron-updater failed (private repo, no token, etc.) — fall through to GitHub API
-                safeLog(`⚠️ electron-updater check failed: ${e.message}, trying GitHub API...`);
+                // electron-updater failed (private repo, no token, etc.) — fall through to fallback
+                safeLog(`⚠️ electron-updater check failed: ${e.message}, trying update server...`);
             }
         }
 
@@ -1302,12 +1315,12 @@ app.whenReady().then(() => {
                 req.setTimeout(10000, () => { req.destroy(); reject(new Error('Timeout')); });
             });
 
-            if (latestVersion && latestVersion !== currentVersion) {
+            if (latestVersion && isNewerVersion(latestVersion, currentVersion)) {
                 return { status: 'update-available', version: latestVersion, currentVersion };
             }
             return { status: 'up-to-date', currentVersion };
         } catch (e) {
-            safeLog(`⚠️ GitHub API update check failed: ${e.message}`);
+            safeLog(`⚠️ Update server check failed: ${e.message}`);
             return { status: 'up-to-date', currentVersion, note: 'Could not reach update server' };
         }
     });
