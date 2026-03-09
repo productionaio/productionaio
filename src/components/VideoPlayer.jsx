@@ -7,10 +7,12 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
     const retryTimerRef = React.useRef(null);
     const mountedRef = React.useRef(true);
     const retryCountRef = React.useRef(0);
+    const connectWebRTCRef = React.useRef(null);
 
     const port = go2rtcPort || 1984;
     const MAX_RETRY_DELAY = 30000; // Cap at 30s
     const BASE_RETRY_DELAY = 3000; // Start at 3s
+    const MAX_RETRIES = 8; // Stop after 8 retries (~3min total)
 
     React.useEffect(() => {
         mountedRef.current = true;
@@ -42,6 +44,11 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
         };
 
         const scheduleRetry = (srcId) => {
+            if (retryCountRef.current >= MAX_RETRIES) {
+                setConnectionStatus('gave_up');
+                setError('Stream unavailable — click to retry');
+                return;
+            }
             const delay = getRetryDelay();
             retryTimerRef.current = setTimeout(() => {
                 if (mountedRef.current) connectWebRTC(srcId);
@@ -137,6 +144,9 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
             });
         };
 
+        // Store ref for manual retry
+        connectWebRTCRef.current = connectWebRTC;
+
         // Determine stream type
         if (streamUrl.startsWith('rtsp://') || streamUrl.startsWith('rtmp://')) {
             // RTSP/RTMP: use go2rtc as WebRTC gateway.
@@ -172,10 +182,21 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
                     muted
                 />
                 {!isConnected && (
-                    <div className="video-placeholder">
+                    <div className="video-placeholder" onClick={connectionStatus === 'gave_up' ? () => {
+                        retryCountRef.current = 0;
+                        setError(null);
+                        setConnectionStatus('connecting');
+                        // Re-trigger the effect by toggling a state
+                        const srcId = cameraId || streamUrl;
+                        if (streamUrl.startsWith('rtsp://') || streamUrl.startsWith('rtmp://')) {
+                            connectWebRTCRef.current?.(srcId);
+                        } else if (!streamUrl.startsWith('http://') && !streamUrl.startsWith('https://')) {
+                            connectWebRTCRef.current?.(streamUrl);
+                        }
+                    } : undefined} style={connectionStatus === 'gave_up' ? { cursor: 'pointer' } : undefined}>
                         <div className="placeholder-content">
                             <div className="placeholder-icon">
-                                {connectionStatus === 'connecting' ? 'CONNECTING' : 'NO VIDEO'}
+                                {connectionStatus === 'connecting' ? 'CONNECTING' : connectionStatus === 'gave_up' ? 'OFFLINE' : 'NO VIDEO'}
                             </div>
                             {error && <div className="placeholder-error">{error}</div>}
                         </div>
