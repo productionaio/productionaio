@@ -26,6 +26,12 @@ function App() {
     const [updateAvailable, setUpdateAvailable] = React.useState(null); // { version }
     const [mixerState, setMixerState] = React.useState(null); // { channels, dcas, buses, main, mix_bus, connected }
 
+    // ─── PTZ Animation Presets ──────────────────────────────────────────
+    const [animationPresets, setAnimationPresets] = React.useState({}); // { [cameraId]: { [slot]: { label, duration, keyframes } } }
+    const [animRecording, setAnimRecording] = React.useState(null);    // { slot, cameraId, startTime, keyframes: [] } | null
+    const [animPlaying, setAnimPlaying] = React.useState(null);        // { slot, cameraId } | null
+    const animPlaybackTimers = React.useRef([]);                       // active setTimeout IDs for playback
+
     // ─── Workspace Tab (persistent) ───────────────────────────────────
     const [activeTab, setActiveTab] = React.useState(() => {
         return localStorage.getItem('paio-active-tab') || 'ptz';
@@ -90,6 +96,7 @@ function App() {
         setPresetLabels(churchData.preset_labels || {});
         setPtzSpeed(churchData.ptz_speed || 1.0);
         setSceneNames(churchData.scene_names || {});
+        setAnimationPresets(churchData.animation_presets || {});
 
         // Demo mode
         if (churchData._demo) {
@@ -358,6 +365,129 @@ function App() {
             camera_id: cameraId,
             preset_id: presetId
         });
+    };
+
+    // ─── PTZ Animation Recording & Playback ───────────────────────────
+    const handleAnimStartRecording = (slotId) => {
+        if (!selectedCamera || animPlaying) return;
+        setAnimRecording({
+            slot: slotId,
+            cameraId: selectedCamera,
+            startTime: Date.now(),
+            keyframes: [],
+        });
+    };
+
+    const handleAnimStopRecording = () => {
+        if (!animRecording) return;
+        const { slot, cameraId, startTime, keyframes } = animRecording;
+        // Add a final stop command
+        const duration = Date.now() - startTime;
+        const finalKeyframes = [
+            ...keyframes,
+            { t: duration, cmd: { direction: 'stop' } },
+        ];
+        setAnimationPresets(prev => {
+            const camPresets = prev[cameraId] || {};
+            const updated = {
+                ...prev,
+                [cameraId]: {
+                    ...camPresets,
+                    [slot]: { label: camPresets[slot]?.label || null, duration, keyframes: finalKeyframes },
+                },
+            };
+            // Persist
+            if (connectedChurch) {
+                const profile = { ...connectedChurch, animation_presets: updated };
+                setConnectedChurch(profile);
+                handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
+            }
+            return updated;
+        });
+        // Send stop to camera
+        handlePTZStop(animRecording.cameraId);
+        setAnimRecording(null);
+    };
+
+    const handleAnimPlay = (slotId) => {
+        if (!selectedCamera || animRecording) return;
+        const camPresets = animationPresets[selectedCamera];
+        const preset = camPresets && camPresets[slotId];
+        if (!preset || !preset.keyframes || preset.keyframes.length === 0) return;
+
+        setAnimPlaying({ slot: slotId, cameraId: selectedCamera });
+
+        // Schedule each keyframe
+        const timers = preset.keyframes.map((kf) => {
+            return setTimeout(() => {
+                if (kf.cmd) {
+                    handlePTZMove(selectedCamera, kf.cmd);
+                }
+            }, kf.t);
+        });
+
+        // Schedule end
+        timers.push(setTimeout(() => {
+            setAnimPlaying(null);
+            animPlaybackTimers.current = [];
+        }, preset.duration + 100));
+
+        animPlaybackTimers.current = timers;
+    };
+
+    const handleAnimStopPlayback = () => {
+        // Cancel all scheduled commands
+        animPlaybackTimers.current.forEach(t => clearTimeout(t));
+        animPlaybackTimers.current = [];
+        // Stop the camera
+        if (animPlaying) {
+            handlePTZStop(animPlaying.cameraId);
+        }
+        setAnimPlaying(null);
+    };
+
+    const handleAnimPresetsChange = (newPresets) => {
+        if (!selectedCamera) return;
+        setAnimationPresets(prev => {
+            const updated = { ...prev, [selectedCamera]: newPresets };
+            if (connectedChurch) {
+                const profile = { ...connectedChurch, animation_presets: updated };
+                setConnectedChurch(profile);
+                handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
+            }
+            return updated;
+        });
+    };
+
+    // Intercept PTZ moves for animation recording
+    const handlePTZMoveWithRecording = (cameraId, moveData) => {
+        // Record the command if we're recording for this camera
+        if (animRecording && animRecording.cameraId === cameraId) {
+            const t = Date.now() - animRecording.startTime;
+            setAnimRecording(prev => ({
+                ...prev,
+                keyframes: [...prev.keyframes, { t, cmd: { ...moveData } }],
+            }));
+        }
+        // If user manually moves during playback — cancel playback
+        if (animPlaying && animPlaying.cameraId === cameraId) {
+            handleAnimStopPlayback();
+        }
+        handlePTZMove(cameraId, moveData);
+    };
+
+    const handlePTZStopWithRecording = (cameraId) => {
+        if (animRecording && animRecording.cameraId === cameraId) {
+            const t = Date.now() - animRecording.startTime;
+            setAnimRecording(prev => ({
+                ...prev,
+                keyframes: [...prev.keyframes, { t, cmd: { direction: 'stop' } }],
+            }));
+        }
+        if (animPlaying && animPlaying.cameraId === cameraId) {
+            handleAnimStopPlayback();
+        }
+        handlePTZStop(cameraId);
     };
 
     const handleStoreScene = async (sceneId) => {
@@ -851,7 +981,7 @@ function App() {
                     // Track held key — only send move if this is a new press
                     if (!ptzKeysHeld.current.has(e.key)) {
                         ptzKeysHeld.current.add(e.key);
-                        handlePTZMove(selectedCamera, { direction, speed: 5 });
+                        handlePTZMoveWithRecording(selectedCamera, { direction, speed: 5 });
                     }
                 }
             }
@@ -862,7 +992,7 @@ function App() {
                 ptzKeysHeld.current.delete(e.key);
                 // Only send stop if no other arrow keys are held
                 if (ptzKeysHeld.current.size === 0 && selectedCamera) {
-                    handlePTZStop(selectedCamera);
+                    handlePTZStopWithRecording(selectedCamera);
                 }
             }
         };
@@ -1595,8 +1725,8 @@ function App() {
                                                 <div className="ptz-active-control">
                                                     <PTZJoystick
                                                         cameraId={cam.id}
-                                                        onMove={(moveData) => handlePTZMove(cam.id, moveData)}
-                                                        onStop={() => handlePTZStop(cam.id)}
+                                                        onMove={(moveData) => handlePTZMoveWithRecording(cam.id, moveData)}
+                                                        onStop={() => handlePTZStopWithRecording(cam.id)}
                                                         speedMultiplier={ptzSpeed}
                                                     />
                                                     <div className="ptz-right-controls">
@@ -1620,6 +1750,17 @@ function App() {
                                                             />
                                                             <span className="ptz-speed-value">{ptzSpeed}x</span>
                                                         </div>
+                                                        <PTZAnimationPresets
+                                                            cameraId={cam.id}
+                                                            animationPresets={animationPresets[cam.id] || {}}
+                                                            onPresetsChange={handleAnimPresetsChange}
+                                                            recording={animRecording && animRecording.cameraId === cam.id ? animRecording : null}
+                                                            onStartRecording={handleAnimStartRecording}
+                                                            onStopRecording={handleAnimStopRecording}
+                                                            playing={animPlaying && animPlaying.cameraId === cam.id ? animPlaying : null}
+                                                            onPlay={handleAnimPlay}
+                                                            onStopPlayback={handleAnimStopPlayback}
+                                                        />
                                                     </div>
                                                 </div>
                                             );
@@ -1787,17 +1928,17 @@ function App() {
                     }}
                     onSetME={(me) => setGamepadME(me)}
                     onPTZMove={(moveData) => {
-                        if (selectedCamera) handlePTZMove(selectedCamera, moveData);
+                        if (selectedCamera) handlePTZMoveWithRecording(selectedCamera, moveData);
                     }}
                     onPTZStop={() => {
-                        if (selectedCamera) handlePTZStop(selectedCamera);
+                        if (selectedCamera) handlePTZStopWithRecording(selectedCamera);
                     }}
                     onPTZZoom={(zoomDir) => {
                         if (!selectedCamera) return;
                         if (zoomDir === 'zoom_stop') {
-                            handlePTZMove(selectedCamera, { direction: 'stop' });
+                            handlePTZMoveWithRecording(selectedCamera, { direction: 'stop' });
                         } else {
-                            handlePTZMove(selectedCamera, { direction: zoomDir, speed: 4 });
+                            handlePTZMoveWithRecording(selectedCamera, { direction: zoomDir, speed: 4 });
                         }
                     }}
                     onPTZHome={() => {

@@ -585,6 +585,62 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .ptz-speed-slider { width: 60px; accent-color: var(--water); }
 .ptz-speed-value { font-size: 9px; color: var(--text-muted); font-family: 'SF Mono', 'Fira Code', monospace; min-width: 24px; }
 
+/* PTZ Animation Presets */
+.ptz-animation-presets { padding: 4px 0; border-top: 1px solid var(--metal-border); margin-top: 4px; }
+.animation-preset-label { font-size: 9px; color: var(--text-dim); font-weight: 700; margin-bottom: 4px; }
+.animation-preset-slots { display: flex; gap: 4px; }
+.animation-slot-group { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.animation-slot-btn {
+  min-width: 32px; min-height: 32px; padding: 2px 4px;
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--text-muted);
+  font-size: 10px; font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s;
+  background-image: var(--metal);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+}
+.animation-slot-btn:hover { background: var(--hover); border-color: var(--water-mid); color: var(--glow); }
+.animation-slot-btn.has-data {
+  border-color: rgba(80, 220, 120, 0.4);
+  color: #50dc78;
+  background: rgba(80, 220, 120, 0.06);
+}
+.animation-slot-btn.playing {
+  border-color: rgba(80, 220, 120, 0.7);
+  color: #50dc78;
+  box-shadow: 0 0 8px rgba(80, 220, 120, 0.25);
+  animation: anim-pulse 1s ease-in-out infinite;
+}
+.animation-slot-btn.recording-target {
+  border-color: rgba(255, 80, 80, 0.5);
+  color: #ff6666;
+  animation: anim-pulse 1s ease-in-out infinite;
+}
+.animation-slot-btn:disabled { opacity: 0.35; cursor: default; }
+.animation-playing-icon { font-size: 10px; line-height: 1; }
+.animation-rec-btn {
+  width: 16px; height: 16px;
+  border: none; border-radius: 50%;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 8px;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: all 0.12s;
+  padding: 0;
+}
+.animation-rec-btn:hover { color: #ff6666; }
+.animation-rec-btn.active { color: #ff4444; animation: anim-pulse 1s ease-in-out infinite; }
+.animation-rec-btn:disabled { opacity: 0.25; cursor: default; }
+
+@keyframes anim-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
 /* PTZ Zoom Controls */
 .ptz-zoom-controls {
   display: flex; align-items: center; gap: 6px;
