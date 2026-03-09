@@ -466,12 +466,16 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
             mixer_show_main: true,
             _demo: true
         };
+        // Wait for backend to fully initialize simulators before switching to control view
+        let response = { status: 'ok' };
         try {
-            ipcRenderer.invoke('send-command', {
+            response = await ipcRenderer.invoke('send-command', {
                 type: 'CONNECT_CHURCH', data: demoData
-            }).catch(() => {});
-        } catch (e) {}
-        if (onConnect) onConnect(demoData, { status: 'ok' });
+            });
+        } catch (e) {
+            // Backend not ready — still enter demo mode with default state
+        }
+        if (onConnect) onConnect(demoData, response);
         onClose();
         setLoading(false);
     };

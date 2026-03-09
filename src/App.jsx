@@ -127,8 +127,9 @@ function App() {
         // Start relay bridge when connected locally — this machine IS the bridge,
         // regardless of role. Relay bridge registers with bridge.productionaio.com
         // so remote operators can connect via join code.
+        // Skip relay in demo mode — no real hardware to share.
         const isLocal = !response?.relay && !response?.remote;
-        if (isLocal) {
+        if (isLocal && !churchData._demo) {
             startRelayBridge(
                 churchData.name || 'ProductionAIO',
                 churchData.persistent_id
