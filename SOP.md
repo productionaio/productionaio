@@ -1,5 +1,24 @@
 # ProductionAIO — Standard Operating Procedures
 
+## GitHub CLI (`gh`)
+
+The `gh` CLI is authenticated as `augusteye` and should be used for all GitHub operations (PRs, merges, releases, tags). Since the git remote points to a local proxy, always use `--repo augusteye/productionaio` with `gh` commands.
+
+```bash
+# Create PR
+gh pr create --repo augusteye/productionaio --title "..." --base main --head <branch> --body "..."
+
+# Merge PR
+gh pr merge --repo augusteye/productionaio <pr-number> --squash --delete-branch
+
+# Create tag (when git push is blocked by proxy)
+gh api repos/augusteye/productionaio/git/refs \
+  -f ref="refs/tags/v<version>" \
+  -f sha="$(gh api repos/augusteye/productionaio/git/ref/heads/main -q .object.sha)"
+```
+
+---
+
 ## Release Procedure
 
 ### 1. Prepare the release branch
@@ -12,7 +31,7 @@
 ### 2. Merge into main
 
 - Create a PR from the feature branch → `main`
-- Merge the PR via GitHub (gh CLI or web UI)
+- Merge the PR via `gh pr merge --repo augusteye/productionaio <pr-number> --squash --delete-branch`
 
 ### 3. Trigger the release build
 
