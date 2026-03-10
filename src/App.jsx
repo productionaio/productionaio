@@ -607,8 +607,7 @@ function App() {
         };
 
         const handleUpdateError = (event, data) => {
-            // Only show toast if user manually triggered it (not on startup)
-            // We silently ignore startup check errors
+            toast.error('Update Error', data?.message || 'Update failed');
         };
 
         const handleBackendError = (event, data) => {
@@ -683,9 +682,6 @@ function App() {
         const handleUpdateDownloaded = () => {
             setUpdateAvailable(prev => prev ? { ...prev, downloaded: true } : null);
             toast.success('Update Ready', 'Restart the app to apply the update');
-        };
-        const handleUpdateError = (event, data) => {
-            toast.error('Update Error', data?.message || 'Update failed');
         };
         const handleDownloadProgress = (event, data) => {
             if (data?.percent) {
