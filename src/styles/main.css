@@ -2506,10 +2506,12 @@ select option { background: var(--void); color: var(--text); }
 .update-banner {
   display: flex; align-items: center; justify-content: center; gap: 10px;
   padding: 5px 16px;
-  background: rgba(0, 150, 255, 0.12);
-  border-bottom: 1px solid rgba(0, 150, 255, 0.25);
+  background: #0d2a42;
+  border-bottom: 1px solid rgba(0, 150, 255, 0.35);
   font-size: 11px; color: var(--glow);
   flex-shrink: 0;
+  position: relative;
+  z-index: 10;
 }
 
 .update-banner a {

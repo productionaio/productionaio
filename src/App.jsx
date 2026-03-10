@@ -31,6 +31,7 @@ function App() {
     const [animRecording, setAnimRecording] = React.useState(null);    // { slot, cameraId, startTime, keyframes: [] } | null
     const [animPlaying, setAnimPlaying] = React.useState(null);        // { slot, cameraId } | null
     const animPlaybackTimers = React.useRef([]);                       // active setTimeout IDs for playback
+    const manualUpdateCheck = React.useRef(false);                     // suppress IPC toasts during manual check
 
     // ─── Workspace Tab (persistent) ───────────────────────────────────
     const [activeTab, setActiveTab] = React.useState(() => {
@@ -582,6 +583,7 @@ function App() {
                     else setCurrentView(VIEW.DASHBOARD);
                     break;
                 case 'check-updates':
+                    manualUpdateCheck.current = true;
                     toast.info('Checking...', 'Looking for updates');
                     ipcRenderer.invoke('check-for-updates').then(result => {
                         if (result.status === 'update-available') {
@@ -594,6 +596,8 @@ function App() {
                         }
                     }).catch(() => {
                         toast.error('Update Check Failed', 'Could not reach update server');
+                    }).finally(() => {
+                        manualUpdateCheck.current = false;
                     });
                     break;
                 case 'reset-all':
@@ -603,10 +607,12 @@ function App() {
         };
 
         const handleUpdateNotAvailable = () => {
+            if (manualUpdateCheck.current) return; // manual check shows its own toast
             toast.info('Up to Date', 'You\'re running the latest version');
         };
 
         const handleUpdateError = (event, data) => {
+            if (manualUpdateCheck.current) return; // manual check shows its own toast
             toast.error('Update Error', data?.message || 'Update failed');
         };
 
