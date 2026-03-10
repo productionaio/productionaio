@@ -1458,7 +1458,7 @@ function App() {
                     <span>v{updateAvailable.version} {updateAvailable.installFailed ? '— download manually' : updateAvailable.downloaded ? 'ready' : 'available'}</span>
                     {updateAvailable.installFailed ? (
                         <button onClick={() => require('electron').shell.openExternal(
-                            `https://github.com/augusteye/productionaio/releases/latest`
+                            `https://updates.productionaio.com/Production-AIO-${updateAvailable.version}-Mac-arm64.dmg`
                         )}>Download</button>
                     ) : updateAvailable.downloaded ? (
                         <button onClick={() => {
@@ -1480,7 +1480,7 @@ function App() {
                                 } else if (result.status === 'error') {
                                     toast.error('Download Failed', result.message || 'Could not download update');
                                 } else if (result.status === 'no-updater') {
-                                    require('electron').shell.openExternal('https://github.com/augusteye/productionaio/releases');
+                                    require('electron').shell.openExternal('https://updates.productionaio.com/');
                                 }
                             });
                         }}>Update</button>
