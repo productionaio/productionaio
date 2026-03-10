@@ -29,6 +29,27 @@ git tag v<version>
 git push origin v<version>
 ```
 
+**Alternative (if `git push` for tags is blocked by a proxy):**
+
+```bash
+# Create the tag via the GitHub API using gh CLI
+gh api repos/augusteye/productionaio/git/refs \
+  -f ref="refs/tags/v<version>" \
+  -f sha="$(git rev-parse HEAD)"
+```
+
+**If `gh` CLI is not installed or not authenticated:**
+
+```bash
+# Install gh (Linux, no sudo)
+curl -sL "https://github.com/cli/cli/releases/latest/download/gh_<ver>_linux_amd64.tar.gz" \
+  -o /tmp/gh.tar.gz && tar -xzf /tmp/gh.tar.gz -C /tmp/
+export PATH="/tmp/gh_<ver>_linux_amd64/bin:$PATH"
+
+# Authenticate (device flow — opens browser)
+gh auth login --web -p https
+```
+
 The Release workflow (`.github/workflows/release.yml`) will:
 1. Build Mac arm64 (.dmg) and Windows x64 (.exe) installers
 2. Upload them to a draft GitHub release
