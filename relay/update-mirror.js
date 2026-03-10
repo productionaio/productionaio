@@ -158,7 +158,11 @@ async function sync() {
         const destPath = path.join(MIRROR_DIR, asset.name);
 
         // Skip if already downloaded with matching size
-        if (fs.existsSync(destPath)) {
+        // Always re-download .yml manifests — they're tiny and size alone
+        // can't reliably detect version changes (different versions often
+        // produce the same file size).
+        const isManifest = /\.yml$/i.test(asset.name);
+        if (!isManifest && fs.existsSync(destPath)) {
             const stat = fs.statSync(destPath);
             if (stat.size === asset.size) {
                 skipped++;

@@ -684,6 +684,14 @@ function App() {
             setUpdateAvailable(prev => prev ? { ...prev, downloaded: true } : null);
             toast.success('Update Ready', 'Restart the app to apply the update');
         };
+        const handleUpdateError = (event, data) => {
+            toast.error('Update Error', data?.message || 'Update failed');
+        };
+        const handleDownloadProgress = (event, data) => {
+            if (data?.percent) {
+                setUpdateAvailable(prev => prev ? { ...prev, progress: data.percent } : null);
+            }
+        };
 
         // Mixer state updates from ZMQ via main process
         const handleMixerUpdate = (event, data) => {
@@ -735,6 +743,8 @@ function App() {
             ipcRenderer.on('update-not-available', handleUpdateNotAvailable);
             ipcRenderer.on('mixer-state-update', handleMixerUpdate);
             ipcRenderer.on('update-downloaded', handleUpdateDownloaded);
+            ipcRenderer.on('update-error', handleUpdateError);
+            ipcRenderer.on('update-download-progress', handleDownloadProgress);
             ipcRenderer.on('operator-joined', handleOperatorJoined);
             ipcRenderer.on('operator-left', handleOperatorLeft);
             ipcRenderer.on('operator-list-sync', handleOperatorListSync);
@@ -752,6 +762,8 @@ function App() {
                 ipcRenderer.removeListener('update-not-available', handleUpdateNotAvailable);
                 ipcRenderer.removeListener('mixer-state-update', handleMixerUpdate);
                 ipcRenderer.removeListener('update-downloaded', handleUpdateDownloaded);
+                ipcRenderer.removeListener('update-error', handleUpdateError);
+                ipcRenderer.removeListener('update-download-progress', handleDownloadProgress);
                 ipcRenderer.removeListener('operator-joined', handleOperatorJoined);
                 ipcRenderer.removeListener('operator-left', handleOperatorLeft);
                 ipcRenderer.removeListener('operator-list-sync', handleOperatorListSync);
@@ -1437,11 +1449,15 @@ function App() {
                     <span>v{updateAvailable.version} {updateAvailable.downloaded ? 'ready' : 'available'}</span>
                     {updateAvailable.downloaded ? (
                         <button onClick={() => ipcRenderer.invoke('install-update')}>Restart &amp; Update</button>
+                    ) : updateAvailable.progress ? (
+                        <button disabled>{updateAvailable.progress}%</button>
                     ) : (
                         <button onClick={() => {
                             ipcRenderer.invoke('download-update').then(result => {
                                 if (result.status === 'downloading') {
                                     toast.info('Downloading', 'Update is downloading...');
+                                } else if (result.status === 'error') {
+                                    toast.error('Download Failed', result.message || 'Could not download update');
                                 } else if (result.status === 'no-updater') {
                                     require('electron').shell.openExternal('https://github.com/augusteye/productionaio/releases');
                                 }
