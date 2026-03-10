@@ -613,7 +613,14 @@ function App() {
 
         const handleUpdateError = (event, data) => {
             if (manualUpdateCheck.current) return; // manual check shows its own toast
-            toast.error('Update Error', data?.message || 'Update failed');
+            const msg = data?.message || 'Update failed';
+            if (msg.includes('code requirement') || msg.includes('signature')) {
+                // macOS code signing validation failed — offer manual download
+                toast.error('Update Error', 'Code signature error. Download manually from Releases.');
+                setUpdateAvailable(prev => prev ? { ...prev, installFailed: true } : null);
+            } else {
+                toast.error('Update Error', msg);
+            }
         };
 
         const handleBackendError = (event, data) => {
@@ -1448,9 +1455,21 @@ function App() {
             {/* Update Available Banner */}
             {updateAvailable && (
                 <div className="update-banner">
-                    <span>v{updateAvailable.version} {updateAvailable.downloaded ? 'ready' : 'available'}</span>
-                    {updateAvailable.downloaded ? (
-                        <button onClick={() => ipcRenderer.invoke('install-update')}>Restart &amp; Update</button>
+                    <span>v{updateAvailable.version} {updateAvailable.installFailed ? '— download manually' : updateAvailable.downloaded ? 'ready' : 'available'}</span>
+                    {updateAvailable.installFailed ? (
+                        <button onClick={() => require('electron').shell.openExternal(
+                            `https://github.com/augusteye/productionaio/releases/latest`
+                        )}>Download</button>
+                    ) : updateAvailable.downloaded ? (
+                        <button onClick={() => {
+                            ipcRenderer.invoke('install-update').then(result => {
+                                if (result && result.status === 'error') {
+                                    // Code signing or install failed — offer manual download
+                                    toast.error('Update Error', 'Auto-install failed. Opening download page...');
+                                    setUpdateAvailable(prev => prev ? { ...prev, installFailed: true } : null);
+                                }
+                            });
+                        }}>Restart &amp; Update</button>
                     ) : updateAvailable.progress ? (
                         <button disabled>{updateAvailable.progress}%</button>
                     ) : (

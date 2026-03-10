@@ -1360,9 +1360,16 @@ app.whenReady().then(() => {
     // IPC: install update and restart
     ipcMain.handle('install-update', async () => {
         if (appAutoUpdater) {
-            // isSilent=false (show installer), isForceRunAfter=true (restart app after install)
-            appAutoUpdater.quitAndInstall(false, true);
+            try {
+                // isSilent=false (show installer), isForceRunAfter=true (restart app after install)
+                appAutoUpdater.quitAndInstall(false, true);
+                return { status: 'installing' };
+            } catch (e) {
+                safeLog(`⚠️ quitAndInstall failed: ${e.message}`);
+                return { status: 'error', message: e.message };
+            }
         }
+        return { status: 'no-updater' };
     });
 
     app.on('activate', () => {
