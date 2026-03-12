@@ -371,17 +371,22 @@ function App() {
     // ─── PTZ Animation Recording & Playback ───────────────────────────
     const handleAnimStartRecording = (slotId) => {
         if (!selectedCamera || animPlaying) return;
+        // Store the camera's current position to a hidden VISCA preset (101-106)
+        // so playback can return to the exact starting position
+        const startPresetId = 100 + slotId;
+        handlePTZStorePreset(selectedCamera, startPresetId);
         setAnimRecording({
             slot: slotId,
             cameraId: selectedCamera,
             startTime: Date.now(),
             keyframes: [],
+            startPresetId,
         });
     };
 
     const handleAnimStopRecording = () => {
         if (!animRecording) return;
-        const { slot, cameraId, startTime, keyframes } = animRecording;
+        const { slot, cameraId, startTime, keyframes, startPresetId } = animRecording;
         // Add a final stop command
         const duration = Date.now() - startTime;
         const finalKeyframes = [
@@ -394,7 +399,7 @@ function App() {
                 ...prev,
                 [cameraId]: {
                     ...camPresets,
-                    [slot]: { label: camPresets[slot]?.label || null, duration, keyframes: finalKeyframes },
+                    [slot]: { label: camPresets[slot]?.label || null, duration, keyframes: finalKeyframes, startPresetId },
                 },
             };
             // Persist
@@ -410,6 +415,8 @@ function App() {
         setAnimRecording(null);
     };
 
+    const ANIM_SETTLE_MS = 2000; // Time for camera to reach start position before playing
+
     const handleAnimPlay = (slotId) => {
         if (!selectedCamera || animRecording) return;
         const camPresets = animationPresets[selectedCamera];
@@ -418,22 +425,31 @@ function App() {
 
         setAnimPlaying({ slot: slotId, cameraId: selectedCamera });
 
-        // Schedule each keyframe
-        const timers = preset.keyframes.map((kf) => {
-            return setTimeout(() => {
-                if (kf.cmd) {
-                    handlePTZMove(selectedCamera, kf.cmd);
-                }
-            }, kf.t);
-        });
+        // Recall start position first (hidden VISCA preset 101-106)
+        const startPresetId = preset.startPresetId || (100 + slotId);
+        handlePTZRecallPreset(selectedCamera, startPresetId);
 
-        // Schedule end
-        timers.push(setTimeout(() => {
-            setAnimPlaying(null);
-            animPlaybackTimers.current = [];
-        }, preset.duration + 100));
+        // Wait for camera to settle at start position, then play keyframes
+        const settleTimer = setTimeout(() => {
+            // Schedule each keyframe (offset by settle time)
+            const timers = preset.keyframes.map((kf) => {
+                return setTimeout(() => {
+                    if (kf.cmd) {
+                        handlePTZMove(selectedCamera, kf.cmd);
+                    }
+                }, kf.t);
+            });
 
-        animPlaybackTimers.current = timers;
+            // Schedule end
+            timers.push(setTimeout(() => {
+                setAnimPlaying(null);
+                animPlaybackTimers.current = [];
+            }, preset.duration + 100));
+
+            animPlaybackTimers.current = timers;
+        }, ANIM_SETTLE_MS);
+
+        animPlaybackTimers.current = [settleTimer];
     };
 
     const handleAnimStopPlayback = () => {
@@ -613,7 +629,14 @@ function App() {
 
         const handleUpdateError = (event, data) => {
             if (manualUpdateCheck.current) return; // manual check shows its own toast
-            toast.error('Update Error', data?.message || 'Update failed');
+            const msg = data?.message || 'Update failed';
+            if (msg.includes('code requirement') || msg.includes('signature')) {
+                // macOS code signing validation failed — offer manual download
+                toast.error('Update Error', 'Code signature error. Download manually from Releases.');
+                setUpdateAvailable(prev => prev ? { ...prev, installFailed: true } : null);
+            } else {
+                toast.error('Update Error', msg);
+            }
         };
 
         const handleBackendError = (event, data) => {
@@ -1448,9 +1471,21 @@ function App() {
             {/* Update Available Banner */}
             {updateAvailable && (
                 <div className="update-banner">
-                    <span>v{updateAvailable.version} {updateAvailable.downloaded ? 'ready' : 'available'}</span>
-                    {updateAvailable.downloaded ? (
-                        <button onClick={() => ipcRenderer.invoke('install-update')}>Restart &amp; Update</button>
+                    <span>v{updateAvailable.version} {updateAvailable.installFailed ? '— download manually' : updateAvailable.downloaded ? 'ready' : 'available'}</span>
+                    {updateAvailable.installFailed ? (
+                        <button onClick={() => require('electron').shell.openExternal(
+                            `https://updates.productionaio.com/Production-AIO-${updateAvailable.version}-Mac-arm64.dmg`
+                        )}>Download</button>
+                    ) : updateAvailable.downloaded ? (
+                        <button onClick={() => {
+                            ipcRenderer.invoke('install-update').then(result => {
+                                if (result && result.status === 'error') {
+                                    // Code signing or install failed — offer manual download
+                                    toast.error('Update Error', 'Auto-install failed. Opening download page...');
+                                    setUpdateAvailable(prev => prev ? { ...prev, installFailed: true } : null);
+                                }
+                            });
+                        }}>Restart &amp; Update</button>
                     ) : updateAvailable.progress ? (
                         <button disabled>{updateAvailable.progress}%</button>
                     ) : (
@@ -1461,7 +1496,7 @@ function App() {
                                 } else if (result.status === 'error') {
                                     toast.error('Download Failed', result.message || 'Could not download update');
                                 } else if (result.status === 'no-updater') {
-                                    require('electron').shell.openExternal('https://github.com/augusteye/productionaio/releases');
+                                    require('electron').shell.openExternal('https://updates.productionaio.com/');
                                 }
                             });
                         }}>Update</button>

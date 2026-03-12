@@ -1,5 +1,24 @@
 # ProductionAIO — Standard Operating Procedures
 
+## GitHub CLI (`gh`)
+
+The `gh` CLI is authenticated as `augusteye` and should be used for all GitHub operations (PRs, merges, releases, tags). Since the git remote points to a local proxy, always use `--repo augusteye/productionaio` with `gh` commands.
+
+```bash
+# Create PR
+gh pr create --repo augusteye/productionaio --title "..." --base main --head <branch> --body "..."
+
+# Merge PR
+gh pr merge --repo augusteye/productionaio <pr-number> --squash --delete-branch
+
+# Create tag (when git push is blocked by proxy)
+gh api repos/augusteye/productionaio/git/refs \
+  -f ref="refs/tags/v<version>" \
+  -f sha="$(gh api repos/augusteye/productionaio/git/ref/heads/main -q .object.sha)"
+```
+
+---
+
 ## Release Procedure
 
 ### 1. Prepare the release branch
@@ -12,7 +31,7 @@
 ### 2. Merge into main
 
 - Create a PR from the feature branch → `main`
-- Merge the PR via GitHub (gh CLI or web UI)
+- Merge the PR via `gh pr merge --repo augusteye/productionaio <pr-number> --squash --delete-branch`
 
 ### 3. Trigger the release build
 
@@ -27,6 +46,27 @@ git checkout main && git pull origin main
 # Create and push the tag — this triggers the Release workflow
 git tag v<version>
 git push origin v<version>
+```
+
+**Alternative (if `git push` for tags is blocked by a proxy):**
+
+```bash
+# Create the tag via the GitHub API using gh CLI
+gh api repos/augusteye/productionaio/git/refs \
+  -f ref="refs/tags/v<version>" \
+  -f sha="$(git rev-parse HEAD)"
+```
+
+**If `gh` CLI is not installed or not authenticated:**
+
+```bash
+# Install gh (Linux, no sudo)
+curl -sL "https://github.com/cli/cli/releases/latest/download/gh_<ver>_linux_amd64.tar.gz" \
+  -o /tmp/gh.tar.gz && tar -xzf /tmp/gh.tar.gz -C /tmp/
+export PATH="/tmp/gh_<ver>_linux_amd64/bin:$PATH"
+
+# Authenticate (device flow — opens browser)
+gh auth login --web -p https
 ```
 
 The Release workflow (`.github/workflows/release.yml`) will:
