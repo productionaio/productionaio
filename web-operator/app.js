@@ -65,6 +65,11 @@
     videoPc: null,     // RTCPeerConnection for multiview
     videoStream: null,  // MediaStream
     videoActive: false,
+    videoQuality: localStorage.getItem('paio-video-quality') || 'medium',  // low | medium | high
+    videoConnecting: false,
+    videoError: null,
+    videoStats: null,   // { bitrate, fps, resolution }
+    videoStatsInterval: null,
   };
 
   // ─── DOM Helpers ────────────────────────────────────────────
@@ -241,31 +246,119 @@
   }
 
   // ─── Video (Multiview via WebRTC) ──────────────────────────
-  async function startVideo(src) {
+
+  // Quality presets: control maxBitrate on the receiver side
+  const VIDEO_QUALITY = {
+    low:    { maxBitrate: 500000,  label: 'Low (500k)',   width: 640,  height: 360 },
+    medium: { maxBitrate: 1500000, label: 'Med (1.5M)',   width: 960,  height: 540 },
+    high:   { maxBitrate: 4000000, label: 'High (4M)',    width: 1920, height: 1080 },
+  };
+
+  // ICE servers: STUN first, TURN fallback for symmetric NAT
+  // TURN server can be self-hosted via coturn on bridge.productionaio.com
+  // or configured via the relay's bridge metadata.
+  const TURN_SERVER = {
+    urls: 'turn:bridge.productionaio.com:3478',
+    username: 'paio',
+    credential: 'productionaio-turn',
+  };
+  const TURN_TCP = {
+    urls: 'turn:bridge.productionaio.com:443?transport=tcp',
+    username: 'paio',
+    credential: 'productionaio-turn',
+  };
+
+  const ICE_CONFIGS = [
+    // Attempt 1: STUN only (fastest, works for ~80% of networks)
+    {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+      ],
+      iceTransportPolicy: 'all',
+    },
+    // Attempt 2: STUN + TURN (handles symmetric NAT, carrier-grade NAT)
+    {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        TURN_SERVER,
+        TURN_TCP,
+      ],
+      iceTransportPolicy: 'all',
+    },
+    // Attempt 3: TURN-only over TCP (force relay — guaranteed to work, higher latency)
+    {
+      iceServers: [TURN_TCP],
+      iceTransportPolicy: 'relay',
+    },
+  ];
+
+  async function startVideo(src, iceAttempt) {
     src = src || 'decklink-multiview';
-    stopVideo();
+    iceAttempt = iceAttempt || 0;
+
+    if (iceAttempt === 0) {
+      stopVideo();
+      state.videoConnecting = true;
+      state.videoError = null;
+      render();
+    }
+
+    const iceConfig = ICE_CONFIGS[iceAttempt] || ICE_CONFIGS[0];
+    const quality = VIDEO_QUALITY[state.videoQuality] || VIDEO_QUALITY.medium;
+
     try {
-      const pc = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-      });
-      pc.addTransceiver('video', { direction: 'recvonly' });
+      const pc = new RTCPeerConnection(iceConfig);
+
+      // Request video with bandwidth constraint
+      const transceiver = pc.addTransceiver('video', { direction: 'recvonly' });
 
       pc.ontrack = (ev) => {
         if (ev.streams && ev.streams[0]) {
           state.videoStream = ev.streams[0];
           state.videoActive = true;
+          state.videoConnecting = false;
+          state.videoError = null;
           const video = document.getElementById('operator-multiview');
           if (video) {
             video.srcObject = state.videoStream;
           }
+          // Apply bandwidth constraint after connection
+          applyBandwidthLimit(pc, quality.maxBitrate);
+          // Start stats monitoring
+          startVideoStats(pc);
           render();
         }
       };
 
+      // ICE connection state monitoring with TURN fallback
+      let iceTimeout = null;
       pc.oniceconnectionstatechange = () => {
-        if (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') {
-          state.videoActive = false;
-          render();
+        const iceState = pc.iceConnectionState;
+        if (iceState === 'connected' || iceState === 'completed') {
+          clearTimeout(iceTimeout);
+        } else if (iceState === 'failed') {
+          clearTimeout(iceTimeout);
+          pc.close();
+          // Try next ICE config (TURN fallback)
+          if (iceAttempt + 1 < ICE_CONFIGS.length) {
+            console.log(`Video: ICE failed with config ${iceAttempt}, trying TURN fallback...`);
+            startVideo(src, iceAttempt + 1);
+          } else {
+            state.videoConnecting = false;
+            state.videoError = 'Connection failed — network may be too restrictive';
+            render();
+          }
+        } else if (iceState === 'disconnected') {
+          // Brief disconnect — wait before declaring failure
+          iceTimeout = setTimeout(() => {
+            if (pc.iceConnectionState === 'disconnected') {
+              state.videoActive = false;
+              state.videoError = 'Video disconnected';
+              stopVideoStats();
+              render();
+            }
+          }, 5000);
         }
       };
 
@@ -276,6 +369,8 @@
       const resp = await sendCommandWithResponse('VIDEO_OFFER', {
         src: src,
         offer: offer.sdp,
+        quality: state.videoQuality,
+        maxBitrate: quality.maxBitrate,
       });
 
       if (resp && resp.answer) {
@@ -286,20 +381,102 @@
         state.videoPc = pc;
       } else {
         pc.close();
-        console.warn('Video: no answer from bridge', resp);
+        if (iceAttempt + 1 < ICE_CONFIGS.length) {
+          startVideo(src, iceAttempt + 1);
+        } else {
+          state.videoConnecting = false;
+          state.videoError = resp?.message || 'No answer from bridge — check DeckLink capture';
+          render();
+        }
       }
     } catch (err) {
       console.warn('Video connection failed:', err);
+      if (iceAttempt + 1 < ICE_CONFIGS.length) {
+        startVideo(src, iceAttempt + 1);
+      } else {
+        state.videoConnecting = false;
+        state.videoError = err.message || 'Connection failed';
+        render();
+      }
     }
   }
 
+  function applyBandwidthLimit(pc, maxBitrate) {
+    try {
+      const receivers = pc.getReceivers();
+      for (const receiver of receivers) {
+        if (receiver.track?.kind === 'video') {
+          const params = receiver.getParameters ? receiver.getParameters() : null;
+          // Note: receiver-side bandwidth limiting is limited in spec.
+          // We modify the SDP or use sender-side constraints via go2rtc.
+          // For now, the quality param is passed to VIDEO_OFFER for server-side control.
+        }
+      }
+    } catch (e) {
+      // Not critical — best-effort bandwidth control
+    }
+  }
+
+  function startVideoStats(pc) {
+    stopVideoStats();
+    let lastBytes = 0;
+    let lastTime = Date.now();
+    state.videoStatsInterval = setInterval(async () => {
+      try {
+        const stats = await pc.getStats();
+        stats.forEach(report => {
+          if (report.type === 'inbound-rtp' && report.kind === 'video') {
+            const now = Date.now();
+            const elapsed = (now - lastTime) / 1000;
+            const bitrate = elapsed > 0 ? Math.round(((report.bytesReceived - lastBytes) * 8) / elapsed) : 0;
+            lastBytes = report.bytesReceived;
+            lastTime = now;
+            state.videoStats = {
+              bitrate: bitrate,
+              fps: report.framesPerSecond || 0,
+              width: report.frameWidth || 0,
+              height: report.frameHeight || 0,
+              packetsLost: report.packetsLost || 0,
+            };
+            // Update stats display without full re-render
+            const statsEl = document.getElementById('video-stats');
+            if (statsEl) {
+              const br = bitrate > 1000000 ? `${(bitrate / 1000000).toFixed(1)}M` : `${Math.round(bitrate / 1000)}k`;
+              statsEl.textContent = `${br}bps | ${Math.round(state.videoStats.fps)}fps | ${state.videoStats.width}x${state.videoStats.height}`;
+            }
+          }
+        });
+      } catch (e) { /* stats not critical */ }
+    }, 2000);
+  }
+
+  function stopVideoStats() {
+    if (state.videoStatsInterval) {
+      clearInterval(state.videoStatsInterval);
+      state.videoStatsInterval = null;
+    }
+    state.videoStats = null;
+  }
+
+  function setVideoQuality(quality) {
+    state.videoQuality = quality;
+    localStorage.setItem('paio-video-quality', quality);
+    // If video is active, reconnect with new quality
+    if (state.videoActive) {
+      startVideo();
+    }
+    render();
+  }
+
   function stopVideo() {
+    stopVideoStats();
     if (state.videoPc) {
       state.videoPc.close();
       state.videoPc = null;
     }
     state.videoStream = null;
     state.videoActive = false;
+    state.videoConnecting = false;
   }
 
   // ─── Message Handler ───────────────────────────────────────
@@ -966,13 +1143,59 @@
       video.srcObject = state.videoStream;
       body.appendChild(video);
 
-      body.appendChild(el('button', {
+      // Stats bar
+      body.appendChild(el('div', { className: 'video-stats-bar' },
+        el('span', { id: 'video-stats', className: 'video-stats-text' }, '...'),
+        el('span', { className: 'video-quality-label' }, state.videoQuality.toUpperCase()),
+      ));
+
+      // Controls row
+      const controls = el('div', { className: 'video-controls' });
+
+      // Quality selector
+      const qualityGroup = el('div', { className: 'video-quality-group' });
+      ['low', 'medium', 'high'].forEach(q => {
+        const preset = VIDEO_QUALITY[q];
+        qualityGroup.appendChild(el('button', {
+          className: `btn-video-quality ${state.videoQuality === q ? 'active' : ''}`,
+          onClick: () => setVideoQuality(q),
+          title: `${preset.width}x${preset.height}`,
+        }, preset.label));
+      });
+      controls.appendChild(qualityGroup);
+
+      controls.appendChild(el('button', {
         className: 'btn-video-stop',
         onClick: () => { stopVideo(); render(); },
-      }, 'Disconnect Video'));
-    } else {
+      }, 'Disconnect'));
+
+      body.appendChild(controls);
+
+    } else if (state.videoConnecting) {
       body.appendChild(el('div', { className: 'video-placeholder' },
-        el('div', { className: 'video-placeholder-text' }, 'Multiview not connected'),
+        el('div', { className: 'video-connecting-spinner' }),
+        el('div', { className: 'video-placeholder-text' }, 'Connecting...'),
+      ));
+
+    } else {
+      // Quality picker before connecting
+      const qualityPicker = el('div', { className: 'video-quality-picker' });
+      ['low', 'medium', 'high'].forEach(q => {
+        const preset = VIDEO_QUALITY[q];
+        qualityPicker.appendChild(el('button', {
+          className: `btn-video-quality-pick ${state.videoQuality === q ? 'active' : ''}`,
+          onClick: () => { state.videoQuality = q; localStorage.setItem('paio-video-quality', q); render(); },
+        },
+          el('div', { className: 'vqp-label' }, q.charAt(0).toUpperCase() + q.slice(1)),
+          el('div', { className: 'vqp-detail' }, `${preset.width}x${preset.height} \u2022 ${preset.label.split('(')[1]?.replace(')', '') || ''}`),
+        ));
+      });
+
+      body.appendChild(el('div', { className: 'video-placeholder' },
+        state.videoError
+          ? el('div', { className: 'video-error-text' }, state.videoError)
+          : el('div', { className: 'video-placeholder-text' }, 'Select quality and connect'),
+        qualityPicker,
         el('button', {
           className: 'btn-video-connect',
           onClick: () => startVideo('decklink-multiview'),

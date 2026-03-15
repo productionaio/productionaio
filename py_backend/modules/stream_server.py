@@ -182,6 +182,7 @@ def _write_go2rtc_config(port: int) -> Optional[str]:
     }
     try:
         # Write as YAML-compatible (go2rtc also accepts YAML with simple key: value)
+        # Include STUN + TURN for NAT traversal to remote operators
         lines = [
             f'api:',
             f'  listen: ":{port}"',
@@ -189,6 +190,12 @@ def _write_go2rtc_config(port: int) -> Optional[str]:
             f'  ice_servers:',
             f'    - urls: [stun:stun.l.google.com:19302]',
             f'    - urls: [stun:stun1.l.google.com:19302]',
+            f'    - urls: [turn:bridge.productionaio.com:3478]',
+            f'      username: paio',
+            f'      credential: productionaio-turn',
+            f'    - urls: [turn:bridge.productionaio.com:443?transport=tcp]',
+            f'      username: paio',
+            f'      credential: productionaio-turn',
         ]
         with open(config_path, 'w') as f:
             f.write('\n'.join(lines) + '\n')
