@@ -53,6 +53,7 @@ function App() {
     const [loadingProgress, setLoadingProgress] = React.useState(0);
     const [relayLatency, setRelayLatency] = React.useState(null); // { latency_ms } | null
     const [hostname, setHostname] = React.useState('ProductionAIO'); // Computer name for relay bridge
+    const hostnameRef = React.useRef('ProductionAIO');
     const [streamOutputs, setStreamOutputs] = React.useState({}); // { stream_id: { active, dest, uptime } }
 
     const handleCommand = async (type, data) => {
@@ -142,7 +143,7 @@ function App() {
         const isLocal = !response?.relay && !response?.remote;
         if (isLocal && !churchData._demo) {
             startRelayBridge(
-                hostname || 'ProductionAIO',
+                hostnameRef.current || 'ProductionAIO',
                 churchData.persistent_id
             );
             // Push device metadata + project name to relay after a short delay
@@ -1188,6 +1189,7 @@ function App() {
                     type: 'GET_CONFIG_PATH', data: {}
                 });
                 if (cfgResp?.hostname) {
+                    hostnameRef.current = cfgResp.hostname;
                     setHostname(cfgResp.hostname);
                 }
             } catch (e) { /* best effort */ }
