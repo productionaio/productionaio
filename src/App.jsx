@@ -52,6 +52,7 @@ function App() {
     const [loadingProgress, setLoadingProgress] = React.useState(0);
     const [relayLatency, setRelayLatency] = React.useState(null); // { latency_ms } | null
     const [hostname, setHostname] = React.useState('ProductionAIO'); // Computer name for relay bridge
+    const [streamOutputs, setStreamOutputs] = React.useState({}); // { stream_id: { active, dest, uptime } }
 
     const handleCommand = async (type, data) => {
         try {
@@ -1933,6 +1934,18 @@ function App() {
                                             ) : (
                                                 <div className="io-empty">Connect mixer to view I/O routing</div>
                                             )}
+                                        </div>
+
+                                        {/* Streaming Output */}
+                                        <div className="io-section">
+                                            <div className="io-section-title">Stream Output</div>
+                                            <StreamOutputPanel
+                                                streamOutputs={streamOutputs}
+                                                onStart={(id, config) => handleCommand('START_STREAM', { stream_id: id, ...config })
+                                                    .then(r => { if (r?.status === 'ok') handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; })}
+                                                onStop={(id) => handleCommand('STOP_STREAM', { stream_id: id })
+                                                    .then(r => { handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; })}
+                                            />
                                         </div>
                                     </div>
                                 )}

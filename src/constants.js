@@ -63,6 +63,9 @@ const PAIO = {
         'MIXER_SET_SOURCE',
         'QUERY_MIXER_STATE',
         'LOAD_SCENES',
+        'STREAM_STATUS',
+        'RENAME_SAVED_BRIDGE',
+        'VIDEO_OFFER',
     ],
 
     // ─── Polling Intervals (ms) ──────────────────────────────────

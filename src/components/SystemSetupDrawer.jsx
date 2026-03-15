@@ -278,6 +278,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         setSelectedProfile(profile);
         setFormData({
             name: profile.name || '',
+            persistent_id: profile.persistent_id || undefined,
             cameras: (profile.cameras || []).map(c => ({
                 ...c,
                 atem_input: c.atem_input || '',

@@ -332,6 +332,8 @@ def _listener_loop():
     global _running
     while _running:
         try:
+            if not _socket:
+                break
             _socket.settimeout(1.0)
             data, addr = _socket.recvfrom(4096)
             address, args = _parse_osc_message(data)
@@ -339,10 +341,14 @@ def _listener_loop():
                 _handle_osc_update(address, args)
         except socket.timeout:
             continue
+        except OSError:
+            # Socket closed or network gone — exit cleanly
+            break
         except Exception as e:
             if _running:
-                # Don't spam on shutdown
                 time.sleep(0.1)
+            else:
+                break
 
 
 def _handle_osc_update(address, args):
@@ -767,7 +773,6 @@ def set_fader(target, index, value, bus=None):
     with _lock:
         if target == 'ch' and 1 <= index <= 32:
             if bus:
-                # Set send level to a specific bus
                 bus_idx = int(bus)
                 addr = f'/ch/{index:02d}/mix/{bus_idx:02d}/level'
                 if bus_idx not in _channels[index]['sends']:
@@ -787,8 +792,7 @@ def set_fader(target, index, value, bus=None):
             _main['fader'] = round(value, 4)
         else:
             return False
-
-    _send_osc(addr, value)
+        _send_osc(addr, value)
     return True
 
 
@@ -827,8 +831,7 @@ def set_mute(target, index, muted, bus=None):
             _main['mute'] = muted
         else:
             return False
-
-    _send_osc(addr, osc_val)
+        _send_osc(addr, osc_val)
     return True
 
 
@@ -868,7 +871,7 @@ def set_pan(target, index, value):
             _buses[index]['pan'] = round(value, 4)
         else:
             return False
-    _send_osc(addr, value)
+        _send_osc(addr, value)
     return True
 
 
@@ -887,7 +890,7 @@ def set_name(target, index, name):
             _buses[index]['name'] = name
         else:
             return False
-    _send_osc(addr, name)
+        _send_osc(addr, name)
     return True
 
 
@@ -974,7 +977,7 @@ def set_source(channel, source):
             return False
         _channels[channel]['source'] = int(source)
         addr = f'/ch/{channel:02d}/config/source'
-    _send_osc(addr, int(source))
+        _send_osc(addr, int(source))
     return True
 
 

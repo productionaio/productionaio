@@ -8,6 +8,8 @@ import uuid
 import signal
 import datetime
 import platform
+import threading
+import tempfile
 
 # Log and exit cleanly on SIGTERM/SIGINT so Electron sees a real exit code
 # instead of `code null`. This helps diagnose unexpected kills.
@@ -44,6 +46,44 @@ if _args.config_dir:
 else:
     CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')
 
+# Thread-safe config access
+_config_lock = threading.Lock()
+
+
+def _read_config():
+    """Thread-safe read of config.json."""
+    with _config_lock:
+        if os.path.exists(CONFIG_PATH):
+            with open(CONFIG_PATH, 'r') as f:
+                return json.load(f)
+        return {"churches": [], "default_profile": None, "role": None, "last_connected_profile": None}
+
+
+def _write_config(config):
+    """Thread-safe atomic write of config.json (write to temp, then rename)."""
+    with _config_lock:
+        config_dir = os.path.dirname(CONFIG_PATH)
+        fd, tmp_path = tempfile.mkstemp(dir=config_dir, suffix='.json.tmp')
+        try:
+            with os.fdopen(fd, 'w') as f:
+                json.dump(config, f, indent=2)
+            # Atomic rename (POSIX); on Windows this may fail if target exists
+            if os.name == 'nt':
+                if os.path.exists(CONFIG_PATH):
+                    os.replace(tmp_path, CONFIG_PATH)
+                else:
+                    os.rename(tmp_path, CONFIG_PATH)
+            else:
+                os.rename(tmp_path, CONFIG_PATH)
+        except Exception:
+            # Clean up temp file on failure
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
+
 print("🐍 Python backend starting — loading modules...", flush=True)
 
 try:
@@ -62,6 +102,7 @@ try:
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
     from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
     from modules.x32_client import connect_x32, disconnect_x32, set_fader as x32_set_fader, set_mute as x32_set_mute, get_state as x32_get_state, get_status as x32_get_status
+    from modules.stream_output import start_stream as stream_start, stop_stream as stream_stop, stop_all as stream_stop_all, get_status as stream_get_status
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -243,18 +284,12 @@ def dispatch_command(cmd_type, data):
 
         # Auto-save last connected profile + ensure profile exists in config
         try:
-            if os.path.exists(CONFIG_PATH):
-                with open(CONFIG_PATH, 'r') as _f:
-                    _cfg = json.load(_f)
-            else:
-                _cfg = {"churches": [], "default_profile": None, "role": None, "last_connected_profile": None}
+            _cfg = _read_config()
             _cfg['last_connected_profile'] = church_name
-            # Defense-in-depth: if this profile doesn't exist yet, save it now
-            # (covers case where SAVE_PROFILE command failed due to ZMQ timeout)
             _churches = _cfg.get('churches', [])
             _existing = next((c for c in _churches if c.get('name') == church_name), None)
             if not _existing:
-                _profile = dict(data)  # full connect data IS the profile
+                _profile = dict(data)
                 if not _profile.get('persistent_id'):
                     _profile['persistent_id'] = str(uuid.uuid4())
                 _profile['last_used'] = datetime.datetime.now().isoformat()
@@ -262,10 +297,8 @@ def dispatch_command(cmd_type, data):
                 _cfg['churches'] = _churches
                 print(f"  💾 Auto-saved new profile: {church_name}", flush=True)
             else:
-                # Update last_used timestamp
                 _existing['last_used'] = datetime.datetime.now().isoformat()
-            with open(CONFIG_PATH, 'w') as _f:
-                json.dump(_cfg, _f, indent=2)
+            _write_config(_cfg)
         except Exception:
             pass  # Non-critical
 
@@ -292,6 +325,7 @@ def dispatch_command(cmd_type, data):
         except Exception:
             pass
         stop_decklink()
+        stream_stop_all()
         stop_stream_server()
         response["message"] = "Disconnected"
         update_state("connected", False)
@@ -304,15 +338,8 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'SAVE_PROFILE':
         profile = data.get('profile', {})
-        config_path = CONFIG_PATH
-
         try:
-            if os.path.exists(config_path):
-                with open(config_path, 'r') as f:
-                    config = json.load(f)
-            else:
-                config = {"churches": [], "default_profile": None}
-
+            config = _read_config()
             churches = config.get('churches', [])
 
             # Match by persistent_id first (handles renames), fall back to name
@@ -323,7 +350,6 @@ def dispatch_command(cmd_type, data):
             if existing_idx is None:
                 existing_idx = next((i for i, c in enumerate(churches) if c.get('name') == profile.get('name')), None)
 
-            # Ensure persistent_id exists
             if not profile.get('persistent_id'):
                 profile['persistent_id'] = str(uuid.uuid4())
 
@@ -335,27 +361,21 @@ def dispatch_command(cmd_type, data):
                 print(f"💾 Saved new profile: {profile.get('name')}")
 
             config['churches'] = churches
-
-            with open(config_path, 'w') as f:
-                json.dump(config, f, indent=2)
+            _write_config(config)
 
             response["message"] = f"Profile '{profile.get('name')}' saved successfully"
             response["profile_count"] = len(churches)
-            print(f"✅ Profile saved to: {config_path}")
+            print(f"✅ Profile saved to: {CONFIG_PATH}")
         except Exception as e:
             response = {"status": "error", "message": f"Failed to save profile: {str(e)}"}
             print(f"❌ Error saving profile: {e}")
-            import traceback
             traceback.print_exc()
 
     elif cmd_type == 'LOAD_PROFILES':
-        config_path = CONFIG_PATH
         try:
-            with open(config_path, 'r') as f:
-                config = json.load(f)
+            config = _read_config()
             churches = config.get('churches', [])
 
-            # Auto-generate persistent_id for any profile missing one
             needs_save = False
             for church in churches:
                 if not church.get('persistent_id'):
@@ -363,8 +383,7 @@ def dispatch_command(cmd_type, data):
                     needs_save = True
             if needs_save:
                 config['churches'] = churches
-                with open(config_path, 'w') as f:
-                    json.dump(config, f, indent=2)
+                _write_config(config)
 
             response["profiles"] = churches
             response["role"] = config.get('role', None)
@@ -374,21 +393,12 @@ def dispatch_command(cmd_type, data):
             response = {"status": "error", "message": f"Failed to load profiles: {str(e)}"}
 
     elif cmd_type == 'SET_APP_CONFIG':
-        config_path = CONFIG_PATH
         try:
-            if os.path.exists(config_path):
-                with open(config_path, 'r') as f:
-                    config = json.load(f)
-            else:
-                config = {"churches": [], "default_profile": None, "role": None, "last_connected_profile": None}
-
-            # Merge provided keys into config (only known keys)
+            config = _read_config()
             for key in ('role', 'last_connected_profile'):
                 if key in data:
                     config[key] = data[key]
-
-            with open(config_path, 'w') as f:
-                json.dump(config, f, indent=2)
+            _write_config(config)
 
             response["message"] = "App config updated"
             response["role"] = config.get('role')
@@ -399,32 +409,25 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'DELETE_PROFILE':
         profile_name = data.get('name', '')
-        config_path = CONFIG_PATH
-        try:
-            if os.path.exists(config_path):
-                with open(config_path, 'r') as f:
-                    config = json.load(f)
-            else:
-                config = {"churches": [], "default_profile": None}
+        if not profile_name:
+            response = {"status": "error", "message": "No profile name provided"}
+        else:
+            try:
+                config = _read_config()
+                churches = config.get('churches', [])
+                original_count = len(churches)
+                churches = [c for c in churches if c.get('name') != profile_name]
+                config['churches'] = churches
+                if config.get('last_connected_profile') == profile_name:
+                    config['last_connected_profile'] = None
+                _write_config(config)
 
-            churches = config.get('churches', [])
-            original_count = len(churches)
-            churches = [c for c in churches if c.get('name') != profile_name]
-            config['churches'] = churches
-
-            # Clear last_connected if it was the deleted profile
-            if config.get('last_connected_profile') == profile_name:
-                config['last_connected_profile'] = None
-
-            with open(config_path, 'w') as f:
-                json.dump(config, f, indent=2)
-
-            deleted = original_count - len(churches)
-            response["message"] = f"Deleted {deleted} profile(s)"
-            response["profile_count"] = len(churches)
-            print(f"  Deleted profile: {profile_name}", flush=True)
-        except Exception as e:
-            response = {"status": "error", "message": f"Failed to delete profile: {str(e)}"}
+                deleted = original_count - len(churches)
+                response["message"] = f"Deleted {deleted} profile(s)"
+                response["profile_count"] = len(churches)
+                print(f"  Deleted profile: {profile_name}", flush=True)
+            except Exception as e:
+                response = {"status": "error", "message": f"Failed to delete profile: {str(e)}"}
 
     elif cmd_type == 'GET_CONFIG_PATH':
         response["config_path"] = CONFIG_PATH
@@ -436,8 +439,7 @@ def dispatch_command(cmd_type, data):
         profile_name = data.get('name', '')
         export_path = data.get('path', '')
         try:
-            with open(CONFIG_PATH, 'r') as f:
-                config = json.load(f)
+            config = _read_config()
             churches = config.get('churches', [])
             profile = next((c for c in churches if c.get('name') == profile_name), None)
             if not profile:
@@ -466,18 +468,15 @@ def dispatch_command(cmd_type, data):
                 if not project.get('persistent_id'):
                     project['persistent_id'] = str(uuid.uuid4())
                 project['last_used'] = datetime.datetime.now().isoformat()
-                with open(CONFIG_PATH, 'r') as f:
-                    config = json.load(f)
+                config = _read_config()
                 churches = config.get('churches', [])
-                # Check for duplicate by persistent_id
                 existing_idx = next((i for i, c in enumerate(churches) if c.get('persistent_id') == project.get('persistent_id')), None)
                 if existing_idx is not None:
                     churches[existing_idx] = project
                 else:
                     churches.append(project)
                 config['churches'] = churches
-                with open(CONFIG_PATH, 'w') as f:
-                    json.dump(config, f, indent=2)
+                _write_config(config)
                 response["message"] = f"Imported project: {project['name']}"
                 response["profile"] = project
         except Exception as e:
@@ -485,28 +484,19 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'SAVE_OPERATOR_BRIDGE':
         bridge_data = data.get('bridge', {})
-        config_path = CONFIG_PATH
         try:
-            if os.path.exists(config_path):
-                with open(config_path, 'r') as f:
-                    config = json.load(f)
-            else:
-                config = {}
-
+            config = _read_config()
             bridges = config.get('operator_bridges', [])
-            # Deduplicate by persistentId or name
             pid = bridge_data.get('persistentId')
             bname = bridge_data.get('name')
             bridges = [b for b in bridges if not (
                 (pid and b.get('persistentId') == pid) or
                 (not pid and b.get('name') == bname)
             )]
-            bridges.insert(0, bridge_data)  # Most recent first
-            bridges = bridges[:20]  # Keep max 20
+            bridges.insert(0, bridge_data)
+            bridges = bridges[:20]
             config['operator_bridges'] = bridges
-
-            with open(config_path, 'w') as f:
-                json.dump(config, f, indent=2)
+            _write_config(config)
 
             response["message"] = "Operator bridge saved"
             response["bridge_count"] = len(bridges)
@@ -516,20 +506,13 @@ def dispatch_command(cmd_type, data):
     elif cmd_type == 'RENAME_SAVED_BRIDGE':
         idx = data.get('index', -1)
         new_name = data.get('newName', '').strip()
-        config_path = CONFIG_PATH
         try:
-            if os.path.exists(config_path):
-                with open(config_path, 'r') as f:
-                    config = json.load(f)
-            else:
-                config = {}
-
+            config = _read_config()
             bridges = config.get('operator_bridges', [])
             if 0 <= idx < len(bridges) and new_name:
                 bridges[idx]['name'] = new_name
                 config['operator_bridges'] = bridges
-                with open(config_path, 'w') as f:
-                    json.dump(config, f, indent=2)
+                _write_config(config)
                 response["message"] = f"Bridge renamed to {new_name}"
             else:
                 response = {"status": "error", "message": "Invalid index or empty name"}
@@ -537,14 +520,8 @@ def dispatch_command(cmd_type, data):
             response = {"status": "error", "message": f"Failed to rename bridge: {str(e)}"}
 
     elif cmd_type == 'LOAD_OPERATOR_BRIDGES':
-        config_path = CONFIG_PATH
         try:
-            if os.path.exists(config_path):
-                with open(config_path, 'r') as f:
-                    config = json.load(f)
-            else:
-                config = {}
-
+            config = _read_config()
             response["bridges"] = config.get('operator_bridges', [])
             response["operator_name"] = config.get('operator_name', '')
             response["message"] = f"Loaded {len(response['bridges'])} operator bridges"
@@ -553,19 +530,10 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'SAVE_OPERATOR_NAME':
         op_name = data.get('name', '')
-        config_path = CONFIG_PATH
         try:
-            if os.path.exists(config_path):
-                with open(config_path, 'r') as f:
-                    config = json.load(f)
-            else:
-                config = {}
-
+            config = _read_config()
             config['operator_name'] = op_name
-
-            with open(config_path, 'w') as f:
-                json.dump(config, f, indent=2)
-
+            _write_config(config)
             response["message"] = "Operator name saved"
         except Exception as e:
             response = {"status": "error", "message": f"Failed to save operator name: {str(e)}"}
@@ -575,14 +543,8 @@ def dispatch_command(cmd_type, data):
         scene_data = data.get('scene_data', {})
         project_name = data.get('project_name', '')
 
-        config_path = CONFIG_PATH
         try:
-            if os.path.exists(config_path):
-                with open(config_path, 'r') as f:
-                    config = json.load(f)
-            else:
-                config = {"churches": [], "scenes": []}
-
+            config = _read_config()
             scene = {
                 'id': scene_id,
                 'name': data.get('name', f'Scene {scene_id}'),
@@ -590,7 +552,6 @@ def dispatch_command(cmd_type, data):
                 'timestamp': time.time()
             }
 
-            # Store per-project if project_name provided
             if project_name:
                 churches = config.get('churches', [])
                 proj_idx = next((i for i, c in enumerate(churches) if c.get('name') == project_name), None)
@@ -604,7 +565,6 @@ def dispatch_command(cmd_type, data):
                     churches[proj_idx]['scenes'] = proj_scenes
                     config['churches'] = churches
                 else:
-                    # Fallback to global if project not found
                     scenes = config.get('scenes', [])
                     existing_idx = next((i for i, s in enumerate(scenes) if s.get('id') == scene_id), None)
                     if existing_idx is not None:
@@ -621,9 +581,7 @@ def dispatch_command(cmd_type, data):
                     scenes.append(scene)
                 config['scenes'] = scenes
 
-            with open(config_path, 'w') as f:
-                json.dump(config, f, indent=2)
-
+            _write_config(config)
             response["message"] = f"Scene {scene_id} stored"
             print(f"💾 Stored scene: {scene_id} (project: {project_name or 'global'})")
             publish_event("SCENE_STORED", {"scene_id": scene_id})
@@ -633,81 +591,55 @@ def dispatch_command(cmd_type, data):
     elif cmd_type == 'RECALL_SCENE':
         scene_id = data.get('scene_id', 1)
         project_name = data.get('project_name', '')
-        config_path = CONFIG_PATH
-
         try:
-            if os.path.exists(config_path):
-                with open(config_path, 'r') as f:
-                    config = json.load(f)
+            config = _read_config()
+            scene = None
+            if project_name:
+                churches = config.get('churches', [])
+                proj = next((c for c in churches if c.get('name') == project_name), None)
+                if proj:
+                    scene = next((s for s in proj.get('scenes', []) if s.get('id') == scene_id), None)
+            if not scene:
+                scene = next((s for s in config.get('scenes', []) if s.get('id') == scene_id), None)
 
-                # Try per-project scenes first
-                scene = None
-                if project_name:
-                    churches = config.get('churches', [])
-                    proj = next((c for c in churches if c.get('name') == project_name), None)
-                    if proj:
-                        proj_scenes = proj.get('scenes', [])
-                        scene = next((s for s in proj_scenes if s.get('id') == scene_id), None)
-
-                # Fallback to global scenes
-                if not scene:
-                    scenes = config.get('scenes', [])
-                    scene = next((s for s in scenes if s.get('id') == scene_id), None)
-
-                if scene:
-                    scene_data = scene.get('data', {})
-
-                    # Restore ATEM program/preview
-                    atem_state = scene_data.get('atem', {})
-                    if atem_state:
-                        atem_id = atem_state.get('atem_id', 'atem1')
-                        if 'program' in atem_state:
-                            send_atem_command(atem_id, 'program', {
-                                'input': atem_state['program'],
-                                'me': atem_state.get('me', 0)
-                            })
-                        if 'preview' in atem_state:
-                            send_atem_command(atem_id, 'preview', {
-                                'input': atem_state['preview'],
-                                'me': atem_state.get('me', 0)
-                            })
-
-                    response["message"] = f"Scene {scene_id} recalled"
-                    response["scene_data"] = scene_data  # Return to frontend for UI state restore
-                    print(f"📍 Recalled scene: {scene_id}")
-                    publish_event("SCENE_RECALLED", {"scene_id": scene_id})
-                else:
-                    response = {"status": "error", "message": f"Scene {scene_id} not found"}
+            if scene:
+                scene_data = scene.get('data', {})
+                atem_state = scene_data.get('atem', {})
+                if atem_state:
+                    atem_id = atem_state.get('atem_id', 'atem1')
+                    if 'program' in atem_state:
+                        send_atem_command(atem_id, 'program', {
+                            'input': atem_state['program'],
+                            'me': atem_state.get('me', 0)
+                        })
+                    if 'preview' in atem_state:
+                        send_atem_command(atem_id, 'preview', {
+                            'input': atem_state['preview'],
+                            'me': atem_state.get('me', 0)
+                        })
+                response["message"] = f"Scene {scene_id} recalled"
+                response["scene_data"] = scene_data
+                print(f"📍 Recalled scene: {scene_id}")
+                publish_event("SCENE_RECALLED", {"scene_id": scene_id})
             else:
-                response = {"status": "error", "message": "No scenes stored"}
+                response = {"status": "error", "message": f"Scene {scene_id} not found"}
         except Exception as e:
             response = {"status": "error", "message": f"Failed to recall scene: {str(e)}"}
 
     elif cmd_type == 'LOAD_SCENES':
         project_name = data.get('project_name', '')
-        config_path = CONFIG_PATH
         try:
-            if os.path.exists(config_path):
-                with open(config_path, 'r') as f:
-                    config = json.load(f)
-
-                scenes = []
-                # Try per-project scenes first
-                if project_name:
-                    churches = config.get('churches', [])
-                    proj = next((c for c in churches if c.get('name') == project_name), None)
-                    if proj:
-                        scenes = proj.get('scenes', [])
-
-                # Fallback to global scenes
-                if not scenes:
-                    scenes = config.get('scenes', [])
-
-                response["scenes"] = scenes
-                response["message"] = f"Loaded {len(scenes)} scenes"
-            else:
-                response["scenes"] = []
-                response["message"] = "No scenes stored"
+            config = _read_config()
+            scenes = []
+            if project_name:
+                churches = config.get('churches', [])
+                proj = next((c for c in churches if c.get('name') == project_name), None)
+                if proj:
+                    scenes = proj.get('scenes', [])
+            if not scenes:
+                scenes = config.get('scenes', [])
+            response["scenes"] = scenes
+            response["message"] = f"Loaded {len(scenes)} scenes"
         except Exception as e:
             response = {"status": "error", "message": f"Failed to load scenes: {str(e)}"}
 
@@ -720,9 +652,43 @@ def dispatch_command(cmd_type, data):
             response["devices"] = []
             response["message"] = f"Device scan error: {str(e)}"
 
+    elif cmd_type == 'START_STREAM':
+        stream_id = data.get('stream_id', 'stream-1')
+        result = stream_start(stream_id, data)
+        response.update(result)
+
+    elif cmd_type == 'STOP_STREAM':
+        stream_id = data.get('stream_id', 'stream-1')
+        result = stream_stop(stream_id)
+        response.update(result)
+
+    elif cmd_type == 'STREAM_STATUS':
+        response["streams"] = stream_get_status()
+        response["message"] = "Stream status"
+
     elif cmd_type == 'BRIDGE_STATUS':
         response["bridge"] = bridge_get_status()
         response["message"] = "Bridge status"
+
+    elif cmd_type == 'VIDEO_OFFER':
+        # WebRTC signaling proxy: operator sends SDP offer, we forward to go2rtc
+        stream_src = data.get('src', 'decklink-multiview')
+        sdp_offer = data.get('offer', '')
+        if not sdp_offer:
+            response = {"status": "error", "message": "No SDP offer provided"}
+        else:
+            try:
+                from modules.stream_server import GO2RTC_PORT
+                from urllib import request as urlreq
+                url = f"http://localhost:{GO2RTC_PORT}/api/webrtc?src={stream_src}"
+                req = urlreq.Request(url, data=sdp_offer.encode('utf-8'), method='POST')
+                req.add_header('Content-Type', 'application/sdp')
+                with urlreq.urlopen(req, timeout=5) as resp:
+                    answer = resp.read().decode('utf-8')
+                response["answer"] = answer
+                response["message"] = "WebRTC answer generated"
+            except Exception as e:
+                response = {"status": "error", "message": f"WebRTC signaling failed: {str(e)}"}
 
     elif cmd_type == 'PING':
         response["message"] = "pong"
@@ -979,9 +945,7 @@ def dispatch_command(cmd_type, data):
             except Exception:
                 pass
 
-            # Write empty config
-            with open(CONFIG_PATH, 'w') as f:
-                json.dump({}, f, indent=2)
+            _write_config({})
 
             response["message"] = "All data has been reset"
             print("🗑️  All app data reset — config.json wiped", flush=True)

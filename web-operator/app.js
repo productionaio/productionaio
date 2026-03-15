@@ -60,6 +60,11 @@
     // UI
     collapsedSections: {},
     toastTimer: null,
+
+    // Video
+    videoPc: null,     // RTCPeerConnection for multiview
+    videoStream: null,  // MediaStream
+    videoActive: false,
   };
 
   // ─── DOM Helpers ────────────────────────────────────────────
@@ -199,6 +204,7 @@
     state.intentionalDisconnect = true;
     clearTimeout(state.reconnectTimer);
     state.reconnectAttempt = 0;
+    stopVideo();
     if (state.ws) {
       state.ws.close();
       state.ws = null;
@@ -232,6 +238,68 @@
       }, REQUEST_TIMEOUT_MS);
       state.pendingRequests.set(id, { resolve, reject, timeout });
     });
+  }
+
+  // ─── Video (Multiview via WebRTC) ──────────────────────────
+  async function startVideo(src) {
+    src = src || 'decklink-multiview';
+    stopVideo();
+    try {
+      const pc = new RTCPeerConnection({
+        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+      });
+      pc.addTransceiver('video', { direction: 'recvonly' });
+
+      pc.ontrack = (ev) => {
+        if (ev.streams && ev.streams[0]) {
+          state.videoStream = ev.streams[0];
+          state.videoActive = true;
+          const video = document.getElementById('operator-multiview');
+          if (video) {
+            video.srcObject = state.videoStream;
+          }
+          render();
+        }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        if (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') {
+          state.videoActive = false;
+          render();
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+
+      // Send SDP offer through relay → bridge → go2rtc
+      const resp = await sendCommandWithResponse('VIDEO_OFFER', {
+        src: src,
+        offer: offer.sdp,
+      });
+
+      if (resp && resp.answer) {
+        await pc.setRemoteDescription(new RTCSessionDescription({
+          type: 'answer',
+          sdp: resp.answer,
+        }));
+        state.videoPc = pc;
+      } else {
+        pc.close();
+        console.warn('Video: no answer from bridge', resp);
+      }
+    } catch (err) {
+      console.warn('Video connection failed:', err);
+    }
+  }
+
+  function stopVideo() {
+    if (state.videoPc) {
+      state.videoPc.close();
+      state.videoPc = null;
+    }
+    state.videoStream = null;
+    state.videoActive = false;
   }
 
   // ─── Message Handler ───────────────────────────────────────
@@ -844,6 +912,9 @@
       return surface;
     }
 
+    // Multiview video
+    surface.appendChild(renderVideoSection());
+
     // ATEM section
     if (hasAtem) {
       surface.appendChild(renderAtemSection());
@@ -863,6 +934,54 @@
     surface.appendChild(renderSceneSection());
 
     return surface;
+  }
+
+  // ─── Video Section ─────────────────────────────────────────
+  function renderVideoSection() {
+    const collapsed = state.collapsedSections['video'];
+    const section = el('div', {
+      className: `section ${collapsed ? 'collapsed' : ''}`,
+      id: 'section-video',
+    });
+
+    section.appendChild(el('div', {
+      className: 'section-header',
+      onClick: () => toggleSection('video'),
+    },
+      el('span', { className: 'section-icon' }, '\uD83D\uDCF9'),
+      el('span', { className: 'section-title' }, 'Multiview'),
+      el('span', { className: 'section-chevron' }, '\u25BC'),
+    ));
+
+    const body = el('div', { className: 'section-body' });
+
+    if (state.videoActive && state.videoStream) {
+      const video = el('video', {
+        id: 'operator-multiview',
+        className: 'multiview-video',
+        autoplay: '',
+        playsinline: '',
+        muted: '',
+      });
+      video.srcObject = state.videoStream;
+      body.appendChild(video);
+
+      body.appendChild(el('button', {
+        className: 'btn-video-stop',
+        onClick: () => { stopVideo(); render(); },
+      }, 'Disconnect Video'));
+    } else {
+      body.appendChild(el('div', { className: 'video-placeholder' },
+        el('div', { className: 'video-placeholder-text' }, 'Multiview not connected'),
+        el('button', {
+          className: 'btn-video-connect',
+          onClick: () => startVideo('decklink-multiview'),
+        }, '\uD83D\uDCF9 Connect Multiview'),
+      ));
+    }
+
+    section.appendChild(body);
+    return section;
   }
 
   // ─── ATEM Section ──────────────────────────────────────────
