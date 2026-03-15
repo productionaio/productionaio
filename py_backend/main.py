@@ -811,6 +811,54 @@ def dispatch_command(cmd_type, data):
         except Exception as e:
             response = {"status": "error", "message": f"Mixer query failed: {str(e)}"}
 
+    elif cmd_type == 'MIXER_SET_PAN':
+        try:
+            from modules.x32_client import set_pan as x32_set_pan
+            x32_set_pan(data.get('target', 'ch'), data.get('index', 1), data.get('value', 0.5))
+            response["message"] = "Pan set"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'MIXER_RENAME':
+        try:
+            from modules.x32_client import set_name as x32_set_name
+            x32_set_name(data.get('target', 'ch'), data.get('index', 1), data.get('name', ''))
+            response["message"] = "Channel renamed"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'MIXER_SET_EQ':
+        try:
+            from modules.x32_client import set_eq as x32_set_eq
+            x32_set_eq(data.get('channel', 1), data.get('band', 1), data.get('param', 'g'), data.get('value', 0))
+            response["message"] = "EQ set"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'MIXER_SET_GATE':
+        try:
+            from modules.x32_client import set_gate as x32_set_gate
+            x32_set_gate(data.get('channel', 1), data.get('param', 'thr'), data.get('value', 0))
+            response["message"] = "Gate set"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'MIXER_SET_DYN':
+        try:
+            from modules.x32_client import set_dyn as x32_set_dyn
+            x32_set_dyn(data.get('channel', 1), data.get('param', 'thr'), data.get('value', 0))
+            response["message"] = "Dynamics set"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'MIXER_SET_SOURCE':
+        try:
+            from modules.x32_client import set_source as x32_set_source
+            x32_set_source(data.get('channel', 1), data.get('source', 0))
+            response["message"] = "Source set"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
     elif cmd_type == 'RESET_ALL':
         # Wipe all persistent data — config.json back to empty
         try:

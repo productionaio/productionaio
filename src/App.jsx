@@ -858,11 +858,11 @@ function App() {
         setMixerState(prev => {
             if (!prev) return prev;
             const next = { ...prev };
+
             if (cmd.command === 'fader') {
                 if (cmd.target === 'main') {
                     next.main = { ...next.main, fader: cmd.value };
                 } else if (cmd.bus) {
-                    // Bus send level — update the send inside the channel
                     const section = cmd.target === 'dca' ? 'dcas' : cmd.target === 'bus' ? 'buses' : 'channels';
                     if (next[section] && next[section][cmd.index]) {
                         const ch = { ...next[section][cmd.index] };
@@ -897,11 +897,52 @@ function App() {
                         next[section] = { ...next[section], [cmd.index]: { ...next[section][cmd.index], mute: cmd.muted } };
                     }
                 }
+            } else if (cmd.command === 'pan') {
+                const section = cmd.target === 'bus' ? 'buses' : 'channels';
+                if (next[section] && next[section][cmd.index]) {
+                    next[section] = { ...next[section], [cmd.index]: { ...next[section][cmd.index], pan: cmd.value } };
+                }
+            } else if (cmd.command === 'rename') {
+                const section = cmd.target === 'dca' ? 'dcas' : cmd.target === 'bus' ? 'buses' : 'channels';
+                if (next[section] && next[section][cmd.index]) {
+                    next[section] = { ...next[section], [cmd.index]: { ...next[section][cmd.index], name: cmd.name } };
+                }
+            } else if (cmd.command === 'eq' && next.channels?.[cmd.channel]) {
+                const ch = { ...next.channels[cmd.channel] };
+                const eq = { ...(ch.eq || { on: true, bands: {} }) };
+                if (cmd.param === 'on') {
+                    eq.on = cmd.value;
+                } else {
+                    const bands = { ...eq.bands };
+                    bands[cmd.band] = { ...(bands[cmd.band] || {}), [cmd.param]: cmd.value };
+                    eq.bands = bands;
+                }
+                ch.eq = eq;
+                next.channels = { ...next.channels, [cmd.channel]: ch };
+            } else if (cmd.command === 'gate' && next.channels?.[cmd.channel]) {
+                const ch = { ...next.channels[cmd.channel] };
+                ch.gate = { ...(ch.gate || {}), [cmd.param]: cmd.value };
+                next.channels = { ...next.channels, [cmd.channel]: ch };
+            } else if (cmd.command === 'dyn' && next.channels?.[cmd.channel]) {
+                const ch = { ...next.channels[cmd.channel] };
+                ch.dyn = { ...(ch.dyn || {}), [cmd.param]: cmd.value };
+                next.channels = { ...next.channels, [cmd.channel]: ch };
             }
+
             return next;
         });
+
         // Send to backend
-        const type = cmd.command === 'fader' ? 'MIXER_FADER' : 'MIXER_MUTE';
+        const CMD_MAP = {
+            fader: 'MIXER_FADER',
+            mute: 'MIXER_MUTE',
+            pan: 'MIXER_SET_PAN',
+            rename: 'MIXER_RENAME',
+            eq: 'MIXER_SET_EQ',
+            gate: 'MIXER_SET_GATE',
+            dyn: 'MIXER_SET_DYN',
+        };
+        const type = CMD_MAP[cmd.command] || 'MIXER_FADER';
         handleCommand(type, cmd);
     };
 
@@ -1750,9 +1791,9 @@ function App() {
                                     onClick={() => setActiveTab('scenes')}
                                 >Scenes</button>
                                 <button
-                                    className={`workspace-tab ${activeTab === 'devices' ? 'active' : ''}`}
-                                    onClick={() => setActiveTab('devices')}
-                                >Devices</button>
+                                    className={`workspace-tab ${activeTab === 'io' ? 'active' : ''}`}
+                                    onClick={() => setActiveTab('io')}
+                                >I/O</button>
                             </div>
 
                             <div className="workspace-tab-content">
@@ -1837,89 +1878,109 @@ function App() {
                                     <SceneRecall onRecall={handleRecallScene} onStore={handleStoreScene} storedSceneIds={storedSceneIds} sceneLoading={sceneLoading} sceneNames={sceneNames} onSceneNamesChange={handleSceneNamesChange} />
                                 )}
 
-                                {/* Devices Tab */}
-                                {activeTab === 'devices' && (
-                                    <>
-                                        <div className="telemetry-grid">
-                                            {Object.entries(deviceStatus.atem || {}).map(([id, s]) => {
-                                                const ping = devicePings.atem;
-                                                return (
-                                                    <div key={id} className={`telemetry-card device-${s.status}`}>
-                                                        <div className="telemetry-card-header">
-                                                            <span className={`telemetry-dot status-${s.status}`}>{'\u25CF'}</span>
-                                                            <span className="telemetry-name">ATEM</span>
+                                {/* I/O Patching Tab */}
+                                {activeTab === 'io' && (
+                                    <div className="io-patching-tab">
+                                        <div className="io-section">
+                                            <div className="io-section-title">Input Routing</div>
+                                            {mixerState && mixerState.channels ? (
+                                                <div className="io-routing-grid">
+                                                    {Object.entries(mixerState.channels).slice(0, 32).map(([idx, ch]) => (
+                                                        <div key={idx} className="io-route-row">
+                                                            <span className="io-route-ch">Ch {String(idx).padStart(2, '0')}</span>
+                                                            <span className="io-route-name">{ch.name}</span>
+                                                            <select
+                                                                className="io-route-source"
+                                                                value={ch.source || `AN${String(idx).padStart(2, '0')}`}
+                                                                onChange={(e) => handleCommand('MIXER_SET_SOURCE', { channel: parseInt(idx), source: e.target.value })}
+                                                            >
+                                                                <optgroup label="Analog">
+                                                                    {Array.from({length: 32}, (_, i) => (
+                                                                        <option key={`an${i}`} value={`AN${String(i+1).padStart(2, '0')}`}>AN {String(i+1).padStart(2, '0')}</option>
+                                                                    ))}
+                                                                </optgroup>
+                                                                <optgroup label="AES50-A">
+                                                                    {Array.from({length: 48}, (_, i) => (
+                                                                        <option key={`a${i}`} value={`A${String(i+1).padStart(2, '0')}`}>AES A{String(i+1).padStart(2, '0')}</option>
+                                                                    ))}
+                                                                </optgroup>
+                                                                <optgroup label="AES50-B">
+                                                                    {Array.from({length: 48}, (_, i) => (
+                                                                        <option key={`b${i}`} value={`B${String(i+1).padStart(2, '0')}`}>AES B{String(i+1).padStart(2, '0')}</option>
+                                                                    ))}
+                                                                </optgroup>
+                                                                <optgroup label="Card">
+                                                                    {Array.from({length: 32}, (_, i) => (
+                                                                        <option key={`cd${i}`} value={`CD${String(i+1).padStart(2, '0')}`}>Card {String(i+1).padStart(2, '0')}</option>
+                                                                    ))}
+                                                                </optgroup>
+                                                            </select>
                                                         </div>
-                                                        <div className="telemetry-card-body">
-                                                            <span className="telemetry-status">{s.status}</span>
-                                                            {ping && (
-                                                                <span className={`telemetry-ping ${!ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok'}`}>
-                                                                    {ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        {ping?.ip && <div className="telemetry-ip">{ping.ip}</div>}
-                                                    </div>
-                                                );
-                                            })}
-                                            {Object.entries(deviceStatus.cameras || {}).map(([id, s]) => {
-                                                const ping = devicePings[id];
-                                                return (
-                                                    <div key={id} className={`telemetry-card device-${s.status}`}>
-                                                        <div className="telemetry-card-header">
-                                                            <span className={`telemetry-dot status-${s.status}`}>{'\u25CF'}</span>
-                                                            <span className="telemetry-name">{id}</span>
-                                                        </div>
-                                                        <div className="telemetry-card-body">
-                                                            <span className="telemetry-status">{s.status}</span>
-                                                            {ping && (
-                                                                <span className={`telemetry-ping ${!ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok'}`}>
-                                                                    {ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        {ping?.ip && <div className="telemetry-ip">{ping.ip}</div>}
-                                                    </div>
-                                                );
-                                            })}
-                                            {connectedChurch?.mixer_ip && (
-                                                <div className={`telemetry-card device-${mixerState ? 'connected' : 'disconnected'}`}>
-                                                    <div className="telemetry-card-header">
-                                                        <span className={`telemetry-dot status-${mixerState ? 'connected' : 'disconnected'}`}>{'\u25CF'}</span>
-                                                        <span className="telemetry-name">Mixer</span>
-                                                    </div>
-                                                    <div className="telemetry-card-body">
-                                                        <span className="telemetry-status">{mixerState ? 'connected' : 'disconnected'}</span>
-                                                    </div>
-                                                    <div className="telemetry-ip">{connectedChurch.mixer_ip}</div>
+                                                    ))}
                                                 </div>
-                                            )}
-                                            {connectionMode === MODE.RELAY && (
-                                                <div className={`telemetry-card device-connected`}>
-                                                    <div className="telemetry-card-header">
-                                                        <span className="telemetry-dot status-connected">{'\u25CF'}</span>
-                                                        <span className="telemetry-name">Relay</span>
-                                                    </div>
-                                                    <div className="telemetry-card-body">
-                                                        <span className="telemetry-status">connected</span>
-                                                        {relayLatency && (
-                                                            <span className={`telemetry-ping ${relayLatency.latency_ms > 300 ? 'ping-lost' : relayLatency.latency_ms > 100 ? 'ping-high' : 'ping-ok'}`}>
-                                                                {relayLatency.latency_ms}ms
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    <div className="telemetry-ip">bridge.productionaio.com</div>
-                                                </div>
+                                            ) : (
+                                                <div className="io-empty">Connect mixer to view I/O routing</div>
                                             )}
                                         </div>
-                                        <div className="telemetry-footer">
-                                            <span className="telemetry-status-text">{status}</span>
-                                        </div>
-                                    </>
+                                    </div>
                                 )}
                             </div>
                         </div>
                     )
                 }</div>
+
+                {/* ─── Persistent Status Bar ─────────────────────── */}
+                {connectedChurch && (
+                    <div className="status-bar-bottom">
+                        {Object.entries(deviceStatus.atem || {}).map(([id, s]) => {
+                            const ping = devicePings.atem;
+                            return (
+                                <div key={id} className={`sb-device sb-${s.status}`}>
+                                    <span className={`sb-dot status-${s.status}`}>{'\u25CF'}</span>
+                                    <span className="sb-name">ATEM</span>
+                                    {ping && (
+                                        <span className={`sb-ping ${!ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok'}`}>
+                                            {ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}
+                                        </span>
+                                    )}
+                                </div>
+                            );
+                        })}
+                        {Object.entries(deviceStatus.cameras || {}).map(([id, s]) => {
+                            const ping = devicePings[id];
+                            return (
+                                <div key={id} className={`sb-device sb-${s.status}`}>
+                                    <span className={`sb-dot status-${s.status}`}>{'\u25CF'}</span>
+                                    <span className="sb-name">{id}</span>
+                                    {ping && (
+                                        <span className={`sb-ping ${!ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok'}`}>
+                                            {ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}
+                                        </span>
+                                    )}
+                                </div>
+                            );
+                        })}
+                        {connectedChurch?.mixer_ip && (
+                            <div className={`sb-device sb-${mixerState ? 'connected' : 'disconnected'}`}>
+                                <span className={`sb-dot status-${mixerState ? 'connected' : 'disconnected'}`}>{'\u25CF'}</span>
+                                <span className="sb-name">Mixer</span>
+                            </div>
+                        )}
+                        {connectionMode === MODE.RELAY && (
+                            <div className="sb-device sb-connected">
+                                <span className="sb-dot status-connected">{'\u25CF'}</span>
+                                <span className="sb-name">Relay</span>
+                                {relayLatency && (
+                                    <span className={`sb-ping ${relayLatency.latency_ms > 300 ? 'ping-lost' : relayLatency.latency_ms > 100 ? 'ping-high' : 'ping-ok'}`}>
+                                        {relayLatency.latency_ms}ms
+                                    </span>
+                                )}
+                            </div>
+                        )}
+                        <div className="sb-spacer" />
+                        <span className="sb-status-text">{status}</span>
+                    </div>
+                )}
             </main>
             </>
             )}

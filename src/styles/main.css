@@ -3438,7 +3438,7 @@ select option { background: var(--void); color: var(--text); }
 
 .control-workspace {
   flex: 1;
-  padding: 8px;
+  padding: 8px 8px 0 8px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -3779,6 +3779,116 @@ select option { background: var(--void); color: var(--text); }
   font-family: 'SF Mono', 'Fira Code', monospace;
 }
 
+/* ── Persistent Status Bar (bottom of workspace) ── */
+.status-bar-bottom {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 10px;
+  background: var(--void);
+  border-top: 1px solid var(--metal-border);
+  flex-shrink: 0;
+  min-height: 26px;
+  overflow-x: auto;
+}
+.sb-device {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: var(--surface);
+  border: 1px solid var(--metal-border);
+  white-space: nowrap;
+}
+.sb-device.sb-connected { border-color: rgba(74, 222, 128, 0.15); }
+.sb-device.sb-reconnecting { border-color: rgba(251, 191, 36, 0.15); }
+.sb-device.sb-disconnected { border-color: rgba(248, 113, 113, 0.15); }
+.sb-dot { font-size: 7px; line-height: 1; }
+.sb-name {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--text-muted);
+  letter-spacing: 0.03em;
+}
+.sb-ping {
+  font-size: 9px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-weight: 600;
+}
+.sb-ping.ping-ok { color: var(--success); }
+.sb-ping.ping-high { color: var(--warning); }
+.sb-ping.ping-lost { color: var(--error); }
+.sb-spacer { flex: 1; }
+.sb-status-text {
+  font-size: 9px;
+  color: var(--text-dim);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  white-space: nowrap;
+}
+
+/* ── I/O Patching Tab ── */
+.io-patching-tab {
+  padding: 8px;
+  overflow-y: auto;
+  height: 100%;
+}
+.io-section { margin-bottom: 12px; }
+.io-section-title {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--glow);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 6px;
+}
+.io-routing-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.io-route-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  background: var(--surface);
+  border-radius: 3px;
+  border: 1px solid var(--metal-border);
+}
+.io-route-ch {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--text-dim);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  width: 36px;
+  flex-shrink: 0;
+}
+.io-route-name {
+  font-size: 10px;
+  color: var(--text-muted);
+  flex: 1;
+  min-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.io-route-source {
+  font-size: 9px;
+  padding: 2px 4px;
+  background: var(--void);
+  color: var(--text-muted);
+  border: 1px solid var(--metal-border);
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.io-empty {
+  font-size: 11px;
+  color: var(--text-dim);
+  padding: 20px;
+  text-align: center;
+}
+
 /* ── Error Boundary ── */
 .error-boundary {
   position: fixed;
@@ -4111,6 +4221,283 @@ select option { background: var(--void); color: var(--text); }
   text-align: center;
   min-height: 10px;
   line-height: 1;
+}
+
+/* ── Mixer enhancements: color bar, pan, name edit, detail panel ── */
+.mixer-color-bar {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px 2px 0 0;
+  flex-shrink: 0;
+}
+.mixer-strip-selected {
+  border-color: var(--water) !important;
+  background: var(--water-faint) !important;
+}
+.mixer-pan-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  padding: 0 2px;
+}
+.mixer-pan-slider {
+  flex: 1;
+  height: 8px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--metal-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.mixer-pan-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 8px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--text-muted);
+  cursor: pointer;
+}
+.mixer-pan-label {
+  font-size: 7px;
+  color: var(--text-dim);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  width: 18px;
+  text-align: center;
+}
+.mixer-name-edit {
+  width: 100%;
+  max-width: 40px;
+  font-size: 8px;
+  padding: 1px 2px;
+  border: 1px solid var(--water);
+  border-radius: 2px;
+  background: var(--void);
+  color: var(--text);
+  text-align: center;
+  font-family: inherit;
+}
+
+/* ── Channel Detail Panel ── */
+.mixer-detail {
+  margin-top: 8px;
+  border-top: 1px solid var(--metal-border);
+  padding-top: 6px;
+}
+.mixer-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.mixer-detail-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--glow);
+}
+.mixer-detail-close {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.mixer-detail-close:hover { color: var(--text); }
+.mixer-detail-tabs {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+.mixer-detail-tab {
+  flex: 1;
+  padding: 3px 6px;
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 9px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mixer-detail-tab.active {
+  border-color: var(--water);
+  background: var(--water-faint);
+  color: var(--glow);
+}
+.mixer-detail-body {
+  overflow-y: auto;
+  max-height: 260px;
+}
+
+/* ── Processor toggle ── */
+.mixer-proc-toggle {
+  margin-bottom: 6px;
+}
+.mixer-toggle-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.mixer-toggle-label input[type="checkbox"] {
+  accent-color: var(--water);
+}
+
+/* ── EQ bands ── */
+.mixer-eq-bands {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mixer-eq-band {
+  padding: 4px 6px;
+  background: var(--surface);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+}
+.mixer-eq-band-label {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--text-dim);
+  margin-bottom: 3px;
+}
+.mixer-eq-type {
+  font-size: 9px;
+  padding: 1px 4px;
+  background: var(--void);
+  color: var(--text-muted);
+  border: 1px solid var(--metal-border);
+  border-radius: 3px;
+  margin-bottom: 4px;
+}
+
+/* ── Knob groups (param sliders) ── */
+.mixer-knob-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+.mixer-knob-group label {
+  font-size: 8px;
+  color: var(--text-dim);
+  width: 40px;
+  flex-shrink: 0;
+}
+.mixer-knob-group input[type="range"] {
+  flex: 1;
+  height: 6px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--metal-border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.mixer-knob-group input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--water);
+  cursor: pointer;
+}
+.mixer-knob-val {
+  font-size: 8px;
+  color: var(--text-dim);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  width: 36px;
+  text-align: right;
+  flex-shrink: 0;
+}
+.mixer-proc-params {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* ── Sends grid ── */
+.mixer-sends-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+}
+.mixer-send-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 2px;
+  background: var(--surface);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+}
+.mixer-send-strip.mixer-send-off {
+  opacity: 0.4;
+}
+.mixer-send-name {
+  font-size: 7px;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.mixer-send-fader-track {
+  position: relative;
+  width: 14px;
+  height: 60px;
+  background: var(--void);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.mixer-send-fill {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: linear-gradient(to top, var(--water-mid), var(--water));
+  border-radius: 0 0 3px 3px;
+  transition: height 0.05s;
+}
+.mixer-send-fader {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 60px;
+  height: 14px;
+  transform: rotate(-90deg) translateX(-60px);
+  transform-origin: top left;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.mixer-send-fader::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--glow);
+}
+.mixer-send-on {
+  font-size: 7px;
+  padding: 1px 4px;
+  border: 1px solid var(--metal-border);
+  border-radius: 2px;
+  background: rgba(74, 222, 128, 0.15);
+  color: var(--success);
+  cursor: pointer;
+  font-weight: 600;
+}
+.mixer-send-on.off {
+  background: rgba(248, 113, 113, 0.1);
+  color: var(--error);
 }
 
 /* Mixer checkbox in drawer */
