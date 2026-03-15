@@ -1,7 +1,7 @@
 /**
  * DashboardScreen.jsx — Home screen for ProductionAIO
  *
- * Client mode:  Shows saved projects as cards with connect/edit/delete.
+ * Client mode:  Shows saved projects as compact list rows with connect/edit/delete.
  * Operator mode: Shows join code input + operator name + saved bridges list.
  */
 
@@ -28,6 +28,8 @@ function DashboardScreen({
     const [connectingProfile, setConnectingProfile] = React.useState(null);
     const [operatorName, setOperatorName] = React.useState('');
     const [operatorNameLoaded, setOperatorNameLoaded] = React.useState(false);
+    const [renamingBridge, setRenamingBridge] = React.useState(null); // idx being renamed
+    const [bridgeNameInput, setBridgeNameInput] = React.useState('');
 
     // Load operator name from backend on mount
     React.useEffect(() => {
@@ -43,15 +45,12 @@ function DashboardScreen({
         }
     }, [role]);
 
-    // Persist operator name
     const handleNameChange = (e) => {
         const name = e.target.value;
         setOperatorName(name);
-        // Save to backend (debounced via best-effort fire-and-forget)
         ipcRenderer.invoke('send-command', { type: 'SAVE_OPERATOR_NAME', data: { name } }).catch(() => {});
     };
 
-    // Format join code as user types (auto-uppercase, allow variable prefix length)
     const handleJoinCodeChange = (e) => {
         let val = e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '');
         const dashCount = (val.match(/-/g) || []).length;
@@ -112,28 +111,74 @@ function DashboardScreen({
         onSelectProfile(profile);
     };
 
-    // Device summary for a profile card
+    const handleExport = async (e, profileName) => {
+        e.stopPropagation();
+        try {
+            const resp = await ipcRenderer.invoke('export-project', { profileName });
+            if (resp?.status === 'ok') {
+                toast.success('Exported', resp.message);
+            } else if (resp?.status !== 'canceled') {
+                toast.error('Export Failed', resp?.message || 'Unknown error');
+            }
+        } catch (err) {
+            toast.error('Export Failed', err.message);
+        }
+    };
+
+    const handleImport = async () => {
+        try {
+            const resp = await ipcRenderer.invoke('import-project');
+            if (resp?.status === 'ok') {
+                toast.success('Imported', resp.message);
+                // Trigger profile reload via a re-render
+                window.location.reload();
+            } else if (resp?.status !== 'canceled') {
+                toast.error('Import Failed', resp?.message || 'Unknown error');
+            }
+        } catch (err) {
+            toast.error('Import Failed', err.message);
+        }
+    };
+
+    // Device summary for a profile
     const getDeviceSummary = (profile) => {
         const items = [];
         const camCount = (profile.cameras || []).filter(c => c.ip && c.ip !== '').length;
-        if (camCount > 0) {
-            items.push({ label: `${camCount} Camera${camCount > 1 ? 's' : ''}`, icon: 'camera' });
-        }
-        if (profile.atem_ip && profile.atem_ip !== '') {
-            items.push({ label: 'ATEM', icon: 'atem' });
-        }
-        if (profile.decklink && profile.decklink.enabled) {
-            items.push({ label: 'DeckLink', icon: 'decklink' });
-        }
+        if (camCount > 0) items.push(`${camCount} Cam${camCount > 1 ? 's' : ''}`);
+        if (profile.atem_ip && profile.atem_ip !== '') items.push('ATEM');
+        if (profile.decklink && profile.decklink.enabled) items.push('DeckLink');
+        if (profile.mixer_ip && profile.mixer_ip !== '') items.push('Mixer');
         return items;
     };
 
-    // Sort profiles: last connected first
-    const sortedProfiles = [...(profiles || [])].sort((a, b) => {
-        if (a.name === lastConnectedProfile) return -1;
-        if (b.name === lastConnectedProfile) return 1;
-        return 0;
-    });
+    // Format relative date
+    const formatLastUsed = (dateStr) => {
+        if (!dateStr) return '';
+        try {
+            const date = new Date(dateStr);
+            const now = new Date();
+            const diffMs = now - date;
+            const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+            if (diffDays === 0) return 'Today';
+            if (diffDays === 1) return 'Yesterday';
+            if (diffDays < 7) return `${diffDays}d ago`;
+            if (diffDays < 30) return `${Math.floor(diffDays / 7)}w ago`;
+            return date.toLocaleDateString();
+        } catch {
+            return '';
+        }
+    };
+
+    // Sort profiles: most recently used first (memoized)
+    const sortedProfiles = React.useMemo(() => {
+        return [...(profiles || [])].sort((a, b) => {
+            if (a.name === lastConnectedProfile) return -1;
+            if (b.name === lastConnectedProfile) return 1;
+            const aDate = a.last_used ? new Date(a.last_used) : new Date(0);
+            const bDate = b.last_used ? new Date(b.last_used) : new Date(0);
+            return bDate - aDate;
+        });
+    }, [profiles, lastConnectedProfile]);
 
     return (
         <div className="dashboard">
@@ -189,6 +234,14 @@ function DashboardScreen({
                             </svg>
                             Manual Setup
                         </button>
+                        <button className="btn-dashboard-action" onClick={handleImport}>
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                <polyline points="7 10 12 15 17 10" />
+                                <line x1="12" y1="15" x2="12" y2="3" />
+                            </svg>
+                            Load Project
+                        </button>
                     </>
                 )}
             </div>
@@ -198,7 +251,6 @@ function DashboardScreen({
                 {role === ROLE.OPERATOR ? (
                     /* Operator View */
                     <div className="operator-panel">
-                        {/* Join Code Section */}
                         <div className="operator-join-panel">
                             <div className="operator-join-header">
                                 <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -258,7 +310,6 @@ function DashboardScreen({
                                             className="saved-bridge-card"
                                             onClick={() => {
                                                 if (bridge.persistentId) {
-                                                    // Reconnect directly via persistent ID
                                                     handleJoinSubmitWithPersistentId(bridge.persistentId);
                                                 } else if (bridge.lastJoinCode) {
                                                     setJoinCode(bridge.lastJoinCode);
@@ -266,7 +317,48 @@ function DashboardScreen({
                                             }}
                                             title={bridge.persistentId ? 'Click to reconnect' : `Click to use last join code`}
                                         >
-                                            <div className="saved-bridge-name">{bridge.name || 'Unknown Bridge'}</div>
+                                            <div className="saved-bridge-name">
+                                                {renamingBridge === idx ? (
+                                                    <input
+                                                        className="saved-bridge-rename-input"
+                                                        value={bridgeNameInput}
+                                                        onChange={(e) => setBridgeNameInput(e.target.value)}
+                                                        onKeyDown={(e) => {
+                                                            if (e.key === 'Enter') {
+                                                                e.stopPropagation();
+                                                                ipcRenderer.invoke('send-command', {
+                                                                    type: 'RENAME_SAVED_BRIDGE',
+                                                                    data: { index: idx, newName: bridgeNameInput }
+                                                                }).catch(() => {});
+                                                                setRenamingBridge(null);
+                                                            } else if (e.key === 'Escape') {
+                                                                setRenamingBridge(null);
+                                                            }
+                                                        }}
+                                                        onClick={(e) => e.stopPropagation()}
+                                                        autoFocus
+                                                        maxLength={40}
+                                                    />
+                                                ) : (
+                                                    <span>{bridge.name || 'Unknown Bridge'}</span>
+                                                )}
+                                                {renamingBridge !== idx && (
+                                                    <button
+                                                        className="btn-bridge-rename"
+                                                        title="Rename"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            setRenamingBridge(idx);
+                                                            setBridgeNameInput(bridge.name || '');
+                                                        }}
+                                                    >
+                                                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                                            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                                                            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                                                        </svg>
+                                                    </button>
+                                                )}
+                                            </div>
                                             <div className="saved-bridge-devices">
                                                 {bridge.deviceSummary?.cameras > 0 && (
                                                     <span className="saved-bridge-device-tag">
@@ -294,57 +386,55 @@ function DashboardScreen({
                         )}
                     </div>
                 ) : (
-                    /* Client Project Cards */
+                    /* Client Project List — compact rows */
                     sortedProfiles.length > 0 ? (
-                        <div className="project-cards-grid">
+                        <div className="project-list">
                             {sortedProfiles.map((profile) => {
                                 const devices = getDeviceSummary(profile);
                                 const isLast = profile.name === lastConnectedProfile;
                                 const isConnecting = profile.name === connectingProfile;
+                                const lastUsed = formatLastUsed(profile.last_used);
                                 return (
                                     <div
-                                        key={profile.name}
-                                        className={`project-card ${isLast ? 'project-card-last' : ''} ${isConnecting ? 'project-card-connecting' : ''}`}
+                                        key={profile.persistent_id || profile.name}
+                                        className={`project-row ${isLast ? 'project-row-last' : ''} ${isConnecting ? 'project-row-connecting' : ''}`}
                                         onClick={() => handleProfileClick(profile)}
                                     >
-                                        {isLast && <div className="project-card-recent-badge">Recent</div>}
-                                        <div className="project-card-name">{profile.name}</div>
-                                        <div className="project-card-devices">
-                                            {devices.length > 0 ? devices.map((d, i) => (
-                                                <span key={i} className={`device-tag device-tag-${d.icon}`}>
-                                                    {d.label}
-                                                </span>
-                                            )) : (
-                                                <span className="device-tag device-tag-empty">No devices</span>
-                                            )}
+                                        <div className="project-row-main">
+                                            <span className="project-row-name">{profile.name}</span>
+                                            {isLast && <span className="project-row-recent">Recent</span>}
+                                            {profile._demo && <span className="project-row-demo">Demo</span>}
                                         </div>
-                                        {profile._demo && <div className="project-card-demo-badge">Demo</div>}
-                                        <div className="project-card-actions">
-                                            <button
-                                                className="btn-card-action btn-card-edit"
-                                                onClick={(e) => { e.stopPropagation(); onEditProfile(profile); }}
-                                                title="Edit project"
-                                            >
-                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <div className="project-row-meta">
+                                            {devices.length > 0 && (
+                                                <span className="project-row-devices">{devices.join(' \u2022 ')}</span>
+                                            )}
+                                            {lastUsed && <span className="project-row-date">{lastUsed}</span>}
+                                        </div>
+                                        <div className="project-row-actions">
+                                            <button className="btn-row-action" onClick={(e) => handleExport(e, profile.name)} title="Save As...">
+                                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                                    <polyline points="17 8 12 3 7 8" />
+                                                    <line x1="12" y1="3" x2="12" y2="15" />
+                                                </svg>
+                                            </button>
+                                            <button className="btn-row-action" onClick={(e) => { e.stopPropagation(); onEditProfile(profile); }} title="Edit">
+                                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                                                     <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
                                                     <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
                                                 </svg>
                                             </button>
-                                            <button
-                                                className="btn-card-action btn-card-delete"
-                                                onClick={(e) => handleDeleteClick(e, profile.name)}
-                                                title="Delete project"
-                                            >
-                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <button className="btn-row-action btn-row-delete" onClick={(e) => handleDeleteClick(e, profile.name)} title="Delete">
+                                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                                                     <polyline points="3 6 5 6 21 6" />
                                                     <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
                                                 </svg>
                                             </button>
                                         </div>
                                         {isConnecting && (
-                                            <div className="project-card-connecting-overlay">
+                                            <div className="project-row-connecting-overlay">
                                                 <span className="btn-spinner"></span>
-                                                <span>Connecting...</span>
                                             </div>
                                         )}
                                     </div>

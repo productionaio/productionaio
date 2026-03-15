@@ -55,8 +55,17 @@ const PAIO = {
         'SAVE_OPERATOR_NAME',
         'MIXER_FADER',
         'MIXER_MUTE',
+        'MIXER_SET_PAN',
+        'MIXER_RENAME',
+        'MIXER_SET_EQ',
+        'MIXER_SET_GATE',
+        'MIXER_SET_DYN',
+        'MIXER_SET_SOURCE',
         'QUERY_MIXER_STATE',
         'LOAD_SCENES',
+        'STREAM_STATUS',
+        'RENAME_SAVED_BRIDGE',
+        'VIDEO_OFFER',
     ],
 
     // ─── Polling Intervals (ms) ──────────────────────────────────

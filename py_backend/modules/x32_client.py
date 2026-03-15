@@ -157,6 +157,24 @@ _buses = {}
 _main = {'fader': 0.0, 'mute': False}
 
 
+def _default_eq():
+    """Default 4-band parametric EQ state."""
+    return {
+        'on': True,
+        'bands': {
+            b: {'type': 0, 'f': 200.0 * (b + 1), 'g': 0.0, 'q': 2.0}
+            for b in range(1, 5)
+        }
+    }
+
+def _default_gate():
+    """Default gate state."""
+    return {'on': False, 'thr': -80.0, 'range': 60, 'attack': 0, 'hold': 0, 'release': 2}
+
+def _default_dyn():
+    """Default compressor/dynamics state."""
+    return {'on': False, 'thr': 0.0, 'ratio': 2, 'attack': 0, 'hold': 0, 'release': 2, 'gain': 0.0}
+
 def _init_state():
     """Initialize default state for all channels/DCAs/buses."""
     global _channels, _dcas, _buses, _main
@@ -166,14 +184,20 @@ def _init_state():
             'name': f'Ch {i:02d}',
             'fader': 0.0,
             'mute': False,
-            'sends': {},  # {bus_index: {'level': 0.0, 'on': True}}
+            'pan': 0.5,       # 0.0=L, 0.5=C, 1.0=R
+            'color': 0,        # X32 color index 0-15
+            'source': i - 1,   # Input source (0-based)
+            'sends': {},       # {bus_index: {'level': 0.0, 'on': True}}
+            'eq': _default_eq(),
+            'gate': _default_gate(),
+            'dyn': _default_dyn(),
         }
     _dcas = {}
     for i in range(1, 9):
         _dcas[i] = {'name': f'DCA {i}', 'fader': 0.0, 'mute': False}
     _buses = {}
     for i in range(1, 17):
-        _buses[i] = {'name': f'Bus {i:02d}', 'fader': 0.0, 'mute': False}
+        _buses[i] = {'name': f'Bus {i:02d}', 'fader': 0.0, 'mute': False, 'pan': 0.5}
     _main = {'fader': 0.0, 'mute': False}
 
 
@@ -205,13 +229,47 @@ def _init_simulator():
             'name': name,
             'fader': fader,
             'mute': muted,
+            'pan': round(random.uniform(0.3, 0.7), 2),
+            'color': random.randint(0, 15),
+            'source': i - 1,
             'sends': {},
+            'eq': {
+                'on': True,
+                'bands': {
+                    b: {
+                        'type': random.choice([0, 1, 2, 3, 4, 5]),
+                        'f': round(random.uniform(50, 8000), 1),
+                        'g': round(random.uniform(-6, 6), 1),
+                        'q': round(random.uniform(0.5, 8.0), 1),
+                    }
+                    for b in range(1, 5)
+                }
+            },
+            'gate': {
+                'on': random.random() < 0.3,
+                'thr': round(random.uniform(-60, -20), 1),
+                'range': random.randint(20, 60),
+                'attack': random.randint(0, 4),
+                'hold': random.randint(0, 4),
+                'release': random.randint(1, 4),
+            },
+            'dyn': {
+                'on': random.random() < 0.5,
+                'thr': round(random.uniform(-30, 0), 1),
+                'ratio': random.choice([2, 3, 4, 6, 8]),
+                'attack': random.randint(0, 4),
+                'hold': random.randint(0, 4),
+                'release': random.randint(1, 4),
+                'gain': round(random.uniform(0, 12), 1),
+            },
         }
-        # Simulate bus sends if mix_bus is configured
-        if _mix_bus:
-            bus_idx = int(_mix_bus)
-            send_level = round(random.uniform(0.2, 0.75), 3)
-            _channels[i]['sends'][bus_idx] = {'level': send_level, 'on': True}
+        # Simulate bus sends (all 16 buses)
+        for bus_idx in range(1, 17):
+            send_level = round(random.uniform(0.0, 0.6), 3)
+            _channels[i]['sends'][bus_idx] = {
+                'level': send_level,
+                'on': random.random() < 0.7,
+            }
 
     for i in range(1, 9):
         name = _SIM_DCA_NAMES[i - 1] if i <= len(_SIM_DCA_NAMES) else f'DCA {i}'
@@ -274,6 +332,8 @@ def _listener_loop():
     global _running
     while _running:
         try:
+            if not _socket:
+                break
             _socket.settimeout(1.0)
             data, addr = _socket.recvfrom(4096)
             address, args = _parse_osc_message(data)
@@ -281,10 +341,14 @@ def _listener_loop():
                 _handle_osc_update(address, args)
         except socket.timeout:
             continue
+        except OSError:
+            # Socket closed or network gone — exit cleanly
+            break
         except Exception as e:
             if _running:
-                # Don't spam on shutdown
                 time.sleep(0.1)
+            else:
+                break
 
 
 def _handle_osc_update(address, args):
@@ -317,6 +381,93 @@ def _handle_osc_update(address, args):
             ch = int(address[4:6])
             if 1 <= ch <= 32 and ch in _channels:
                 _channels[ch]['name'] = str(args[0]).strip()
+
+        # Channel pan: /ch/XX/mix/pan
+        elif address.startswith('/ch/') and address.endswith('/mix/pan') and args:
+            ch = int(address[4:6])
+            if 1 <= ch <= 32 and ch in _channels:
+                _channels[ch]['pan'] = round(args[0], 4)
+                changed = True
+
+        # Channel color: /ch/XX/config/color
+        elif address.startswith('/ch/') and '/config/color' in address and args:
+            ch = int(address[4:6])
+            if 1 <= ch <= 32 and ch in _channels:
+                _channels[ch]['color'] = int(args[0])
+
+        # Channel source: /ch/XX/config/source
+        elif address.startswith('/ch/') and '/config/source' in address and args:
+            ch = int(address[4:6])
+            if 1 <= ch <= 32 and ch in _channels:
+                _channels[ch]['source'] = int(args[0])
+
+        # Channel EQ: /ch/XX/eq/on, /ch/XX/eq/N/type, /ch/XX/eq/N/f, /ch/XX/eq/N/g, /ch/XX/eq/N/q
+        elif address.startswith('/ch/') and '/eq/' in address and args:
+            try:
+                ch = int(address[4:6])
+                if 1 <= ch <= 32 and ch in _channels:
+                    eq = _channels[ch].setdefault('eq', _default_eq())
+                    if address.endswith('/eq/on'):
+                        eq['on'] = (args[0] != 0)
+                    else:
+                        parts = address.split('/')
+                        # /ch/XX/eq/N/param
+                        band = int(parts[4])
+                        param = parts[5]  # type, f, g, q
+                        if 1 <= band <= 4:
+                            bands = eq.setdefault('bands', {})
+                            b = bands.setdefault(band, {'type': 0, 'f': 1000, 'g': 0, 'q': 2})
+                            if param == 'type':
+                                b['type'] = int(args[0])
+                            elif param == 'f':
+                                b['f'] = round(args[0], 1)
+                            elif param == 'g':
+                                b['g'] = round(args[0], 1)
+                            elif param == 'q':
+                                b['q'] = round(args[0], 2)
+                    changed = True
+            except (ValueError, IndexError):
+                pass
+
+        # Channel gate: /ch/XX/gate/on, /ch/XX/gate/thr, etc.
+        elif address.startswith('/ch/') and '/gate/' in address and args:
+            try:
+                ch = int(address[4:6])
+                if 1 <= ch <= 32 and ch in _channels:
+                    gate = _channels[ch].setdefault('gate', _default_gate())
+                    param = address.split('/')[-1]
+                    if param == 'on':
+                        gate['on'] = (args[0] != 0)
+                    elif param == 'thr':
+                        gate['thr'] = round(args[0], 1)
+                    elif param == 'range':
+                        gate['range'] = int(args[0])
+                    elif param in ('attack', 'hold', 'release'):
+                        gate[param] = int(args[0])
+                    changed = True
+            except (ValueError, IndexError):
+                pass
+
+        # Channel dynamics/compressor: /ch/XX/dyn/on, /ch/XX/dyn/thr, etc.
+        elif address.startswith('/ch/') and '/dyn/' in address and args:
+            try:
+                ch = int(address[4:6])
+                if 1 <= ch <= 32 and ch in _channels:
+                    dyn = _channels[ch].setdefault('dyn', _default_dyn())
+                    param = address.split('/')[-1]
+                    if param == 'on':
+                        dyn['on'] = (args[0] != 0)
+                    elif param == 'thr':
+                        dyn['thr'] = round(args[0], 1)
+                    elif param == 'ratio':
+                        dyn['ratio'] = int(args[0]) if isinstance(args[0], int) else round(args[0], 1)
+                    elif param in ('attack', 'hold', 'release'):
+                        dyn[param] = int(args[0])
+                    elif param == 'gain':
+                        dyn['gain'] = round(args[0], 1)
+                    changed = True
+            except (ValueError, IndexError):
+                pass
 
         # Channel bus send level: /ch/XX/mix/YY/level
         elif address.startswith('/ch/') and '/mix/' in address and '/level' in address and args:
@@ -424,17 +575,34 @@ def _initial_sync():
     """Query all parameters from the X32 to populate state cache."""
     print("🎛️  X32: Syncing state (32 ch + 8 DCA + 16 bus + main)...", flush=True)
 
-    # Channels 1-32: name, fader, mute
+    # Channels 1-32: name, fader, mute, pan, color, source, EQ, gate, dyn, all sends
     for i in range(1, 33):
         ch = f'{i:02d}'
         _query_osc(f'/ch/{ch}/config/name')
+        _query_osc(f'/ch/{ch}/config/color')
+        _query_osc(f'/ch/{ch}/config/source')
         _query_osc(f'/ch/{ch}/mix/fader')
         _query_osc(f'/ch/{ch}/mix/on')
-        # If mix_bus is configured, also query send level to that bus
-        if _mix_bus:
-            _query_osc(f'/ch/{ch}/mix/{_mix_bus}/level')
-            _query_osc(f'/ch/{ch}/mix/{_mix_bus}/on')
-        time.sleep(0.005)  # 5ms pacing to avoid flooding
+        _query_osc(f'/ch/{ch}/mix/pan')
+        # EQ
+        _query_osc(f'/ch/{ch}/eq/on')
+        for b in range(1, 5):
+            _query_osc(f'/ch/{ch}/eq/{b}/type')
+            _query_osc(f'/ch/{ch}/eq/{b}/f')
+            _query_osc(f'/ch/{ch}/eq/{b}/g')
+            _query_osc(f'/ch/{ch}/eq/{b}/q')
+        # Gate
+        for param in ('on', 'thr', 'range', 'attack', 'hold', 'release'):
+            _query_osc(f'/ch/{ch}/gate/{param}')
+        # Dynamics/Compressor
+        for param in ('on', 'thr', 'ratio', 'attack', 'hold', 'release', 'gain'):
+            _query_osc(f'/ch/{ch}/dyn/{param}')
+        # All bus sends
+        for bus_idx in range(1, 17):
+            bus_str = f'{bus_idx:02d}'
+            _query_osc(f'/ch/{ch}/mix/{bus_str}/level')
+            _query_osc(f'/ch/{ch}/mix/{bus_str}/on')
+        time.sleep(0.008)  # 8ms pacing (more queries per channel now)
 
     # DCAs 1-8
     for i in range(1, 9):
@@ -605,7 +773,6 @@ def set_fader(target, index, value, bus=None):
     with _lock:
         if target == 'ch' and 1 <= index <= 32:
             if bus:
-                # Set send level to a specific bus
                 bus_idx = int(bus)
                 addr = f'/ch/{index:02d}/mix/{bus_idx:02d}/level'
                 if bus_idx not in _channels[index]['sends']:
@@ -625,8 +792,7 @@ def set_fader(target, index, value, bus=None):
             _main['fader'] = round(value, 4)
         else:
             return False
-
-    _send_osc(addr, value)
+        _send_osc(addr, value)
     return True
 
 
@@ -665,8 +831,7 @@ def set_mute(target, index, muted, bus=None):
             _main['mute'] = muted
         else:
             return False
-
-    _send_osc(addr, osc_val)
+        _send_osc(addr, osc_val)
     return True
 
 
@@ -692,6 +857,128 @@ def get_status():
         'ip': _ip,
         'sim': _sim,
     }
+
+
+def set_pan(target, index, value):
+    """Set pan position (0.0=L, 0.5=C, 1.0=R)."""
+    value = max(0.0, min(1.0, float(value)))
+    with _lock:
+        if target == 'ch' and 1 <= index <= 32:
+            addr = f'/ch/{index:02d}/mix/pan'
+            _channels[index]['pan'] = round(value, 4)
+        elif target == 'bus' and 1 <= index <= 16:
+            addr = f'/bus/{index:02d}/mix/pan'
+            _buses[index]['pan'] = round(value, 4)
+        else:
+            return False
+        _send_osc(addr, value)
+    return True
+
+
+def set_name(target, index, name):
+    """Rename a channel/DCA/bus on the X32."""
+    name = str(name)[:12]  # X32 max name length is 12 chars
+    with _lock:
+        if target == 'ch' and 1 <= index <= 32:
+            addr = f'/ch/{index:02d}/config/name'
+            _channels[index]['name'] = name
+        elif target == 'dca' and 1 <= index <= 8:
+            addr = f'/dca/{index}/config/name'
+            _dcas[index]['name'] = name
+        elif target == 'bus' and 1 <= index <= 16:
+            addr = f'/bus/{index:02d}/config/name'
+            _buses[index]['name'] = name
+        else:
+            return False
+        _send_osc(addr, name)
+    return True
+
+
+def set_eq(channel, band, param, value):
+    """Set EQ parameter. band=1-4, param=type/f/g/q or 'on' for EQ master."""
+    with _lock:
+        if not (1 <= channel <= 32 and channel in _channels):
+            return False
+        eq = _channels[channel].setdefault('eq', _default_eq())
+        if param == 'on':
+            addr = f'/ch/{channel:02d}/eq/on'
+            eq['on'] = bool(value)
+            _send_osc(addr, 1 if value else 0)
+        elif 1 <= band <= 4:
+            addr = f'/ch/{channel:02d}/eq/{band}/{param}'
+            bands = eq.setdefault('bands', {})
+            b = bands.setdefault(band, {'type': 0, 'f': 1000, 'g': 0, 'q': 2})
+            if param == 'type':
+                b['type'] = int(value)
+                _send_osc(addr, int(value))
+            elif param == 'f':
+                b['f'] = round(float(value), 1)
+                _send_osc(addr, float(value))
+            elif param == 'g':
+                b['g'] = round(float(value), 1)
+                _send_osc(addr, float(value))
+            elif param == 'q':
+                b['q'] = round(float(value), 2)
+                _send_osc(addr, float(value))
+        else:
+            return False
+    return True
+
+
+def set_gate(channel, param, value):
+    """Set gate parameter. param=on/thr/range/attack/hold/release."""
+    with _lock:
+        if not (1 <= channel <= 32 and channel in _channels):
+            return False
+        gate = _channels[channel].setdefault('gate', _default_gate())
+        addr = f'/ch/{channel:02d}/gate/{param}'
+        if param == 'on':
+            gate['on'] = bool(value)
+            _send_osc(addr, 1 if value else 0)
+        elif param == 'thr':
+            gate['thr'] = round(float(value), 1)
+            _send_osc(addr, float(value))
+        elif param in ('range', 'attack', 'hold', 'release'):
+            gate[param] = int(value)
+            _send_osc(addr, int(value))
+        else:
+            return False
+    return True
+
+
+def set_dyn(channel, param, value):
+    """Set compressor/dynamics parameter. param=on/thr/ratio/attack/hold/release/gain."""
+    with _lock:
+        if not (1 <= channel <= 32 and channel in _channels):
+            return False
+        dyn = _channels[channel].setdefault('dyn', _default_dyn())
+        addr = f'/ch/{channel:02d}/dyn/{param}'
+        if param == 'on':
+            dyn['on'] = bool(value)
+            _send_osc(addr, 1 if value else 0)
+        elif param in ('thr', 'gain'):
+            dyn[param] = round(float(value), 1)
+            _send_osc(addr, float(value))
+        elif param == 'ratio':
+            dyn['ratio'] = round(float(value), 1) if isinstance(value, float) else int(value)
+            _send_osc(addr, float(value))
+        elif param in ('attack', 'hold', 'release'):
+            dyn[param] = int(value)
+            _send_osc(addr, int(value))
+        else:
+            return False
+    return True
+
+
+def set_source(channel, source):
+    """Set input source routing for a channel."""
+    with _lock:
+        if not (1 <= channel <= 32 and channel in _channels):
+            return False
+        _channels[channel]['source'] = int(source)
+        addr = f'/ch/{channel:02d}/config/source'
+        _send_osc(addr, int(source))
+    return True
 
 
 def is_connected():

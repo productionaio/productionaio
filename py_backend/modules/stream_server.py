@@ -166,6 +166,45 @@ def _find_go2rtc() -> Optional[str]:
     return _download_go2rtc()
 
 
+def _write_go2rtc_config(port: int) -> Optional[str]:
+    """Generate go2rtc YAML config with STUN/ICE for remote WebRTC."""
+    import json as _json
+    config_dir = _bin_dir()
+    config_path = os.path.join(config_dir, 'go2rtc.yaml')
+    config = {
+        'api': {'listen': f':{port}'},
+        'webrtc': {
+            'ice_servers': [
+                {'urls': ['stun:stun.l.google.com:19302']},
+                {'urls': ['stun:stun1.l.google.com:19302']},
+            ],
+        },
+    }
+    try:
+        # Write as YAML-compatible (go2rtc also accepts YAML with simple key: value)
+        # Include STUN + TURN for NAT traversal to remote operators
+        lines = [
+            f'api:',
+            f'  listen: ":{port}"',
+            f'webrtc:',
+            f'  ice_servers:',
+            f'    - urls: [stun:stun.l.google.com:19302]',
+            f'    - urls: [stun:stun1.l.google.com:19302]',
+            f'    - urls: [turn:bridge.productionaio.com:3478]',
+            f'      username: paio',
+            f'      credential: productionaio-turn',
+            f'    - urls: [turn:bridge.productionaio.com:443?transport=tcp]',
+            f'      username: paio',
+            f'      credential: productionaio-turn',
+        ]
+        with open(config_path, 'w') as f:
+            f.write('\n'.join(lines) + '\n')
+        return config_path
+    except Exception as e:
+        print(f"  ⚠️  Failed to write go2rtc config: {e}", flush=True)
+        return None
+
+
 def start_stream_server(port: int = GO2RTC_PORT) -> bool:
     """Start go2rtc subprocess.  Returns True if started or already running."""
     global _process, GO2RTC_PORT
@@ -181,7 +220,12 @@ def start_stream_server(port: int = GO2RTC_PORT) -> bool:
             return False
 
         env = os.environ.copy()
-        args = [binary, '-api', f':{port}']
+        config_path = _write_go2rtc_config(port)
+        args = [binary]
+        if config_path:
+            args += ['-config', config_path]
+        else:
+            args += ['-api', f':{port}']
 
         _process = subprocess.Popen(
             args,

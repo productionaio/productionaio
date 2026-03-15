@@ -15,6 +15,12 @@ const DEFAULT_DECKLINK = {
         { index: 1, label: 'PTZ 2', type: 'camera_iso' },
         { index: 2, label: 'Multiview', type: 'multiview' },
         { index: 3, label: 'Program', type: 'program' }
+    ],
+    outputs: [
+        { index: 0, label: 'Program Return', type: 'program_return' },
+        { index: 1, label: 'Preview Return', type: 'preview_return' },
+        { index: 2, label: 'Aux 1', type: 'aux' },
+        { index: 3, label: 'Aux 2', type: 'aux' }
     ]
 };
 
@@ -156,10 +162,56 @@ function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove
                             </div>
                         ))}
                     </div>
+                    {/* Output assignment */}
+                    {!isGeneric && (
+                        <>
+                            <div className="decklink-section-label" style={{ marginTop: '10px', fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                Outputs
+                            </div>
+                            <div className="decklink-inputs">
+                                {(formData.decklink?.outputs || DEFAULT_DECKLINK.outputs).map((output, idx) => (
+                                    <div key={idx} className="decklink-input-row">
+                                        <span className="decklink-input-idx">OUT {output.index + 1}</span>
+                                        <input
+                                            type="text"
+                                            placeholder="Label"
+                                            value={output.label}
+                                            onChange={(e) => {
+                                                const outputs = [...(formData.decklink?.outputs || DEFAULT_DECKLINK.outputs)];
+                                                outputs[idx] = { ...outputs[idx], label: e.target.value };
+                                                setFormData(prev => ({
+                                                    ...prev,
+                                                    decklink: { ...prev.decklink, outputs }
+                                                }));
+                                            }}
+                                        />
+                                        <select
+                                            value={output.type}
+                                            onChange={(e) => {
+                                                const outputs = [...(formData.decklink?.outputs || DEFAULT_DECKLINK.outputs)];
+                                                outputs[idx] = { ...outputs[idx], type: e.target.value };
+                                                setFormData(prev => ({
+                                                    ...prev,
+                                                    decklink: { ...prev.decklink, outputs }
+                                                }));
+                                            }}
+                                        >
+                                            <option value="program_return">Program Return</option>
+                                            <option value="preview_return">Preview Return</option>
+                                            <option value="aux">Aux</option>
+                                            <option value="clean_feed">Clean Feed</option>
+                                            <option value="disabled">Disabled</option>
+                                        </select>
+                                    </div>
+                                ))}
+                            </div>
+                        </>
+                    )}
+
                     <div className="drawer-hint" style={{ marginTop: '6px' }}>
                         {isGeneric
                             ? 'USB/PCIe capture cards show up as video devices. Click Detect to find them.'
-                            : 'Connect ATEM SDI outputs to DeckLink inputs.'}
+                            : 'Assign SDI inputs and outputs to route video through DeckLink.'}
                     </div>
                 </div>
             )}
@@ -167,7 +219,7 @@ function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove
     );
 }
 
-function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnected, onLaunchWizard }) {
+function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnected, onLaunchWizard, editProfile }) {
     const { MODE, RELAY } = PAIO;
     const [profiles, setProfiles] = React.useState([]);
     const [selectedProfile, setSelectedProfile] = React.useState(null);
@@ -200,7 +252,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     React.useEffect(() => {
         if (isOpen) {
             setLoading(false);
-            loadProfiles();
+            loadProfiles().then(() => {
+                // Auto-select profile if opened from Edit button
+                if (editProfile) {
+                    handleProfileSelect(editProfile);
+                }
+            });
         }
     }, [isOpen]);
 
@@ -221,6 +278,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         setSelectedProfile(profile);
         setFormData({
             name: profile.name || '',
+            persistent_id: profile.persistent_id || undefined,
             cameras: (profile.cameras || []).map(c => ({
                 ...c,
                 atem_input: c.atem_input || '',
@@ -335,7 +393,10 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         try {
             const profileData = {
                 ...formData,
-                network_interface: selectedNetworkInterface
+                network_interface: selectedNetworkInterface,
+                // Carry forward persistent_id so backend can match by ID (not just name)
+                persistent_id: selectedProfile?.persistent_id || formData.persistent_id || undefined,
+                last_used: new Date().toISOString(),
             };
             const response = await ipcRenderer.invoke('send-command', {
                 type: 'SAVE_PROFILE',
@@ -343,6 +404,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
             });
             if (response.status === 'ok') {
                 await loadProfiles();
+                // Update selectedProfile to reflect saved state
+                setSelectedProfile(profileData);
                 toast.success('Saved', `${formData.name} saved`);
             } else {
                 toast.error('Save Failed', response.message || 'Could not save the project');
