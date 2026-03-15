@@ -169,16 +169,16 @@ function DashboardScreen({
         }
     };
 
-    // Sort profiles: most recently used first
-    const sortedProfiles = [...(profiles || [])].sort((a, b) => {
-        // Last connected always first
-        if (a.name === lastConnectedProfile) return -1;
-        if (b.name === lastConnectedProfile) return 1;
-        // Then by last_used date
-        const aDate = a.last_used ? new Date(a.last_used) : new Date(0);
-        const bDate = b.last_used ? new Date(b.last_used) : new Date(0);
-        return bDate - aDate;
-    });
+    // Sort profiles: most recently used first (memoized)
+    const sortedProfiles = React.useMemo(() => {
+        return [...(profiles || [])].sort((a, b) => {
+            if (a.name === lastConnectedProfile) return -1;
+            if (b.name === lastConnectedProfile) return 1;
+            const aDate = a.last_used ? new Date(a.last_used) : new Date(0);
+            const bDate = b.last_used ? new Date(b.last_used) : new Date(0);
+            return bDate - aDate;
+        });
+    }, [profiles, lastConnectedProfile]);
 
     return (
         <div className="dashboard">

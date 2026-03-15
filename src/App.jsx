@@ -32,6 +32,7 @@ function App() {
     const [animPlaying, setAnimPlaying] = React.useState(null);        // { slot, cameraId } | null
     const animPlaybackTimers = React.useRef([]);                       // active setTimeout IDs for playback
     const manualUpdateCheck = React.useRef(false);                     // suppress IPC toasts during manual check
+    const appMountedRef = React.useRef(true);                          // guard against unmounted state updates
 
     // ─── Workspace Tab (persistent) ───────────────────────────────────
     const [activeTab, setActiveTab] = React.useState(() => {
@@ -1114,9 +1115,9 @@ function App() {
                         return;
                     }
                 } catch (e) { /* ignore */ }
-                if (retries > 0) {
+                if (retries > 0 && appMountedRef.current) {
                     setTimeout(() => pollJoinCode(retries - 1), POLL.JOIN_CODE);
-                } else {
+                } else if (retries <= 0) {
                     console.warn('🔗 Relay: no join code after retries — relay may still be connecting');
                 }
             };

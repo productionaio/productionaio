@@ -32,6 +32,14 @@ function MixerControl({ mixerState, connected, onCommand, mixBus, showMainMix })
     const [nameInput, setNameInput] = React.useState('');
     const throttleRef = React.useRef({});
 
+    // Clean up pending throttled commands on unmount
+    React.useEffect(() => {
+        return () => {
+            Object.values(throttleRef.current).forEach(clearTimeout);
+            throttleRef.current = {};
+        };
+    }, []);
+
     const effectiveView = mixBus ? viewMode : 'foh';
 
     const LAYERS = [
