@@ -219,7 +219,7 @@ function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove
     );
 }
 
-function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnected, onLaunchWizard }) {
+function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnected, onLaunchWizard, editProfile }) {
     const { MODE, RELAY } = PAIO;
     const [profiles, setProfiles] = React.useState([]);
     const [selectedProfile, setSelectedProfile] = React.useState(null);
@@ -252,7 +252,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     React.useEffect(() => {
         if (isOpen) {
             setLoading(false);
-            loadProfiles();
+            loadProfiles().then(() => {
+                // Auto-select profile if opened from Edit button
+                if (editProfile) {
+                    handleProfileSelect(editProfile);
+                }
+            });
         }
     }, [isOpen]);
 
@@ -387,7 +392,10 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         try {
             const profileData = {
                 ...formData,
-                network_interface: selectedNetworkInterface
+                network_interface: selectedNetworkInterface,
+                // Carry forward persistent_id so backend can match by ID (not just name)
+                persistent_id: selectedProfile?.persistent_id || formData.persistent_id || undefined,
+                last_used: new Date().toISOString(),
             };
             const response = await ipcRenderer.invoke('send-command', {
                 type: 'SAVE_PROFILE',
@@ -395,6 +403,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
             });
             if (response.status === 'ok') {
                 await loadProfiles();
+                // Update selectedProfile to reflect saved state
+                setSelectedProfile(profileData);
                 toast.success('Saved', `${formData.name} saved`);
             } else {
                 toast.error('Save Failed', response.message || 'Could not save the project');

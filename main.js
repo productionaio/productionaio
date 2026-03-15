@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -1002,6 +1002,37 @@ ipcMain.handle('get-connection-mode', async () => {
         return { mode: 'remote', connected: remoteBridgeSocket.readyState === WebSocket.OPEN };
     }
     return { mode: 'local', connected: !!zmqSocket };
+});
+
+// Export project — show save dialog then tell backend to write file
+ipcMain.handle('export-project', async (event, { profileName }) => {
+    const result = await dialog.showSaveDialog(mainWindow, {
+        title: 'Export Project',
+        defaultPath: `${profileName || 'project'}.paio`,
+        filters: [
+            { name: 'ProductionAIO Project', extensions: ['paio'] },
+            { name: 'JSON', extensions: ['json'] },
+        ],
+    });
+    if (result.canceled || !result.filePath) {
+        return { status: 'canceled' };
+    }
+    return sendToPython('EXPORT_PROJECT', { name: profileName, path: result.filePath });
+});
+
+// Import project — show open dialog then tell backend to read file
+ipcMain.handle('import-project', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Import Project',
+        filters: [
+            { name: 'ProductionAIO Project', extensions: ['paio', 'json'] },
+        ],
+        properties: ['openFile'],
+    });
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+        return { status: 'canceled' };
+    }
+    return sendToPython('IMPORT_PROJECT', { path: result.filePaths[0] });
 });
 
 // Get network interfaces

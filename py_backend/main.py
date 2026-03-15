@@ -6,6 +6,8 @@ import traceback
 import argparse
 import uuid
 import signal
+import datetime
+import platform
 
 # Log and exit cleanly on SIGTERM/SIGINT so Electron sees a real exit code
 # instead of `code null`. This helps diagnose unexpected kills.
@@ -255,9 +257,13 @@ def dispatch_command(cmd_type, data):
                 _profile = dict(data)  # full connect data IS the profile
                 if not _profile.get('persistent_id'):
                     _profile['persistent_id'] = str(uuid.uuid4())
+                _profile['last_used'] = datetime.datetime.now().isoformat()
                 _churches.append(_profile)
                 _cfg['churches'] = _churches
                 print(f"  💾 Auto-saved new profile: {church_name}", flush=True)
+            else:
+                # Update last_used timestamp
+                _existing['last_used'] = datetime.datetime.now().isoformat()
             with open(CONFIG_PATH, 'w') as _f:
                 json.dump(_cfg, _f, indent=2)
         except Exception:
@@ -308,7 +314,18 @@ def dispatch_command(cmd_type, data):
                 config = {"churches": [], "default_profile": None}
 
             churches = config.get('churches', [])
-            existing_idx = next((i for i, c in enumerate(churches) if c.get('name') == profile.get('name')), None)
+
+            # Match by persistent_id first (handles renames), fall back to name
+            pid = profile.get('persistent_id')
+            existing_idx = None
+            if pid:
+                existing_idx = next((i for i, c in enumerate(churches) if c.get('persistent_id') == pid), None)
+            if existing_idx is None:
+                existing_idx = next((i for i, c in enumerate(churches) if c.get('name') == profile.get('name')), None)
+
+            # Ensure persistent_id exists
+            if not profile.get('persistent_id'):
+                profile['persistent_id'] = str(uuid.uuid4())
 
             if existing_idx is not None:
                 churches[existing_idx] = profile
@@ -409,6 +426,63 @@ def dispatch_command(cmd_type, data):
         except Exception as e:
             response = {"status": "error", "message": f"Failed to delete profile: {str(e)}"}
 
+    elif cmd_type == 'GET_CONFIG_PATH':
+        response["config_path"] = CONFIG_PATH
+        response["config_dir"] = os.path.dirname(CONFIG_PATH)
+        response["hostname"] = platform.node()
+        response["message"] = "Config path retrieved"
+
+    elif cmd_type == 'EXPORT_PROJECT':
+        profile_name = data.get('name', '')
+        export_path = data.get('path', '')
+        try:
+            with open(CONFIG_PATH, 'r') as f:
+                config = json.load(f)
+            churches = config.get('churches', [])
+            profile = next((c for c in churches if c.get('name') == profile_name), None)
+            if not profile:
+                response = {"status": "error", "message": f"Profile '{profile_name}' not found"}
+            else:
+                export_data = {
+                    "paio_version": "0.6.8",
+                    "export_date": datetime.datetime.now().isoformat(),
+                    "project": profile
+                }
+                with open(export_path, 'w') as f:
+                    json.dump(export_data, f, indent=2)
+                response["message"] = f"Exported to {export_path}"
+        except Exception as e:
+            response = {"status": "error", "message": f"Export failed: {str(e)}"}
+
+    elif cmd_type == 'IMPORT_PROJECT':
+        import_path = data.get('path', '')
+        try:
+            with open(import_path, 'r') as f:
+                import_data = json.load(f)
+            project = import_data.get('project', import_data)
+            if not project.get('name'):
+                response = {"status": "error", "message": "Invalid project file (no name)"}
+            else:
+                if not project.get('persistent_id'):
+                    project['persistent_id'] = str(uuid.uuid4())
+                project['last_used'] = datetime.datetime.now().isoformat()
+                with open(CONFIG_PATH, 'r') as f:
+                    config = json.load(f)
+                churches = config.get('churches', [])
+                # Check for duplicate by persistent_id
+                existing_idx = next((i for i, c in enumerate(churches) if c.get('persistent_id') == project.get('persistent_id')), None)
+                if existing_idx is not None:
+                    churches[existing_idx] = project
+                else:
+                    churches.append(project)
+                config['churches'] = churches
+                with open(CONFIG_PATH, 'w') as f:
+                    json.dump(config, f, indent=2)
+                response["message"] = f"Imported project: {project['name']}"
+                response["profile"] = project
+        except Exception as e:
+            response = {"status": "error", "message": f"Import failed: {str(e)}"}
+
     elif cmd_type == 'SAVE_OPERATOR_BRIDGE':
         bridge_data = data.get('bridge', {})
         config_path = CONFIG_PATH
@@ -438,6 +512,29 @@ def dispatch_command(cmd_type, data):
             response["bridge_count"] = len(bridges)
         except Exception as e:
             response = {"status": "error", "message": f"Failed to save operator bridge: {str(e)}"}
+
+    elif cmd_type == 'RENAME_SAVED_BRIDGE':
+        idx = data.get('index', -1)
+        new_name = data.get('newName', '').strip()
+        config_path = CONFIG_PATH
+        try:
+            if os.path.exists(config_path):
+                with open(config_path, 'r') as f:
+                    config = json.load(f)
+            else:
+                config = {}
+
+            bridges = config.get('operator_bridges', [])
+            if 0 <= idx < len(bridges) and new_name:
+                bridges[idx]['name'] = new_name
+                config['operator_bridges'] = bridges
+                with open(config_path, 'w') as f:
+                    json.dump(config, f, indent=2)
+                response["message"] = f"Bridge renamed to {new_name}"
+            else:
+                response = {"status": "error", "message": "Invalid index or empty name"}
+        except Exception as e:
+            response = {"status": "error", "message": f"Failed to rename bridge: {str(e)}"}
 
     elif cmd_type == 'LOAD_OPERATOR_BRIDGES':
         config_path = CONFIG_PATH

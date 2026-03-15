@@ -2959,6 +2959,134 @@ select option { background: var(--void); color: var(--text); }
   background: rgba(255, 80, 80, 0.06);
 }
 
+/* ── Compact Project List ── */
+.project-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.project-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--card);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: all 0.1s;
+  position: relative;
+}
+.project-row:hover {
+  border-color: var(--water-mid);
+  background: var(--raised);
+}
+.project-row-last {
+  border-color: var(--water-mid);
+  background: var(--water-faint);
+}
+.project-row-connecting {
+  pointer-events: none;
+  opacity: 0.6;
+}
+.project-row-connecting-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 5, 8, 0.7);
+  border-radius: var(--radius);
+}
+.project-row-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.project-row-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-row-recent {
+  font-size: 8px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--water-faint);
+  color: var(--glow);
+  border: 1px solid var(--water-mid);
+  letter-spacing: 0.05em;
+  flex-shrink: 0;
+}
+.project-row-demo {
+  font-size: 8px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--amber-dim);
+  color: var(--amber);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  letter-spacing: 0.05em;
+  flex-shrink: 0;
+}
+.project-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.project-row-devices {
+  font-size: 9px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.project-row-date {
+  font-size: 9px;
+  color: var(--text-dim);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  white-space: nowrap;
+}
+.project-row-actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.1s;
+  flex-shrink: 0;
+}
+.project-row:hover .project-row-actions {
+  opacity: 1;
+}
+.btn-row-action {
+  background: var(--surface);
+  border: 1px solid var(--metal-border);
+  border-radius: 3px;
+  padding: 3px 5px;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: all 0.1s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.btn-row-action:hover {
+  color: var(--text);
+  border-color: var(--metal-border-hover);
+  background: var(--hover);
+}
+.btn-row-delete:hover {
+  color: #ff6666;
+  border-color: rgba(255, 80, 80, 0.4);
+  background: rgba(255, 80, 80, 0.06);
+}
+
 /* Dashboard Empty State */
 .dashboard-empty {
   display: flex;
@@ -3153,6 +3281,38 @@ select option { background: var(--void); color: var(--text); }
   font-size: 11px;
   font-weight: 700;
   color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.saved-bridge-rename-input {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 6px;
+  width: 140px;
+  outline: none;
+}
+.btn-bridge-rename {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+  display: flex;
+  align-items: center;
+}
+.saved-bridge-card:hover .btn-bridge-rename {
+  opacity: 0.6;
+}
+.btn-bridge-rename:hover {
+  opacity: 1 !important;
+  color: var(--accent);
 }
 .saved-bridge-meta {
   display: flex;

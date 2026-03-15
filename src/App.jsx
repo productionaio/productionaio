@@ -51,6 +51,7 @@ function App() {
     const [loadingStatus, setLoadingStatus] = React.useState('Starting up...');
     const [loadingProgress, setLoadingProgress] = React.useState(0);
     const [relayLatency, setRelayLatency] = React.useState(null); // { latency_ms } | null
+    const [hostname, setHostname] = React.useState('ProductionAIO'); // Computer name for relay bridge
 
     const handleCommand = async (type, data) => {
         try {
@@ -139,13 +140,14 @@ function App() {
         const isLocal = !response?.relay && !response?.remote;
         if (isLocal && !churchData._demo) {
             startRelayBridge(
-                churchData.name || 'ProductionAIO',
+                hostname || 'ProductionAIO',
                 churchData.persistent_id
             );
-            // Push device metadata to relay after a short delay (let bridge register first)
+            // Push device metadata + project name to relay after a short delay
             setTimeout(() => {
                 handleCommand('UPDATE_RELAY_METADATA', {
                     metadata: {
+                        project_name: churchData.name || 'Unnamed',
                         atem_ip: churchData.atem_ip || null,
                         atem_id: churchData.atem_id || 'atem1',
                         cameras: (churchData.cameras || []).filter(c => c.ip && c.ip.trim()),
@@ -1178,6 +1180,16 @@ function App() {
                 }
             } catch (e) { /* best effort */ }
 
+            // Fetch computer hostname for relay bridge naming
+            try {
+                const cfgResp = await ipcRenderer.invoke('send-command', {
+                    type: 'GET_CONFIG_PATH', data: {}
+                });
+                if (cfgResp?.hostname) {
+                    setHostname(cfgResp.hostname);
+                }
+            } catch (e) { /* best effort */ }
+
             // Relay bridge starts later — only after Client connects to a project
             // (inside handleConnect). No need to connect to relay on startup.
             setLoadingProgress(80);
@@ -1340,9 +1352,9 @@ function App() {
     };
 
     // Dashboard: edit a profile (open settings pre-populated)
+    const [editingProfile, setEditingProfile] = React.useState(null);
     const handleEditProfile = (profile) => {
-        // Set the connected church temporarily so settings drawer can load it
-        setConnectedChurch(profile);
+        setEditingProfile(profile);
         setIsModalOpen(true);
     };
 
@@ -1990,6 +2002,7 @@ function App() {
                 isOpen={isModalOpen}
                 onClose={() => {
                     setIsModalOpen(false);
+                    setEditingProfile(null);
                     // If we were editing from dashboard, clear temporary connectedChurch
                     if (currentView === VIEW.DASHBOARD && connectedChurch && !connectedChurch._connected) {
                         setConnectedChurch(null);
@@ -2001,6 +2014,7 @@ function App() {
                 onConnecting={() => setIsConnecting(true)}
                 isConnected={!!connectedChurch && currentView === VIEW.CONTROL}
                 onLaunchWizard={() => setShowWizard(true)}
+                editProfile={editingProfile}
             />
             {/* Gamepad Controller — always mounted when in control view */}
             {currentView === VIEW.CONTROL && connectedChurch && (
