@@ -1,6 +1,5 @@
 function PTZPresets({ cameraId, onRecall, onStore, presetLabels, onPresetLabelsChange }) {
     const [storedPresets, setStoredPresets] = React.useState({});
-    const [storeMode, setStoreMode] = React.useState(false);
     const [editingPreset, setEditingPreset] = React.useState(null);
     const [editValue, setEditValue] = React.useState('');
     const editRef = React.useRef(null);
@@ -8,15 +7,14 @@ function PTZPresets({ cameraId, onRecall, onStore, presetLabels, onPresetLabelsC
     const labels = presetLabels || {};
 
     const handlePresetClick = (presetId) => {
-        if (storeMode) {
-            if (onStore) onStore(cameraId, presetId);
-            setStoredPresets(prev => ({ ...prev, [presetId]: true }));
-            setStoreMode(false);
-        } else {
-            if (storedPresets[presetId] && onRecall) {
-                onRecall(cameraId, presetId);
-            }
+        if (storedPresets[presetId] && onRecall) {
+            onRecall(cameraId, presetId);
         }
+    };
+
+    const handleStore = (presetId) => {
+        if (onStore) onStore(cameraId, presetId);
+        setStoredPresets(prev => ({ ...prev, [presetId]: true }));
     };
 
     const startEditing = (e, presetId) => {
@@ -51,42 +49,42 @@ function PTZPresets({ cameraId, onRecall, onStore, presetLabels, onPresetLabelsC
         <div className="ptz-presets">
             <div className="preset-buttons">
                 {[1, 2, 3, 4, 5, 6].map((id) => (
-                    <button
-                        key={id}
-                        className={`preset-btn ${storeMode ? 'store-mode' : ''} ${storedPresets[id] ? 'stored' : ''}`}
-                        onClick={() => handlePresetClick(id)}
-                        onDoubleClick={(e) => startEditing(e, id)}
-                        title={storeMode ? `Store preset ${id}` : labels[id] || (storedPresets[id] ? `Recall preset ${id}` : 'Empty')}
-                        type="button"
-                    >
-                        {editingPreset === id ? (
-                            <input
-                                ref={editRef}
-                                type="text"
-                                className="preset-edit-input"
-                                value={editValue}
-                                onChange={(e) => setEditValue(e.target.value)}
-                                onBlur={commitEdit}
-                                onKeyDown={handleEditKeyDown}
-                                onClick={(e) => e.stopPropagation()}
-                                maxLength={6}
-                            />
-                        ) : (
-                            <>
-                                <span className="preset-num">{id}</span>
-                                {labels[id] && <span className="preset-label">{labels[id]}</span>}
-                            </>
-                        )}
-                    </button>
+                    <div key={id} className="preset-slot-group">
+                        <button
+                            className={`preset-btn ${storedPresets[id] ? 'stored' : ''}`}
+                            onClick={() => handlePresetClick(id)}
+                            onDoubleClick={(e) => startEditing(e, id)}
+                            title={labels[id] || (storedPresets[id] ? `Recall preset ${id}` : 'Empty')}
+                            type="button"
+                        >
+                            {editingPreset === id ? (
+                                <input
+                                    ref={editRef}
+                                    type="text"
+                                    className="preset-edit-input"
+                                    value={editValue}
+                                    onChange={(e) => setEditValue(e.target.value)}
+                                    onBlur={commitEdit}
+                                    onKeyDown={handleEditKeyDown}
+                                    onClick={(e) => e.stopPropagation()}
+                                    maxLength={6}
+                                />
+                            ) : (
+                                <>
+                                    <span className="preset-num">{id}</span>
+                                    {labels[id] && <span className="preset-label">{labels[id]}</span>}
+                                </>
+                            )}
+                        </button>
+                        <button
+                            className={`preset-store-dot ${storedPresets[id] ? 'stored' : ''}`}
+                            onClick={() => handleStore(id)}
+                            title={`Store preset ${id}`}
+                            type="button"
+                        >●</button>
+                    </div>
                 ))}
             </div>
-            <button
-                className={`preset-store-toggle ${storeMode ? 'active' : ''}`}
-                onClick={() => setStoreMode(!storeMode)}
-                type="button"
-            >
-                {storeMode ? 'Cancel' : 'Store'}
-            </button>
         </div>
     );
 }

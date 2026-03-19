@@ -2,23 +2,20 @@
 
 go2rtc is a lightweight media server that accepts RTSP input and serves
 WebRTC/HLS to browsers.  We spawn it as a subprocess and configure streams
-dynamically via its REST API.
+via go2rtc.yaml (pre-configured before launch).
 
 On first run, if go2rtc is not found, it will be auto-downloaded from GitHub.
 
 WebRTC signaling endpoint (used by VideoPlayer.jsx):
-    POST http://localhost:{GO2RTC_PORT}/api/webrtc?src={camera_id}
+    POST http://localhost:{GO2RTC_PORT}/api/webrtc?src={stream_name}
     Body: SDP offer (application/sdp)
     Response: SDP answer
-
-Stream management API:
-    PUT  http://localhost:{GO2RTC_PORT}/api/streams?src={camera_id}
-    Body: rtsp://camera_ip:554/stream1
 """
 
 from __future__ import annotations
 
 import io
+import json as _json
 import os
 import platform
 import shutil
@@ -28,14 +25,14 @@ import sys
 import threading
 import time
 import zipfile
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 from urllib import request, error as urlerror
 
 GO2RTC_VERSION = "1.9.14"
 GO2RTC_PORT = 1984
 _process: Optional[subprocess.Popen] = None
 _lock = threading.Lock()
-_streams: Dict[str, str] = {}  # camera_id → rtsp_url
+_streams: Dict[str, str] = {}  # stream_name → source_url
 
 
 def _bin_dir() -> str:
@@ -166,37 +163,38 @@ def _find_go2rtc() -> Optional[str]:
     return _download_go2rtc()
 
 
-def _write_go2rtc_config(port: int) -> Optional[str]:
-    """Generate go2rtc YAML config with STUN/ICE for remote WebRTC."""
-    import json as _json
+def _write_go2rtc_config(port: int, streams: Optional[Dict[str, str]] = None) -> Optional[str]:
+    """Generate go2rtc YAML config with streams, STUN/ICE for remote WebRTC.
+
+    Streams are baked into the config so go2rtc loads them on startup,
+    avoiding the flaky REST API for stream registration.
+    """
     config_dir = _bin_dir()
     config_path = os.path.join(config_dir, 'go2rtc.yaml')
-    config = {
-        'api': {'listen': f':{port}'},
-        'webrtc': {
-            'ice_servers': [
-                {'urls': ['stun:stun.l.google.com:19302']},
-                {'urls': ['stun:stun1.l.google.com:19302']},
-            ],
-        },
-    }
     try:
-        # Write as YAML-compatible (go2rtc also accepts YAML with simple key: value)
-        # Include STUN + TURN for NAT traversal to remote operators
         lines = [
-            f'api:',
+            'api:',
             f'  listen: ":{port}"',
-            f'webrtc:',
-            f'  ice_servers:',
-            f'    - urls: [stun:stun.l.google.com:19302]',
-            f'    - urls: [stun:stun1.l.google.com:19302]',
-            f'    - urls: [turn:bridge.productionaio.com:3478]',
-            f'      username: paio',
-            f'      credential: productionaio-turn',
-            f'    - urls: [turn:bridge.productionaio.com:443?transport=tcp]',
-            f'      username: paio',
-            f'      credential: productionaio-turn',
+            'webrtc:',
+            '  ice_servers:',
+            '    - urls: ["stun:stun.l.google.com:19302"]',
+            '    - urls: ["stun:stun1.l.google.com:19302"]',
+            '    - urls: ["turn:bridge.productionaio.com:3478"]',
+            '      username: paio',
+            '      credential: productionaio-turn',
+            '    - urls: ["turn:bridge.productionaio.com:443?transport=tcp"]',
+            '      username: paio',
+            '      credential: productionaio-turn',
         ]
+
+        # Add pre-configured streams
+        if streams:
+            lines.append('streams:')
+            for name, source in streams.items():
+                # Quote the source URL to handle special chars in YAML
+                escaped = source.replace('\\', '\\\\').replace('"', '\\"')
+                lines.append(f'  {name}: "{escaped}"')
+
         with open(config_path, 'w') as f:
             f.write('\n'.join(lines) + '\n')
         return config_path
@@ -205,8 +203,25 @@ def _write_go2rtc_config(port: int) -> Optional[str]:
         return None
 
 
-def start_stream_server(port: int = GO2RTC_PORT) -> bool:
-    """Start go2rtc subprocess.  Returns True if started or already running."""
+def _restart_with_streams():
+    """Restart go2rtc with current streams baked into the config."""
+    global _process
+    with _lock:
+        # Stop existing process
+        if _process and _process.poll() is None:
+            _process.terminate()
+            try:
+                _process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                _process.kill()
+            _process = None
+
+    # Re-start with streams in config (don't hold lock during start)
+    _start_go2rtc_process(GO2RTC_PORT)
+
+
+def _start_go2rtc_process(port: int) -> bool:
+    """Internal: start go2rtc with all current _streams in config."""
     global _process, GO2RTC_PORT
     GO2RTC_PORT = port
 
@@ -220,7 +235,7 @@ def start_stream_server(port: int = GO2RTC_PORT) -> bool:
             return False
 
         env = os.environ.copy()
-        config_path = _write_go2rtc_config(port)
+        config_path = _write_go2rtc_config(port, _streams if _streams else None)
         args = [binary]
         if config_path:
             args += ['-config', config_path]
@@ -234,16 +249,7 @@ def start_stream_server(port: int = GO2RTC_PORT) -> bool:
             env=env,
         )
 
-        # Give it a moment to start
-        time.sleep(0.5)
-        if _process.poll() is not None:
-            print(f"  ❌ go2rtc exited immediately (code {_process.returncode})", flush=True)
-            _process = None
-            return False
-
-        print(f"  ✅ go2rtc stream server started on port {port} (PID {_process.pid})", flush=True)
-
-        # Log output in background
+        # Log output in background (start immediately so we don't miss output)
         def _log_output():
             try:
                 for line in _process.stdout:
@@ -256,7 +262,35 @@ def start_stream_server(port: int = GO2RTC_PORT) -> bool:
         t = threading.Thread(target=_log_output, daemon=True, name='go2rtc-log')
         t.start()
 
+        # Wait for go2rtc API to be ready (poll until responsive)
+        api_ready = False
+        for attempt in range(20):  # Up to ~4s total
+            if _process.poll() is not None:
+                print(f"  ❌ go2rtc exited (code {_process.returncode})", flush=True)
+                _process = None
+                return False
+            try:
+                req = request.Request(f"http://localhost:{port}/api/streams")
+                with request.urlopen(req, timeout=1):
+                    api_ready = True
+                    break
+            except Exception:
+                time.sleep(0.2)
+
+        if not api_ready:
+            print(f"  ⚠️  go2rtc started (PID {_process.pid}) but API not responding", flush=True)
+        else:
+            print(f"  ✅ go2rtc stream server ready on port {port} (PID {_process.pid})", flush=True)
+
+        # Log what go2rtc actually has
+        _log_registered_streams()
+
         return True
+
+
+def start_stream_server(port: int = GO2RTC_PORT) -> bool:
+    """Start go2rtc subprocess.  Returns True if started or already running."""
+    return _start_go2rtc_process(port)
 
 
 def stop_stream_server():
@@ -274,48 +308,82 @@ def stop_stream_server():
         _streams.clear()
 
 
-def add_stream(camera_id: str, rtsp_url: str) -> bool:
-    """Register an RTSP stream with go2rtc."""
-    if not rtsp_url:
+def add_stream(camera_id: str, source_url: str) -> bool:
+    """Register a stream with go2rtc.
+
+    If go2rtc is already running, restarts it with the new stream in config.
+    If not running, queues the stream for when go2rtc starts.
+    """
+    if not source_url:
         return False
 
-    _streams[camera_id] = rtsp_url
+    _streams[camera_id] = source_url
 
     if not _process or _process.poll() is not None:
-        # go2rtc not running — streams will be added when it starts
+        # go2rtc not running — stream stored, will be included when it starts
         return False
 
+    # go2rtc is running — need to restart with updated config
+    # (Deferred: we batch all add_stream calls, then restart once via
+    #  ensure_streams_registered)
+    return True
+
+
+def ensure_streams_registered():
+    """Ensure all queued streams are registered with go2rtc.
+
+    Call this after all add_stream() calls are done. If go2rtc is running
+    but missing streams, restarts it with the full config.
+    """
+    if not _streams:
+        return
+
+    if not _process or _process.poll() is not None:
+        # Not running — start fresh with all streams
+        _start_go2rtc_process(GO2RTC_PORT)
+        return
+
+    # Check if go2rtc already has all streams
+    registered = _get_registered_streams()
+    missing = [s for s in _streams if s not in registered]
+    if not missing:
+        print(f"  ✅ All {len(_streams)} streams already registered in go2rtc", flush=True)
+        return
+
+    print(f"  🔄 {len(missing)} streams missing from go2rtc, restarting with updated config...", flush=True)
+    _restart_with_streams()
+
+
+def _get_registered_streams() -> List[str]:
+    """Query go2rtc for currently registered stream names."""
     try:
-        url = f"http://localhost:{GO2RTC_PORT}/api/streams?src={camera_id}"
-        req = request.Request(url, data=rtsp_url.encode('utf-8'), method='PUT')
-        req.add_header('Content-Type', 'text/plain')
+        url = f"http://localhost:{GO2RTC_PORT}/api/streams"
+        req = request.Request(url)
         with request.urlopen(req, timeout=3) as resp:
-            return resp.status < 400
-    except Exception as e:
-        print(f"  ⚠️  Failed to add stream {camera_id}: {e}", flush=True)
-        return False
+            data = _json.loads(resp.read().decode('utf-8'))
+            return list(data.keys()) if isinstance(data, dict) else []
+    except Exception:
+        return []
 
 
 def remove_stream(camera_id: str):
-    """Remove a stream from go2rtc."""
+    """Remove a stream from go2rtc (takes effect on next restart)."""
     _streams.pop(camera_id, None)
-
-    if not _process or _process.poll() is not None:
-        return
-
-    try:
-        url = f"http://localhost:{GO2RTC_PORT}/api/streams?src={camera_id}"
-        req = request.Request(url, method='DELETE')
-        with request.urlopen(req, timeout=3):
-            pass
-    except Exception:
-        pass
 
 
 def register_all_streams():
     """Re-register all known streams (e.g. after go2rtc restart)."""
-    for cam_id, url in _streams.items():
-        add_stream(cam_id, url)
+    if _streams:
+        _restart_with_streams()
+
+
+def _log_registered_streams():
+    """Query go2rtc and log all registered streams for debugging."""
+    names = _get_registered_streams()
+    if names:
+        print(f"  📋 go2rtc streams registered: {', '.join(names)}", flush=True)
+    else:
+        print(f"  ⚠️  go2rtc has NO streams registered!", flush=True)
 
 
 def get_webrtc_url(camera_id: str) -> str:

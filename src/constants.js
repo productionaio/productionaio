@@ -8,16 +8,9 @@
 const PAIO = {
     // ─── View States ─────────────────────────────────────────────
     VIEW: {
-        LOADING:     'loading',
-        ROLE_SELECT: 'role-select',
-        DASHBOARD:   'dashboard',
-        CONTROL:     'control',
-    },
-
-    // ─── Roles ───────────────────────────────────────────────────
-    ROLE: {
-        CLIENT:   'client',
-        OPERATOR: 'operator',
+        LOADING:   'loading',
+        HOME:      'home',
+        CONTROL:   'control',
     },
 
     // ─── Connection Modes ────────────────────────────────────────

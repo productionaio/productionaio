@@ -23,7 +23,7 @@ const X32_COLORS = [
     '#74b9ff', '#f06292', '#4dd0e1', '#ffffff',
 ];
 
-function MixerControl({ mixerState, connected, onCommand, mixBus, showMainMix }) {
+function MixerControl({ mixerState, connected, onCommand, mixBus, showMainMix, compact }) {
     const [activeLayer, setActiveLayer] = React.useState(0);
     const [viewMode, setViewMode] = React.useState('stream');
     const [selectedChannel, setSelectedChannel] = React.useState(null); // {target, index} or null
@@ -190,7 +190,7 @@ function MixerControl({ mixerState, connected, onCommand, mixBus, showMainMix })
     }
 
     return (
-        <div className="mixer-control">
+        <div className={`mixer-control${compact ? ' mixer-compact' : ''}`}>
             {/* Stream / FOH toggle */}
             {mixBus && showMainMix && (
                 <div className="mixer-view-toggle">

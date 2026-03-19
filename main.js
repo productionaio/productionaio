@@ -387,6 +387,10 @@ async function setupMeterSubscription() {
                                 mainWindow.webContents.send('config-pushed', data.data);
                             } else if (data.type === 'MIXER_STATE' || data.type === 'MIXER_FADER_CHANGE' || data.type === 'MIXER_MUTE_CHANGE') {
                                 mainWindow.webContents.send('mixer-state-update', data);
+                            } else if (data.type === 'PROJECT_CONNECTED') {
+                                mainWindow.webContents.send('project-connected', data.data);
+                            } else if (data.type === 'PROJECT_DISCONNECTED') {
+                                mainWindow.webContents.send('project-disconnected', data.data);
                             }
                         }
                     } catch (error) {
@@ -486,6 +490,12 @@ function connectRemoteBridge(url, authToken) {
 
                     if (eventType === 'DEVICE_STATUS') {
                         mainWindow.webContents.send('device-status-update', eventData);
+                    } else if (eventType === 'PROJECT_CONNECTED') {
+                        mainWindow.webContents.send('project-connected', eventData);
+                    } else if (eventType === 'PROJECT_DISCONNECTED') {
+                        mainWindow.webContents.send('project-disconnected', eventData);
+                    } else if (eventType === 'MIXER_STATE' || eventType === 'MIXER_FADER_CHANGE' || eventType === 'MIXER_MUTE_CHANGE') {
+                        mainWindow.webContents.send('mixer-state-update', { type: eventType, ...eventData });
                     }
                     return;
                 }
@@ -698,6 +708,12 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode,
 
                     if (eventType === 'DEVICE_STATUS') {
                         mainWindow.webContents.send('device-status-update', eventData);
+                    } else if (eventType === 'PROJECT_CONNECTED') {
+                        mainWindow.webContents.send('project-connected', eventData);
+                    } else if (eventType === 'PROJECT_DISCONNECTED') {
+                        mainWindow.webContents.send('project-disconnected', eventData);
+                    } else if (eventType === 'MIXER_STATE' || eventType === 'MIXER_FADER_CHANGE' || eventType === 'MIXER_MUTE_CHANGE') {
+                        mainWindow.webContents.send('mixer-state-update', { type: eventType, ...eventData });
                     }
                     return;
                 }

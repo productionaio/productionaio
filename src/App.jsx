@@ -2,15 +2,17 @@ const { ipcRenderer } = require('electron');
 
 // Main App Component
 function App() {
-    const { VIEW, ROLE, MODE, RELAY, POLL, SILENT_COMMANDS } = PAIO;
+    const { VIEW, MODE, RELAY, POLL, SILENT_COMMANDS } = PAIO;
     const [status, setStatus] = React.useState('Ready');
     const [isModalOpen, setIsModalOpen] = React.useState(false);
+    const [isWorkspaceSettingsOpen, setIsWorkspaceSettingsOpen] = React.useState(false);
     const [connectedChurch, setConnectedChurch] = React.useState(null);
     const [cameras, setCameras] = React.useState([]);
     const [selectedCamera, setSelectedCamera] = React.useState(null);
     const [atemState, setAtemState] = React.useState(null); // { mes: { "0": { program, preview } } }
     const [sourceLabels, setSourceLabels] = React.useState({}); // { inputNum: "Label" }
     const [presetLabels, setPresetLabels] = React.useState({}); // { presetId: "Label" }
+    const [lastRecalledPreset, setLastRecalledPreset] = React.useState({}); // { cameraId: presetId }
     const [ptzSpeed, setPtzSpeed] = React.useState(1.0);
     const [sceneNames, setSceneNames] = React.useState({}); // { sceneId: "Name" }
     const [storedSceneIds, setStoredSceneIds] = React.useState([]); // IDs of scenes that have data
@@ -34,14 +36,8 @@ function App() {
     const manualUpdateCheck = React.useRef(false);                     // suppress IPC toasts during manual check
     const appMountedRef = React.useRef(true);                          // guard against unmounted state updates
 
-    // ─── Workspace Tab (persistent) ───────────────────────────────────
-    const [activeTab, setActiveTab] = React.useState(() => {
-        return localStorage.getItem('paio-active-tab') || 'ptz';
-    });
-
     // View state machine
     const [currentView, setCurrentView] = React.useState(VIEW.LOADING);
-    const [appRole, setAppRole] = React.useState(null);
     const [profiles, setProfiles] = React.useState([]);
     const [lastConnectedProfile, setLastConnectedProfile] = React.useState(null);
     const [showWizard, setShowWizard] = React.useState(false);
@@ -54,7 +50,9 @@ function App() {
     const [relayLatency, setRelayLatency] = React.useState(null); // { latency_ms } | null
     const [hostname, setHostname] = React.useState('ProductionAIO'); // Computer name for relay bridge
     const hostnameRef = React.useRef('ProductionAIO');
+    const machineIdRef = React.useRef(null);
     const [streamOutputs, setStreamOutputs] = React.useState({}); // { stream_id: { active, dest, uptime } }
+    const [activeSdiTab, setActiveSdiTab] = React.useState(0); // Index into active DeckLink inputs
 
     const handleCommand = async (type, data) => {
         try {
@@ -136,17 +134,9 @@ function App() {
         setStatus(`Connected to ${churchData.name}`);
         toast.success('Connected', `Connected to ${churchData.name}`);
 
-        // Start relay bridge when connected locally — this machine IS the bridge,
-        // regardless of role. Relay bridge registers with bridge.productionaio.com
-        // so remote operators can connect via join code.
-        // Skip relay in demo mode — no real hardware to share.
+        // Push device metadata to relay (bridge is already running from startup)
         const isLocal = !response?.relay && !response?.remote;
         if (isLocal && !churchData._demo) {
-            startRelayBridge(
-                hostnameRef.current || 'ProductionAIO',
-                churchData.persistent_id
-            );
-            // Push device metadata + project name to relay after a short delay
             setTimeout(() => {
                 handleCommand('UPDATE_RELAY_METADATA', {
                     metadata: {
@@ -158,8 +148,8 @@ function App() {
                         mixer_bus: churchData.mixer_bus || null,
                         mixer_show_main: churchData.mixer_show_main || false,
                     },
-                }).catch(() => {}); // Best effort — relay may not be connected yet
-            }, 3000);
+                }).catch(() => {});
+            }, 1000);
         }
     };
 
@@ -243,8 +233,14 @@ function App() {
         setConnectionMode(MODE.LOCAL);
         setRelayLatency(null);
         setStatus('Ready');
-        setCurrentView(VIEW.DASHBOARD);
+        setCurrentView(VIEW.HOME);
         if (!isOperatorRelay) refreshProfiles();
+        // Restart relay bridge after operator disconnect (it was killed by disconnect-relay)
+        if (isOperatorRelay) {
+            setTimeout(() => {
+                startRelayBridge(hostnameRef.current || 'ProductionAIO', machineIdRef.current);
+            }, 2000);
+        }
         toast.info('Disconnected', name ? `Disconnected from ${name}` : 'Disconnected');
     };
 
@@ -291,14 +287,14 @@ function App() {
             setConnectedOperators([]);
             setLocalControlDisabled(false);
             setBridgeStatus(null);
-            setAppRole(null);
+
             setStatus('Ready');
             setIsConnecting(false);
             setUpdateAvailable(null);
             setBackendError(null);
 
             // Return to role select (fresh start)
-            setCurrentView(VIEW.ROLE_SELECT);
+            setCurrentView(VIEW.HOME);
 
             toast.success('Reset Complete', 'All data has been cleared');
         } catch (e) {
@@ -371,6 +367,7 @@ function App() {
             camera_id: cameraId,
             preset_id: presetId
         });
+        setLastRecalledPreset(prev => ({ ...prev, [cameraId]: presetId }));
     };
 
     // ─── PTZ Animation Recording & Playback ───────────────────────────
@@ -531,12 +528,44 @@ function App() {
                 }
             }
 
-            // Capture PTZ: which camera is selected
-            const ptz = selectedCamera ? { selected_camera: selectedCamera } : null;
+            // Capture PTZ: selected camera + last recalled preset per camera
+            const ptzSnapshot = selectedCamera ? {
+                selected_camera: selectedCamera,
+                presets: { ...lastRecalledPreset }
+            } : null;
+
+            // Capture mixer mute states (channels, DCAs, buses, main)
+            let mixerSnapshot = null;
+            if (mixerState) {
+                const mutes = {};
+                if (mixerState.channels) {
+                    mutes.channels = {};
+                    Object.entries(mixerState.channels).forEach(([k, ch]) => {
+                        mutes.channels[k] = ch.mute;
+                    });
+                }
+                if (mixerState.dcas) {
+                    mutes.dcas = {};
+                    Object.entries(mixerState.dcas).forEach(([k, dca]) => {
+                        mutes.dcas[k] = dca.mute;
+                    });
+                }
+                if (mixerState.buses) {
+                    mutes.buses = {};
+                    Object.entries(mixerState.buses).forEach(([k, bus]) => {
+                        mutes.buses[k] = bus.mute;
+                    });
+                }
+                if (mixerState.main) {
+                    mutes.main = mixerState.main.mute;
+                }
+                mixerSnapshot = mutes;
+            }
 
             const sceneData = {
                 atem: atemSnapshot,
-                ptz,
+                ptz: ptzSnapshot,
+                mixer: mixerSnapshot,
             };
 
             const resp = await handleCommand('STORE_SCENE', {
@@ -563,8 +592,45 @@ function App() {
             // Restore frontend-only state from scene data
             if (resp?.status === 'ok' && resp.scene_data) {
                 const sd = resp.scene_data;
+                // Restore selected camera
                 if (sd.ptz?.selected_camera) {
                     setSelectedCamera(sd.ptz.selected_camera);
+                }
+                // Restore last-recalled-preset tracking
+                if (sd.ptz?.presets) {
+                    setLastRecalledPreset(prev => ({ ...prev, ...sd.ptz.presets }));
+                }
+                // Restore mixer mute states (optimistic — backend also sets them)
+                if (sd.mixer && mixerState) {
+                    setMixerState(prev => {
+                        if (!prev) return prev;
+                        const next = { ...prev };
+                        if (sd.mixer.channels && next.channels) {
+                            const chs = { ...next.channels };
+                            Object.entries(sd.mixer.channels).forEach(([k, muted]) => {
+                                if (chs[k]) chs[k] = { ...chs[k], mute: muted };
+                            });
+                            next.channels = chs;
+                        }
+                        if (sd.mixer.dcas && next.dcas) {
+                            const dcas = { ...next.dcas };
+                            Object.entries(sd.mixer.dcas).forEach(([k, muted]) => {
+                                if (dcas[k]) dcas[k] = { ...dcas[k], mute: muted };
+                            });
+                            next.dcas = dcas;
+                        }
+                        if (sd.mixer.buses && next.buses) {
+                            const buses = { ...next.buses };
+                            Object.entries(sd.mixer.buses).forEach(([k, muted]) => {
+                                if (buses[k]) buses[k] = { ...buses[k], mute: muted };
+                            });
+                            next.buses = buses;
+                        }
+                        if (sd.mixer.main !== undefined && next.main) {
+                            next.main = { ...next.main, mute: sd.mixer.main };
+                        }
+                        return next;
+                    });
                 }
                 toast.success('Scene Recalled', `Scene ${sceneId} loaded`);
             } else {
@@ -591,17 +657,21 @@ function App() {
         const handleMenuAction = (event, action) => {
             switch (action) {
                 case 'settings':
-                    setIsModalOpen(true);
+                    if (connectedChurch && currentView === VIEW.CONTROL) {
+                        setIsWorkspaceSettingsOpen(true);
+                    } else {
+                        setIsModalOpen(true);
+                    }
                     break;
                 case 'new-project':
-                    setShowWizard(true);
+                    setIsModalOpen(true);
                     break;
                 case 'disconnect':
                     if (connectedChurch) handleDisconnect();
                     break;
                 case 'dashboard':
                     if (connectedChurch) handleDisconnect();
-                    else setCurrentView(VIEW.DASHBOARD);
+                    else setCurrentView(VIEW.HOME);
                     break;
                 case 'check-updates':
                     manualUpdateCheck.current = true;
@@ -662,7 +732,7 @@ function App() {
                 setConnectionMode(MODE.LOCAL);
                 setRelayLatency(null);
                 setStatus('Ready');
-                setCurrentView(VIEW.DASHBOARD);
+                setCurrentView(VIEW.HOME);
             } else if (data.status === 'reconnecting') {
                 setStatus('Reconnecting...');
             }
@@ -698,13 +768,6 @@ function App() {
             const config = data.config;
             const response = data.response;
             if (config && response?.status === 'ok') {
-                // If client has no role yet (first-time setup), set it to Client
-                if (!appRole) {
-                    setAppRole(ROLE.CLIENT);
-                    ipcRenderer.invoke('send-command', {
-                        type: 'SET_APP_CONFIG', data: { role: ROLE.CLIENT }
-                    }).catch(() => {});
-                }
                 handleConnect(config, response);
                 toast.success('Remote Setup', `${config.name || 'Project'} configured by operator`);
             }
@@ -713,6 +776,77 @@ function App() {
         // Listen for updates from main process
         const handleUpdateAvailable = (event, data) => setUpdateAvailable(data);
         const handleRelayLatency = (event, data) => setRelayLatency(data);
+
+        // Project connected/disconnected — handles both bridge-side and operator-side
+        const handleProjectConnected = (event, data) => {
+            if (connectedChurch?._relay) {
+                // Operator side: update our virtualChurch with the new project details
+                setConnectedChurch(prev => ({
+                    ...prev,
+                    name: data.name,
+                    atem_ip: data.atem_ip || '',
+                    atem_id: data.atem_id || 'atem1',
+                    mixer_ip: data.mixer_ip || '',
+                }));
+                // Query for full state since we're remote
+                if (data.atem_ip) {
+                    handleCommand('QUERY_ATEM_STATE', { atem_id: data.atem_id || 'atem1' }).catch(() => {});
+                }
+                setDeviceStatus({
+                    atem: data.atem_ip ? { [data.atem_id || 'atem1']: { status: data.atem_connected ? 'connected' : 'disconnected' } } : {},
+                    cameras: {},
+                });
+                setStatus(`Remote: ${data.name}`);
+                toast.info('Project Changed', `"${data.name}" is now active`);
+            } else if (!connectedChurch || currentView === VIEW.HOME) {
+                // Bridge side: a remote operator connected a project
+                const churchData = {
+                    name: data.name,
+                    atem_ip: data.atem_ip || '',
+                    atem_id: data.atem_id || 'atem1',
+                    mixer_ip: data.mixer_ip || '',
+                    cameras: [],
+                };
+                handleConnect(churchData, {
+                    status: 'ok',
+                    atem_connected: data.atem_connected,
+                    mixer_connected: data.mixer_connected,
+                    cameras: data.cameras || {},
+                });
+                toast.info('Remote Action', `Operator connected "${data.name}"`);
+            }
+        };
+        const handleProjectDisconnected = (event, data) => {
+            if (connectedChurch?._relay) {
+                // Operator side: bridge disconnected its project, clear our state
+                setConnectedChurch(prev => prev ? ({
+                    ...prev,
+                    atem_ip: '', mixer_ip: '', cameras: [],
+                }) : null);
+                setCameras([]);
+                setSelectedCamera(null);
+                setDeviceStatus({ atem: {}, cameras: {} });
+                setMixerState(null);
+                setStatus(`Remote: No Project`);
+                // Refresh project list so operator can pick another
+                handleCommand('LOAD_PROFILES', {}).then(resp => {
+                    if (resp?.profiles) setProfiles(resp.profiles);
+                }).catch(() => {});
+                toast.info('Project Closed', 'Bridge disconnected from project');
+            } else if (connectedChurch) {
+                // Bridge side: a remote operator disconnected the project
+                const name = connectedChurch.name;
+                setConnectedChurch(null);
+                setCameras([]);
+                setSelectedCamera(null);
+                setDeviceStatus({ atem: {}, cameras: {} });
+                setMixerState(null);
+                setCurrentView(VIEW.HOME);
+                setStatus('Ready');
+                refreshProfiles();
+                toast.info('Remote Action', `Operator disconnected "${name}"`);
+            }
+        };
         const handleUpdateDownloaded = () => {
             setUpdateAvailable(prev => prev ? { ...prev, downloaded: true } : null);
             toast.success('Update Ready', 'Restart the app to apply the update');
@@ -780,6 +914,8 @@ function App() {
             ipcRenderer.on('operator-list-sync', handleOperatorListSync);
             ipcRenderer.on('config-pushed', handleConfigPushed);
             ipcRenderer.on('relay-latency', handleRelayLatency);
+            ipcRenderer.on('project-connected', handleProjectConnected);
+            ipcRenderer.on('project-disconnected', handleProjectDisconnected);
         }
 
         return () => {
@@ -799,6 +935,8 @@ function App() {
                 ipcRenderer.removeListener('operator-list-sync', handleOperatorListSync);
                 ipcRenderer.removeListener('config-pushed', handleConfigPushed);
                 ipcRenderer.removeListener('relay-latency', handleRelayLatency);
+                ipcRenderer.removeListener('project-connected', handleProjectConnected);
+                ipcRenderer.removeListener('project-disconnected', handleProjectDisconnected);
             }
         };
     }, []);
@@ -970,19 +1108,15 @@ function App() {
         return () => clearInterval(interval);
     }, [connectedChurch?.mixer_ip]);
 
-    // Persist active tab to localStorage
-    React.useEffect(() => {
-        try { localStorage.setItem('paio-active-tab', activeTab); }
-        catch (e) {}
-    }, [activeTab]);
-
     // Keyboard Shortcuts
     React.useEffect(() => {
         const handleKeyDown = (e) => {
             // Cmd/Ctrl+, : Open Settings
             if ((e.metaKey || e.ctrlKey) && e.key === ',') {
                 e.preventDefault();
-                if (!isModalOpen) {
+                if (connectedChurch && currentView === VIEW.CONTROL) {
+                    setIsWorkspaceSettingsOpen(prev => !prev);
+                } else if (!isModalOpen) {
                     setIsModalOpen(true);
                 }
             }
@@ -1004,6 +1138,16 @@ function App() {
             const tag = document.activeElement?.tagName;
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
+            // Ctrl+1-8: Scene recall
+            if (connectedChurch && e.key >= '1' && e.key <= '8' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+                e.preventDefault();
+                const sceneId = parseInt(e.key);
+                if (storedSceneIds.includes(sceneId) && !sceneLoading) {
+                    handleRecallScene(sceneId);
+                }
+                return;
+            }
+
             // Number keys 1-8: ATEM preview (or fader focus if no ATEM)
             if (connectedChurch && e.key >= '1' && e.key <= '8' && !e.metaKey && !e.ctrlKey && !e.altKey) {
                 const num = parseInt(e.key);
@@ -1012,7 +1156,7 @@ function App() {
                     if (e.shiftKey) {
                         // Shift+1-8: direct program (rarely used, but available)
                         handleATEMCommand(connectedChurch.atem_id || 'atem1', {
-                            command: 'program', input: num, me: 0, flip_flop: false
+                            command: 'program', input: num, me: 0
                         });
                     } else {
                         // 1-8: set preview
@@ -1027,7 +1171,7 @@ function App() {
             if (e.key === ' ' && connectedChurch?.atem_ip && !e.metaKey && !e.ctrlKey) {
                 e.preventDefault();
                 handleATEMCommand(connectedChurch.atem_id || 'atem1', {
-                    command: 'cut', me: 0, flip_flop: true
+                    command: 'cut', me: 0
                 });
             }
 
@@ -1035,7 +1179,7 @@ function App() {
             if (e.key === 'Enter' && connectedChurch?.atem_ip && !e.metaKey && !e.ctrlKey) {
                 e.preventDefault();
                 handleATEMCommand(connectedChurch.atem_id || 'atem1', {
-                    command: 'auto', me: 0, flip_flop: true
+                    command: 'auto', me: 0
                 });
             }
 
@@ -1129,7 +1273,7 @@ function App() {
         }
     }, []);
 
-    // Startup: load profiles + role, decide initial view
+    // Startup: load profiles, start relay, show home screen
     React.useEffect(() => {
         const startup = async () => {
             setLoadingStatus('Starting backend...');
@@ -1147,16 +1291,14 @@ function App() {
                 } catch (e) {
                     response = null;
                 }
-                // Backend not ready — wait 1s and retry
                 setLoadingStatus(attempt < 5 ? 'Starting backend...' : 'Waiting for backend...');
                 setLoadingProgress(10 + Math.min(attempt * 4, 40));
                 await new Promise(r => setTimeout(r, 1000));
             }
 
-            // Backend never responded — show role select so user isn't stuck
             if (!response || response.status !== 'ok') {
-                console.warn('Backend not ready after retries, showing role select');
-                setCurrentView(VIEW.ROLE_SELECT);
+                console.warn('Backend not ready after retries, showing home');
+                setCurrentView(VIEW.HOME);
                 return;
             }
 
@@ -1164,15 +1306,12 @@ function App() {
             setLoadingProgress(55);
 
             const loadedProfiles = response.profiles || [];
-            const role = response.role || null;
             const lastProfile = response.last_connected_profile || null;
 
             setProfiles(loadedProfiles);
-            setAppRole(role);
             setLastConnectedProfile(lastProfile);
 
-            // Load operator bridges from backend
-            setLoadingStatus('Loading saved bridges...');
+            // Load saved bridges for operator join
             setLoadingProgress(65);
             try {
                 const obResp = await ipcRenderer.invoke('send-command', {
@@ -1183,7 +1322,9 @@ function App() {
                 }
             } catch (e) { /* best effort */ }
 
-            // Fetch computer hostname for relay bridge naming
+            // Fetch hostname + machine ID, then start relay bridge immediately
+            setLoadingStatus('Connecting to relay...');
+            setLoadingProgress(75);
             try {
                 const cfgResp = await ipcRenderer.invoke('send-command', {
                     type: 'GET_CONFIG_PATH', data: {}
@@ -1192,55 +1333,20 @@ function App() {
                     hostnameRef.current = cfgResp.hostname;
                     setHostname(cfgResp.hostname);
                 }
+                if (cfgResp?.machine_id) {
+                    machineIdRef.current = cfgResp.machine_id;
+                }
             } catch (e) { /* best effort */ }
 
-            // Relay bridge starts later — only after Client connects to a project
-            // (inside handleConnect). No need to connect to relay on startup.
-            setLoadingProgress(80);
+            // Start relay bridge on launch — always available for operators to connect
+            startRelayBridge(
+                hostnameRef.current || 'ProductionAIO',
+                machineIdRef.current
+            );
 
-            // First time — no role set
-            if (!role) {
-                setLoadingProgress(100);
-                setCurrentView(VIEW.ROLE_SELECT);
-                return;
-            }
-
-            // Auto-connect: find the best profile to connect
-            // (relay bridge now starts inside handleConnect after successful local connection)
-            let autoProfile = null;
-            if (lastProfile && loadedProfiles.length > 0) {
-                autoProfile = loadedProfiles.find(p => p.name === lastProfile);
-            }
-            // For clients: if no last profile but only one exists, use it
-            if (!autoProfile && role === ROLE.CLIENT && loadedProfiles.length === 1) {
-                autoProfile = loadedProfiles[0];
-            }
-
-            if (autoProfile) {
-                setLoadingStatus(`Connecting to ${autoProfile.name}...`);
-                setLoadingProgress(85);
-                setIsConnecting(true);
-                setCurrentView(VIEW.CONTROL);
-                try {
-                    const connectResp = await ipcRenderer.invoke('send-command', {
-                        type: 'CONNECT_CHURCH', data: autoProfile
-                    });
-                    if (connectResp.status === 'ok') {
-                        handleConnect(autoProfile, connectResp);
-                    } else {
-                        setIsConnecting(false);
-                        setCurrentView(VIEW.DASHBOARD);
-                    }
-                } catch (e) {
-                    setIsConnecting(false);
-                    setCurrentView(VIEW.DASHBOARD);
-                }
-                return;
-            }
-
-            // Role set but no profile to auto-connect — show dashboard
+            // Always show home screen — no auto-reconnect
             setLoadingProgress(100);
-            setCurrentView(VIEW.DASHBOARD);
+            setCurrentView(VIEW.HOME);
         };
         startup();
     }, []);
@@ -1266,11 +1372,11 @@ function App() {
                 toast.success('Connected', `Connected to ${profileData.name}`);
             } else {
                 setIsConnecting(false);
-                setCurrentView(VIEW.DASHBOARD);
+                setCurrentView(VIEW.HOME);
             }
         } catch (e) {
             setIsConnecting(false);
-            setCurrentView(VIEW.DASHBOARD);
+            setCurrentView(VIEW.HOME);
             toast.error('Connection Failed', 'Could not connect to devices');
         }
 
@@ -1307,21 +1413,9 @@ function App() {
         }
     };
 
-    // Role selection handler
-    const handleRoleSelect = async (role) => {
-        setAppRole(role);
-        try {
-            await handleCommand('SET_APP_CONFIG', { role });
-        } catch (e) {
-            // Best effort
-        }
-        // Relay bridge starts in handleConnect after connecting to a profile
-        setCurrentView(VIEW.DASHBOARD);
-    };
-
-    // Change role (from dashboard header)
-    const handleChangeRole = async () => {
-        setCurrentView(VIEW.ROLE_SELECT);
+    // Navigate back to home screen
+    const handleGoHome = () => {
+        setCurrentView(VIEW.HOME);
     };
 
     // Dashboard: select/connect to a profile
@@ -1334,12 +1428,12 @@ function App() {
                 handleConnect(profile, response);
             } else {
                 setIsConnecting(false);
-                setCurrentView(VIEW.DASHBOARD);
+                setCurrentView(VIEW.HOME);
                 toast.error('Connection Failed', response.message || 'Could not connect');
             }
         } catch (e) {
             setIsConnecting(false);
-            setCurrentView(VIEW.DASHBOARD);
+            setCurrentView(VIEW.HOME);
             toast.error('Connection Failed', 'Could not communicate with backend');
         }
     };
@@ -1416,12 +1510,24 @@ function App() {
 
                 // Check if bridge has a project configured
                 if (result.hasProject === false) {
-                    // No project on bridge — show setup wizard for remote configuration
+                    // No project on bridge — fetch project list so operator can pick one
                     setConnectedChurch(virtualChurch);
-                    setShowWizard(true);
                     setCurrentView(VIEW.CONTROL);
-                    setStatus('Remote Setup');
-                    toast.info('Remote Setup', `"${result.bridgeName}" needs configuration — fill in the setup wizard`);
+                    setStatus('Remote: No Project');
+                    // Fetch bridge's project list
+                    handleCommand('LOAD_PROFILES', {}).then(resp => {
+                        if (resp?.profiles?.length > 0) {
+                            setProfiles(resp.profiles);
+                            toast.info('Select Project', `"${result.bridgeName}" has ${resp.profiles.length} project(s) — choose one to connect`);
+                        } else {
+                            // No projects at all — show wizard for remote config
+                            setShowWizard(true);
+                            toast.info('Remote Setup', `"${result.bridgeName}" needs configuration`);
+                        }
+                    }).catch(() => {
+                        setShowWizard(true);
+                        toast.info('Remote Setup', `"${result.bridgeName}" needs configuration`);
+                    });
                     return;
                 }
 
@@ -1455,7 +1561,7 @@ function App() {
                 throw new Error(result?.message || result?.error || 'Connection failed');
             }
         } catch (e) {
-            throw e; // Let DashboardScreen handle the error
+            throw e; // Let HomeScreen handle the error
         }
     };
 
@@ -1504,7 +1610,7 @@ function App() {
 
     // Poll bridge status periodically (role select, dashboard, and control screens)
     React.useEffect(() => {
-        if (currentView !== VIEW.ROLE_SELECT && currentView !== VIEW.DASHBOARD && currentView !== VIEW.CONTROL) return;
+        if (currentView !== VIEW.HOME && currentView !== VIEW.CONTROL) return;
         const pollBridge = async () => {
             try {
                 const resp = await handleCommand('GET_JOIN_CODE', {});
@@ -1601,59 +1707,19 @@ function App() {
             )}
 
             {/* Role Selection Screen */}
-            {currentView === VIEW.ROLE_SELECT && (
-                <div className="role-select-screen">
-                    <div className="role-select-hero">
-                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                            <circle cx="12" cy="12" r="10" />
-                            <polygon points="10,8 16,12 10,16" fill="currentColor" stroke="none" />
-                        </svg>
-                        <h1>Welcome to ProductionAIO</h1>
-                        <p>How will you use this app?</p>
-                    </div>
-                    <div className="role-select-cards">
-                        <button className="role-card" onClick={() => handleRoleSelect(ROLE.CLIENT)}>
-                            <div className="role-card-icon role-icon-client">
-                                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                                    <polyline points="9,22 9,12 15,12 15,22" />
-                                </svg>
-                            </div>
-                            <h3>Client</h3>
-                            <p>I'm at the venue. Set up and control devices locally. Operators can connect remotely to help.</p>
-                        </button>
-                        <button className="role-card" onClick={() => handleRoleSelect(ROLE.OPERATOR)}>
-                            <div className="role-card-icon role-icon-operator">
-                                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                    <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
-                                    <path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" />
-                                    <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" />
-                                    <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" />
-                                </svg>
-                            </div>
-                            <h3>Operator</h3>
-                            <p>I'm remote. Connect to a client's system via join code and control their devices.</p>
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            {/* Dashboard Screen */}
-            {currentView === VIEW.DASHBOARD && (
-                <DashboardScreen
+            {/* Home Screen */}
+            {currentView === VIEW.HOME && (
+                <HomeScreen
                     profiles={profiles}
-                    role={appRole}
                     lastConnectedProfile={lastConnectedProfile}
                     onSelectProfile={handleSelectProfile}
                     onDeleteProfile={handleDeleteProfile}
                     onEditProfile={handleEditProfile}
-                    onNewProject={() => setShowWizard(true)}
-                    onManualSetup={() => setIsModalOpen(true)}
+                    onNewProject={() => setIsModalOpen(true)}
                     onOperatorJoin={handleOperatorJoin}
-                    onChangeRole={handleChangeRole}
                     bridgeStatus={bridgeStatus}
                     savedBridges={savedBridges}
-                    platformLocked={false}
+                    connectedOperators={connectedOperators}
                 />
             )}
 
@@ -1662,7 +1728,7 @@ function App() {
             <>
             <header className="control-header">
                 <div className="control-header-left">
-                    <button className="btn-back-dashboard" onClick={handleDisconnect} title="Back to Dashboard">
+                    <button className="btn-back-dashboard" onClick={handleDisconnect} title="Back to Home">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                             <polyline points="15 18 9 12 15 6" />
                         </svg>
@@ -1728,7 +1794,7 @@ function App() {
                             )}
                             {/* Settings */}
                             {!connectedChurch._relay && (
-                                <button className="btn-header-action" onClick={() => setIsModalOpen(true)} title="Settings">
+                                <button className="btn-header-action" onClick={() => setIsWorkspaceSettingsOpen(true)} title="Settings">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                         <circle cx="12" cy="12" r="3"></circle>
                                         <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path>
@@ -1758,204 +1824,217 @@ function App() {
                         <button className="btn-resume-inline" onClick={() => setLocalControlDisabled(false)}>Resume</button>
                     </div>
                 )}
-                {/* ─── Stacked Workspace ────────────────────────── */}
-                <div className={`workspace-stack ${localControlDisabled ? 'controls-disabled' : ''}`}>
-                    {/* Zone 1: Multiview */}
-                    {connectedChurch && (
-                        <div className="workspace-zone zone-multiview">
-                            <div className="multiview-single">
-                                <div className="mv-feed mv-feed-full">
-                                    <VideoPlayer streamUrl={`decklink://multiview`} label="ATEM Multiview" cameraId="decklink-multiview" />
-                                </div>
+                {/* ─── Remote Project Picker (operator, no project loaded) ─── */}
+                {connectedChurch?._relay && !connectedChurch.atem_ip && cameras.length === 0 && !connectedChurch.mixer_ip && !showWizard && (
+                    <div className="remote-project-picker">
+                        <div className="remote-picker-header">
+                            <h3>Select a project on "{connectedChurch.name}"</h3>
+                            <p>Choose a project to connect, or create a new one.</p>
+                        </div>
+                        {profiles.length > 0 ? (
+                            <div className="remote-picker-list">
+                                {profiles.map(p => (
+                                    <button
+                                        key={p.persistent_id || p.name}
+                                        className="remote-picker-item"
+                                        onClick={() => {
+                                            toast.info('Connecting...', `Opening "${p.name}" on bridge`);
+                                            handleCommand('CONNECT_CHURCH', p).then(resp => {
+                                                if (resp?.status === 'ok') {
+                                                    // Update our virtualChurch with project details
+                                                    setConnectedChurch(prev => ({
+                                                        ...prev,
+                                                        name: p.name,
+                                                        atem_ip: p.atem_ip || '',
+                                                        atem_id: p.atem_id || 'atem1',
+                                                        cameras: p.cameras || [],
+                                                        mixer_ip: p.mixer_ip || '',
+                                                    }));
+                                                    const validCams = (p.cameras || []).filter(c => c.ip && c.ip.trim() !== '');
+                                                    setCameras(validCams);
+                                                    if (validCams.length > 0) setSelectedCamera(validCams[0].id);
+                                                    setDeviceStatus({
+                                                        atem: p.atem_ip ? { [p.atem_id || 'atem1']: { status: 'connected' } } : {},
+                                                        cameras: validCams.reduce((acc, cam) => { acc[cam.id] = { status: 'connected' }; return acc; }, {}),
+                                                    });
+                                                    if (resp.mixer) setMixerState(resp.mixer);
+                                                    setStatus(`Remote: ${p.name}`);
+                                                    toast.success('Connected', `"${p.name}" is now active`);
+                                                }
+                                            });
+                                        }}
+                                    >
+                                        <span className="remote-picker-name">{p.name}</span>
+                                        <span className="remote-picker-devices">
+                                            {[
+                                                p.atem_ip && 'ATEM',
+                                                (p.cameras || []).length > 0 && `${p.cameras.length} PTZ`,
+                                                p.mixer_ip && 'Mixer',
+                                            ].filter(Boolean).join(' \u2022 ') || 'No devices'}
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        ) : (
+                            <div className="remote-picker-empty">No projects found on this bridge.</div>
+                        )}
+                        <button className="btn-secondary" onClick={() => setShowWizard(true)} style={{marginTop: '12px'}}>
+                            + New Project
+                        </button>
+                    </div>
+                )}
+                {/* ─── Adaptive Command Center ────────────────────── */}
+                {connectedChurch && (
+                <div className={`workspace-grid${localControlDisabled ? ' controls-disabled' : ''}${cameras.length > 0 ? ' has-ptz' : ''}${connectedChurch?.atem_ip ? ' has-atem' : ''}${connectedChurch?.mixer_ip ? ' has-mixer' : ''}${connectedChurch?.decklink?.enabled && (connectedChurch.decklink.inputs || []).some(i => i.active !== false) ? ' has-multiview' : ''}`}>
+
+                    {/* ─── PTZ Panel ─── */}
+                    {cameras.length > 0 && (
+                        <div className="panel panel-ptz">
+                            <div className="panel-header"><span className="panel-accent accent-ptz"></span><span className="panel-title">PTZ</span></div>
+                            <div className="panel-body">
+                                {cameras.length > 1 && (
+                                    <div className="ptz-cam-selector">
+                                        {cameras.map((camera) => (
+                                            <button
+                                                key={camera.id}
+                                                className={`ptz-cam-btn ${selectedCamera === camera.id ? 'active' : ''}`}
+                                                onClick={() => setSelectedCamera(camera.id)}
+                                                type="button"
+                                            >
+                                                {camera.id}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                                {(() => {
+                                    const cam = cameras.find(c => c.id === selectedCamera);
+                                    if (!cam) return null;
+                                    return (
+                                        <>
+                                            <div className="ptz-joystick-wrap">
+                                                <PTZJoystick
+                                                    cameraId={cam.id}
+                                                    onMove={(moveData) => handlePTZMoveWithRecording(cam.id, moveData)}
+                                                    onStop={() => handlePTZStopWithRecording(cam.id)}
+                                                    speedMultiplier={ptzSpeed}
+                                                />
+                                                <div className="ptz-speed-control">
+                                                    <label>Speed</label>
+                                                    <input
+                                                        type="range"
+                                                        min="0.25"
+                                                        max="2"
+                                                        step="0.25"
+                                                        value={ptzSpeed}
+                                                        onChange={(e) => handlePtzSpeedChange(parseFloat(e.target.value))}
+                                                        className="ptz-speed-slider"
+                                                    />
+                                                    <span className="ptz-speed-value">{ptzSpeed}x</span>
+                                                </div>
+                                            </div>
+                                            <PTZPresets
+                                                cameraId={cam.id}
+                                                onRecall={handlePTZRecallPreset}
+                                                onStore={handlePTZStorePreset}
+                                                presetLabels={presetLabels}
+                                                onPresetLabelsChange={handlePresetLabelsChange}
+                                            />
+                                            <PTZAnimationPresets
+                                                cameraId={cam.id}
+                                                animationPresets={animationPresets[cam.id] || {}}
+                                                onPresetsChange={handleAnimPresetsChange}
+                                                recording={animRecording && animRecording.cameraId === cam.id ? animRecording : null}
+                                                onStartRecording={handleAnimStartRecording}
+                                                onStopRecording={handleAnimStopRecording}
+                                                playing={animPlaying && animPlaying.cameraId === cam.id ? animPlaying : null}
+                                                onPlay={handleAnimPlay}
+                                                onStopPlayback={handleAnimStopPlayback}
+                                            />
+                                        </>
+                                    );
+                                })()}
                             </div>
                         </div>
                     )}
 
-                    {/* Zone 2: ATEM Switcher (always visible when connected) */}
-                    {connectedChurch?.atem_ip && (
-                        <div className="workspace-zone zone-atem">
-                            <ATEMControl
-                                atemId={connectedChurch?.atem_id || 'atem1'}
-                                connected={true}
-                                onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
-                                sourceMap={sourceMap}
-                                atemState={atemState}
-                                sourceLabels={sourceLabels}
-                                onSourceLabelsChange={handleSourceLabelsChange}
-                            />
-                        </div>
-                    )}
-
-                    {/* Zone 3: Tabbed control area */}
-                    {connectedChurch && (
-                        <div className="workspace-zone zone-tabs">
-                            <div className="workspace-tab-bar">
-                                {cameras.length > 0 && (
-                                    <button
-                                        className={`workspace-tab ${activeTab === 'ptz' ? 'active' : ''}`}
-                                        onClick={() => setActiveTab('ptz')}
-                                    >PTZ</button>
-                                )}
-                                {connectedChurch.mixer_ip && (
-                                    <button
-                                        className={`workspace-tab ${activeTab === 'mixer' ? 'active' : ''}`}
-                                        onClick={() => setActiveTab('mixer')}
-                                    >Mixer</button>
-                                )}
-                                <button
-                                    className={`workspace-tab ${activeTab === 'scenes' ? 'active' : ''}`}
-                                    onClick={() => setActiveTab('scenes')}
-                                >Scenes</button>
-                                <button
-                                    className={`workspace-tab ${activeTab === 'io' ? 'active' : ''}`}
-                                    onClick={() => setActiveTab('io')}
-                                >I/O</button>
-                            </div>
-
-                            <div className="workspace-tab-content">
-                                {/* PTZ Tab */}
-                                {activeTab === 'ptz' && cameras.length > 0 && (
-                                    <div className="ptz-tabbed">
-                                        <div className="ptz-tabs">
-                                            {cameras.map((camera) => (
+                    {/* ─── SDI Video Panel (tabbed) ─── */}
+                    {connectedChurch?.decklink?.enabled && (() => {
+                        const activeInputs = (connectedChurch.decklink.inputs || []).filter(i => i.active !== false);
+                        if (activeInputs.length === 0) return null;
+                        const tabIdx = Math.min(activeSdiTab, activeInputs.length - 1);
+                        const current = activeInputs[tabIdx];
+                        // Map type+index to go2rtc stream ID (matches Python _stream_id_for_input)
+                        const streamId = current.type === 'multiview' ? 'decklink-multiview'
+                            : current.type === 'program' ? 'decklink-program'
+                            : `decklink-iso-${current.index}`;
+                        return (
+                            <div className="panel panel-multiview">
+                                <div className="panel-header">
+                                    <span className="panel-accent accent-multiview"></span>
+                                    {activeInputs.length > 1 ? (
+                                        <div className="sdi-tabs">
+                                            {activeInputs.map((inp, i) => (
                                                 <button
-                                                    key={camera.id}
-                                                    className={`ptz-tab ${selectedCamera === camera.id ? 'active' : ''}`}
-                                                    onClick={() => setSelectedCamera(camera.id)}
-                                                    type="button"
+                                                    key={inp.index}
+                                                    className={`sdi-tab ${i === tabIdx ? 'active' : ''}`}
+                                                    onClick={() => setActiveSdiTab(i)}
                                                 >
-                                                    {camera.id}
+                                                    {inp.label || `SDI ${inp.index + 1}`}
                                                 </button>
                                             ))}
                                         </div>
-                                        {(() => {
-                                            const cam = cameras.find(c => c.id === selectedCamera);
-                                            if (!cam) return null;
-                                            return (
-                                                <div className="ptz-active-control">
-                                                    <PTZJoystick
-                                                        cameraId={cam.id}
-                                                        onMove={(moveData) => handlePTZMoveWithRecording(cam.id, moveData)}
-                                                        onStop={() => handlePTZStopWithRecording(cam.id)}
-                                                        speedMultiplier={ptzSpeed}
-                                                    />
-                                                    <div className="ptz-right-controls">
-                                                        <PTZPresets
-                                                            cameraId={cam.id}
-                                                            onRecall={handlePTZRecallPreset}
-                                                            onStore={handlePTZStorePreset}
-                                                            presetLabels={presetLabels}
-                                                            onPresetLabelsChange={handlePresetLabelsChange}
-                                                        />
-                                                        <div className="ptz-speed-control">
-                                                            <label>Speed</label>
-                                                            <input
-                                                                type="range"
-                                                                min="0.25"
-                                                                max="2"
-                                                                step="0.25"
-                                                                value={ptzSpeed}
-                                                                onChange={(e) => handlePtzSpeedChange(parseFloat(e.target.value))}
-                                                                className="ptz-speed-slider"
-                                                            />
-                                                            <span className="ptz-speed-value">{ptzSpeed}x</span>
-                                                        </div>
-                                                        <PTZAnimationPresets
-                                                            cameraId={cam.id}
-                                                            animationPresets={animationPresets[cam.id] || {}}
-                                                            onPresetsChange={handleAnimPresetsChange}
-                                                            recording={animRecording && animRecording.cameraId === cam.id ? animRecording : null}
-                                                            onStartRecording={handleAnimStartRecording}
-                                                            onStopRecording={handleAnimStopRecording}
-                                                            playing={animPlaying && animPlaying.cameraId === cam.id ? animPlaying : null}
-                                                            onPlay={handleAnimPlay}
-                                                            onStopPlayback={handleAnimStopPlayback}
-                                                        />
-                                                    </div>
-                                                </div>
-                                            );
-                                        })()}
-                                    </div>
-                                )}
-
-                                {/* Mixer Tab */}
-                                {activeTab === 'mixer' && connectedChurch.mixer_ip && (
-                                    <MixerControl
-                                        mixerState={mixerState}
-                                        connected={!!mixerState}
-                                        onCommand={handleMixerCommand}
-                                        mixBus={connectedChurch?.mixer_bus || null}
-                                        showMainMix={connectedChurch?.mixer_show_main !== false}
+                                    ) : (
+                                        <span className="panel-title">{current.label || 'SDI'}</span>
+                                    )}
+                                </div>
+                                <div className="panel-body panel-body-flush">
+                                    <VideoPlayer
+                                        key={streamId}
+                                        streamUrl={`decklink://${current.type}`}
+                                        label={current.label || `SDI ${current.index + 1}`}
+                                        cameraId={streamId}
                                     />
-                                )}
+                                </div>
+                            </div>
+                        );
+                    })()}
 
-                                {/* Scenes Tab */}
-                                {activeTab === 'scenes' && (
-                                    <SceneRecall onRecall={handleRecallScene} onStore={handleStoreScene} storedSceneIds={storedSceneIds} sceneLoading={sceneLoading} sceneNames={sceneNames} onSceneNamesChange={handleSceneNamesChange} />
-                                )}
-
-                                {/* I/O Patching Tab */}
-                                {activeTab === 'io' && (
-                                    <div className="io-patching-tab">
-                                        <div className="io-section">
-                                            <div className="io-section-title">Input Routing</div>
-                                            {mixerState && mixerState.channels ? (
-                                                <div className="io-routing-grid">
-                                                    {Object.entries(mixerState.channels).slice(0, 32).map(([idx, ch]) => (
-                                                        <div key={idx} className="io-route-row">
-                                                            <span className="io-route-ch">Ch {String(idx).padStart(2, '0')}</span>
-                                                            <span className="io-route-name">{ch.name}</span>
-                                                            <select
-                                                                className="io-route-source"
-                                                                value={ch.source || `AN${String(idx).padStart(2, '0')}`}
-                                                                onChange={(e) => handleCommand('MIXER_SET_SOURCE', { channel: parseInt(idx), source: e.target.value })}
-                                                            >
-                                                                <optgroup label="Analog">
-                                                                    {Array.from({length: 32}, (_, i) => (
-                                                                        <option key={`an${i}`} value={`AN${String(i+1).padStart(2, '0')}`}>AN {String(i+1).padStart(2, '0')}</option>
-                                                                    ))}
-                                                                </optgroup>
-                                                                <optgroup label="AES50-A">
-                                                                    {Array.from({length: 48}, (_, i) => (
-                                                                        <option key={`a${i}`} value={`A${String(i+1).padStart(2, '0')}`}>AES A{String(i+1).padStart(2, '0')}</option>
-                                                                    ))}
-                                                                </optgroup>
-                                                                <optgroup label="AES50-B">
-                                                                    {Array.from({length: 48}, (_, i) => (
-                                                                        <option key={`b${i}`} value={`B${String(i+1).padStart(2, '0')}`}>AES B{String(i+1).padStart(2, '0')}</option>
-                                                                    ))}
-                                                                </optgroup>
-                                                                <optgroup label="Card">
-                                                                    {Array.from({length: 32}, (_, i) => (
-                                                                        <option key={`cd${i}`} value={`CD${String(i+1).padStart(2, '0')}`}>Card {String(i+1).padStart(2, '0')}</option>
-                                                                    ))}
-                                                                </optgroup>
-                                                            </select>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            ) : (
-                                                <div className="io-empty">Connect mixer to view I/O routing</div>
-                                            )}
-                                        </div>
-
-                                        {/* Streaming Output */}
-                                        <div className="io-section">
-                                            <div className="io-section-title">Stream Output</div>
-                                            <StreamOutputPanel
-                                                streamOutputs={streamOutputs}
-                                                onStart={(id, config) => handleCommand('START_STREAM', { stream_id: id, ...config })
-                                                    .then(r => { if (r?.status === 'ok') handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; })}
-                                                onStop={(id) => handleCommand('STOP_STREAM', { stream_id: id })
-                                                    .then(r => { handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; })}
-                                            />
-                                        </div>
-                                    </div>
-                                )}
+                    {/* ─── ATEM Panel ─── */}
+                    {connectedChurch?.atem_ip && (
+                        <div className="panel panel-atem">
+                            <div className="panel-body">
+                                <ATEMControl
+                                    atemId={connectedChurch?.atem_id || 'atem1'}
+                                    connected={true}
+                                    onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
+                                    sourceMap={sourceMap}
+                                    atemState={atemState}
+                                    sourceLabels={sourceLabels}
+                                    onSourceLabelsChange={handleSourceLabelsChange}
+                                />
                             </div>
                         </div>
-                    )
-                }</div>
+                    )}
+
+                    {/* ─── Mixer Panel ─── */}
+                    {connectedChurch?.mixer_ip && (
+                        <div className="panel panel-mixer">
+                            <div className="panel-header"><span className="panel-accent accent-mixer"></span><span className="panel-title">Mixer</span></div>
+                            <div className="panel-body">
+                                <MixerControl
+                                    mixerState={mixerState}
+                                    connected={!!mixerState}
+                                    onCommand={handleMixerCommand}
+                                    mixBus={connectedChurch?.mixer_bus || null}
+                                    showMainMix={connectedChurch?.mixer_show_main !== false}
+                                    compact={true}
+                                />
+                            </div>
+                        </div>
+                    )}
+
+                </div>
+                )}
 
                 {/* ─── Persistent Status Bar ─────────────────────── */}
                 {connectedChurch && (
@@ -2006,6 +2085,7 @@ function App() {
                             </div>
                         )}
                         <div className="sb-spacer" />
+                        <ScenesMenu onRecall={handleRecallScene} onStore={handleStoreScene} storedSceneIds={storedSceneIds} sceneLoading={sceneLoading} sceneNames={sceneNames} onSceneNamesChange={handleSceneNamesChange} />
                         <span className="sb-status-text">{status}</span>
                     </div>
                 )}
@@ -2020,7 +2100,7 @@ function App() {
                     setIsModalOpen(false);
                     setEditingProfile(null);
                     // If we were editing from dashboard, clear temporary connectedChurch
-                    if (currentView === VIEW.DASHBOARD && connectedChurch && !connectedChurch._connected) {
+                    if (currentView === VIEW.HOME && connectedChurch && !connectedChurch._connected) {
                         setConnectedChurch(null);
                     }
                 }}
@@ -2029,13 +2109,53 @@ function App() {
                 }}
                 onConnecting={() => setIsConnecting(true)}
                 isConnected={!!connectedChurch && currentView === VIEW.CONTROL}
-                onLaunchWizard={() => setShowWizard(true)}
                 editProfile={editingProfile}
+                onSaved={refreshProfiles}
+            />
+            {/* Workspace Settings — app settings when connected */}
+            <WorkspaceSettings
+                isOpen={isWorkspaceSettingsOpen}
+                onClose={() => setIsWorkspaceSettingsOpen(false)}
+                connectedChurch={connectedChurch}
+                bridgeStatus={bridgeStatus}
+                connectedOperators={connectedOperators}
+                hostname={hostname}
+                relayLatency={relayLatency}
+                ioSection={connectedChurch && currentView === VIEW.CONTROL ? {
+                    mixerState,
+                    streamOutputs,
+                    onMixerSetSource: (channel, source) => handleCommand('MIXER_SET_SOURCE', { channel, source }),
+                    onStreamStart: (id, config) => handleCommand('START_STREAM', { stream_id: id, ...config })
+                        .then(r => { if (r?.status === 'ok') handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; }),
+                    onStreamStop: (id) => handleCommand('STOP_STREAM', { stream_id: id })
+                        .then(r => { handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; }),
+                } : null}
+                onCheckUpdates={() => {
+                    manualUpdateCheck.current = true;
+                    toast.info('Checking...', 'Looking for updates');
+                    ipcRenderer.invoke('check-for-updates').then(result => {
+                        if (result.status === 'update-available') {
+                            setUpdateAvailable({ version: result.version });
+                            toast.success('Update Available', `v${result.version} is ready to download`);
+                        } else if (result.status === 'up-to-date') {
+                            toast.info('Up to Date', `v${result.currentVersion} is the latest version`);
+                        } else {
+                            toast.info('Up to Date', 'You\'re running the latest version');
+                        }
+                    }).catch(() => {
+                        toast.error('Update Check Failed', 'Could not reach update server');
+                    }).finally(() => {
+                        manualUpdateCheck.current = false;
+                    });
+                }}
+                onDisconnect={handleDisconnect}
+                onResetAll={handleResetAll}
+                onGoHome={() => { handleDisconnect(); }}
             />
             {/* Gamepad Controller — always mounted when in control view */}
             {currentView === VIEW.CONTROL && connectedChurch && (
                 <GamepadController
-                    enabled={!isModalOpen && !showWizard}
+                    enabled={!isModalOpen && !isWorkspaceSettingsOpen && !showWizard}
                     atemInputCount={connectedChurch?.atem_ip ? 8 : 0}
                     currentPreview={atemState?.mes?.['0']?.preview}
                     currentME={gamepadME}
@@ -2048,13 +2168,13 @@ function App() {
                     onCut={() => {
                         if (!connectedChurch?.atem_ip) return;
                         handleATEMCommand(connectedChurch.atem_id || 'atem1', {
-                            command: 'cut', me: gamepadME, flip_flop: true
+                            command: 'cut', me: gamepadME
                         });
                     }}
                     onAuto={() => {
                         if (!connectedChurch?.atem_ip) return;
                         handleATEMCommand(connectedChurch.atem_id || 'atem1', {
-                            command: 'auto', me: gamepadME, flip_flop: true, style: gamepadTransStyle
+                            command: 'auto', me: gamepadME, style: gamepadTransStyle
                         });
                     }}
                     onSetPreview={(input) => {

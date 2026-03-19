@@ -158,8 +158,8 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
         } else if (streamUrl.startsWith('http://') || streamUrl.startsWith('https://')) {
             connectDirect(streamUrl);
         } else {
-            // Treat as a go2rtc source ID directly
-            connectWebRTC(streamUrl);
+            // Treat as a go2rtc source ID directly (prefer cameraId if provided)
+            connectWebRTC(cameraId || streamUrl);
         }
 
         return () => {

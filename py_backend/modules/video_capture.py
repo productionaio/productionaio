@@ -26,7 +26,7 @@ import subprocess
 import threading
 from typing import Dict, List, Optional, Any
 
-from modules.stream_server import add_stream, is_running as go2rtc_running, start_stream_server
+from modules.stream_server import add_stream, ensure_streams_registered, is_running as go2rtc_running, start_stream_server
 
 _ffmpeg_procs: Dict[str, subprocess.Popen] = {}
 _lock = threading.Lock()
@@ -60,8 +60,82 @@ def list_capture_devices() -> List[Dict[str, Any]]:
     """
     devices = []
     devices.extend(_list_v4l2_devices())
+    if platform.system() == 'Darwin':
+        devices.extend(_list_avfoundation_devices())
     devices.extend(_list_decklink_devices())
     return devices
+
+
+# Cache AVFoundation device list (expensive to query)
+_avf_devices_cache: Optional[List[Dict[str, Any]]] = None
+
+
+def _list_avfoundation_devices() -> List[Dict[str, Any]]:
+    """List AVFoundation video devices on macOS (includes DeckLink, webcams, etc.)."""
+    global _avf_devices_cache
+    if _avf_devices_cache is not None:
+        return _avf_devices_cache
+
+    ffmpeg = _find_ffmpeg()
+    if not ffmpeg:
+        return []
+
+    devices = []
+    try:
+        result = subprocess.run(
+            [ffmpeg, '-hide_banner', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''],
+            capture_output=True, text=True, timeout=5
+        )
+        # Parse stderr — ffmpeg outputs device list there
+        # Format: [AVFoundation ...] [0] FaceTime HD Camera
+        #         [AVFoundation ...] [1] DeckLink Duo 2 (1)
+        for line in result.stderr.split('\n'):
+            # Match video device lines like: [AVFoundation ...] [0] Device Name
+            m = re.search(r'\[(\d+)\]\s+(.+)', line)
+            if m and 'AVFoundation' in line and 'video' in line.lower().split('AVFoundation')[0].lower() if 'AVFoundation' in line else False:
+                idx = int(m.group(1))
+                name = m.group(2).strip()
+                devices.append({
+                    'name': name,
+                    'backend': 'avfound',
+                    'path': str(idx),
+                    'index': idx,
+                })
+        # If regex didn't match (format varies), try simpler parsing
+        if not devices:
+            in_video = False
+            for line in result.stderr.split('\n'):
+                if 'AVFoundation video devices' in line:
+                    in_video = True
+                    continue
+                if 'AVFoundation audio devices' in line:
+                    in_video = False
+                    continue
+                if in_video:
+                    m = re.search(r'\[(\d+)\]\s+(.+)', line)
+                    if m:
+                        idx = int(m.group(1))
+                        name = m.group(2).strip()
+                        devices.append({
+                            'name': name,
+                            'backend': 'avfound',
+                            'path': str(idx),
+                            'index': idx,
+                        })
+    except Exception:
+        pass
+
+    _avf_devices_cache = devices
+    if devices:
+        devs_str = ', '.join('[%d] %s' % (d['index'], d['name']) for d in devices)
+        print(f"  📷 AVFoundation devices: {devs_str}", flush=True)
+    return devices
+
+
+def _find_avf_decklink_indices() -> List[int]:
+    """Find AVFoundation device indices that are DeckLink sub-devices."""
+    devices = _list_avfoundation_devices()
+    return [d['index'] for d in devices if 'decklink' in d['name'].lower()]
 
 
 def _list_v4l2_devices() -> List[Dict[str, Any]]:
@@ -182,11 +256,31 @@ def _guess_backend(device: str) -> str:
     if device_lower.startswith('/dev/video'):
         return 'v4l2'
     if 'decklink' in device_lower or 'intensity' in device_lower:
+        # On macOS, Homebrew ffmpeg typically lacks --enable-decklink.
+        # DeckLink devices appear as AVFoundation sources instead.
+        if platform.system() == 'Darwin' and not _ffmpeg_has_decklink():
+            print("  ℹ️  ffmpeg lacks DeckLink support — using AVFoundation", flush=True)
+            return 'avfound'
         return 'decklink'
     if device_lower.startswith('video='):
         return 'dshow'
     # Default to platform default
     return _detect_system_backend()
+
+
+def _ffmpeg_has_decklink() -> bool:
+    """Check if the installed ffmpeg was compiled with --enable-decklink."""
+    ffmpeg = _find_ffmpeg()
+    if not ffmpeg:
+        return False
+    try:
+        result = subprocess.run(
+            [ffmpeg, '-hide_banner', '-demuxers'],
+            capture_output=True, text=True, timeout=5
+        )
+        return 'decklink' in result.stdout
+    except Exception:
+        return False
 
 
 # ────────────────────── Stream ID Mapping ──────────────────────
@@ -241,11 +335,12 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int) -> str:
         )
 
     elif backend == 'avfound':
-        # AVFoundation (macOS)
+        # AVFoundation (macOS) — video_device:audio_device ("none" = no audio)
+        # Use VideoToolbox hardware encoder for instant encoding
         return (
-            f"exec:ffmpeg -f avfoundation -video_size 1920x1080 "
-            f"-framerate 30 -i \"{index}\" "
-            f"-c:v libx264 -preset ultrafast -tune zerolatency "
+            f"exec:ffmpeg -f avfoundation "
+            f"-pixel_format uyvy422 -framerate 30 -i \"{index}:none\" "
+            f"-c:v h264_videotoolbox -realtime true "
             f"-b:v 4M -maxrate 4M -bufsize 2M "
             f"-an -f mpegts -"
         )
@@ -267,10 +362,6 @@ def start_capture():
         print("  ⚠️  ffmpeg not found — video capture disabled", flush=True)
         return
 
-    # Ensure go2rtc is running
-    if not go2rtc_running():
-        start_stream_server()
-
     device = _capture_config.get('device', '')
     backend = _capture_config.get('backend', 'auto')
     if backend == 'auto':
@@ -278,22 +369,31 @@ def start_capture():
 
     inputs = _capture_config.get('inputs', [])
 
+    # Queue all streams first, then start/restart go2rtc once
+    active_count = 0
     for input_cfg in inputs:
-        index = input_cfg.get('index', 0)
+        # Skip disabled inputs or inputs with no device selected
+        if input_cfg.get('active') is False:
+            continue
+
+        # Use device_index from the UI (user picked from dropdown)
+        dev_index = input_cfg.get('device_index', input_cfg.get('index', 0))
+        if dev_index < 0:
+            continue  # No device selected
+
         stream_id = _stream_id_for_input(input_cfg)
-
-        # For V4L2, use the device_path from input config if available
         dev = input_cfg.get('device_path', device)
-        ffmpeg_cmd = _build_ffmpeg_cmd(backend, dev, index)
+        ffmpeg_cmd = _build_ffmpeg_cmd(backend, dev, dev_index)
 
-        success = add_stream(stream_id, ffmpeg_cmd)
-        label = input_cfg.get('label', f'Input {index}')
-        if success:
-            print(f"  📹 Capture: {label} ({backend}) → {stream_id}", flush=True)
-        else:
-            print(f"  ⚠️  Capture: registered {stream_id} (will activate when go2rtc starts)", flush=True)
+        add_stream(stream_id, ffmpeg_cmd)
+        label = input_cfg.get('label', f'Input {dev_index}')
+        active_count += 1
+        print(f"  📹 Capture: {label} ({backend} [{dev_index}]) → {stream_id}", flush=True)
 
-    print(f"  ✅ Video capture configured: {len(inputs)} inputs via {backend}", flush=True)
+    print(f"  ✅ Video capture configured: {active_count} active inputs via {backend}", flush=True)
+
+    # Now start (or restart) go2rtc with all streams baked into config
+    ensure_streams_registered()
 
 
 # Backward compat alias

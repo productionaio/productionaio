@@ -436,6 +436,20 @@ bridgeWss.on('connection', (ws, req) => {
       const persistentId = msg.persistent_id || null;
       const joinCode = generateJoinCode();
 
+      // Kick any existing bridge with the same persistent_id to prevent duplicates
+      if (persistentId) {
+        const oldBridgeId = persistentToBridgeId.get(persistentId);
+        if (oldBridgeId && oldBridgeId !== bridgeId) {
+          const oldBridge = bridges.get(oldBridgeId);
+          if (oldBridge) {
+            console.log(`[bridge] Kicking stale bridge ${oldBridgeId.slice(0, 8)}... (same persistent_id reconnected)`);
+            if (oldBridge.joinCode) joinCodes.delete(oldBridge.joinCode);
+            try { oldBridge.ws.close(4001, 'Replaced by new connection'); } catch (_) {}
+            bridges.delete(oldBridgeId);
+          }
+        }
+      }
+
       bridges.set(bridgeId, {
         ws, bridgeId, name, joinCode, persistentId,
         token: msg.token,

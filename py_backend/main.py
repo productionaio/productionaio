@@ -97,7 +97,7 @@ try:
     from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
-    from modules.stream_server import start_stream_server, stop_stream_server, add_stream, is_running as stream_server_running
+    from modules.stream_server import start_stream_server, stop_stream_server, add_stream, ensure_streams_registered, is_running as stream_server_running
     from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
     from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
@@ -195,7 +195,7 @@ def dispatch_command(cmd_type, data):
         # Extract device network interface for socket binding (multi-NIC setups)
         global _device_bind_ip
         _device_bind_ip = None
-        device_iface = data.get('device_interface')
+        device_iface = data.get('device_interface') or data.get('network_interface')
         if device_iface and isinstance(device_iface, dict):
             addrs = device_iface.get('addresses', [])
             if addrs:
@@ -217,28 +217,22 @@ def dispatch_command(cmd_type, data):
                 visca_successes[cam_id] = None  # null = not configured (vs False = failed)
                 print(f"  ⏭️  Camera {cam_id}: IP blank — skipping")
 
-        # Register camera RTSP streams with go2rtc
-        any_streams = False
+        # Queue camera RTSP streams (go2rtc will be started after all are queued)
         for camera in cameras:
+            cam_id = camera.get('id', '')
             rtsp_url = (camera.get('rtsp_url') or '').strip()
-            if rtsp_url:
-                any_streams = True
+            if rtsp_url and cam_id:
+                add_stream(cam_id, rtsp_url)
+                print(f"  📹 Stream queued: {cam_id} -> {rtsp_url}")
 
-        if any_streams:
-            if not stream_server_running():
-                start_stream_server()
-            for camera in cameras:
-                cam_id = camera.get('id', '')
-                rtsp_url = (camera.get('rtsp_url') or '').strip()
-                if rtsp_url and cam_id:
-                    add_stream(cam_id, rtsp_url)
-                    print(f"  📹 Stream registered: {cam_id} -> {rtsp_url}")
-
-        # DeckLink SDI capture
+        # DeckLink SDI capture (also queues streams via add_stream)
         decklink_cfg = data.get('decklink', {})
         if decklink_cfg.get('enabled'):
             configure_decklink(decklink_cfg)
             start_decklink()
+        else:
+            # No DeckLink — start go2rtc now with any RTSP streams
+            ensure_streams_registered()
 
         atem_ip = data.get('atem_ip', '').strip()
         atem_id = data.get('atem_id', 'atem1')
@@ -308,6 +302,17 @@ def dispatch_command(cmd_type, data):
         except Exception:
             pass
 
+        # Broadcast project change to all connected operators + local UI
+        broadcast_event("PROJECT_CONNECTED", {
+            "name": church_name,
+            "cameras": visca_successes,
+            "atem_connected": atem_success,
+            "atem_ip": atem_ip,
+            "atem_id": atem_id,
+            "mixer_connected": mixer_connected,
+            "mixer_ip": mixer_ip,
+        })
+
     elif cmd_type == 'ATEM_COMMAND':
         atem_id = data.get('atem_id', 'atem1')
         command = data.get('command')
@@ -335,6 +340,7 @@ def dispatch_command(cmd_type, data):
         except Exception:
             pass
         publish_event("DISCONNECTED", {})
+        broadcast_event("PROJECT_DISCONNECTED", {})
 
     elif cmd_type == 'SAVE_PROFILE':
         profile = data.get('profile', {})
@@ -433,6 +439,14 @@ def dispatch_command(cmd_type, data):
         response["config_path"] = CONFIG_PATH
         response["config_dir"] = os.path.dirname(CONFIG_PATH)
         response["hostname"] = platform.node()
+        # Machine-level persistent ID for relay bridge (survives across projects)
+        config = _read_config()
+        machine_id = config.get('machine_id')
+        if not machine_id:
+            machine_id = str(uuid.uuid4())
+            config['machine_id'] = machine_id
+            _write_config(config)
+        response["machine_id"] = machine_id
         response["message"] = "Config path retrieved"
 
     elif cmd_type == 'EXPORT_PROJECT':
@@ -604,6 +618,7 @@ def dispatch_command(cmd_type, data):
 
             if scene:
                 scene_data = scene.get('data', {})
+                # Restore ATEM state
                 atem_state = scene_data.get('atem', {})
                 if atem_state:
                     atem_id = atem_state.get('atem_id', 'atem1')
@@ -617,6 +632,30 @@ def dispatch_command(cmd_type, data):
                             'input': atem_state['preview'],
                             'me': atem_state.get('me', 0)
                         })
+                # Restore PTZ presets (recall saved preset per camera)
+                ptz_state = scene_data.get('ptz', {})
+                ptz_presets = ptz_state.get('presets', {}) if ptz_state else {}
+                for cam_id, preset_id in ptz_presets.items():
+                    try:
+                        recall_preset(cam_id, preset_id)
+                        print(f"📍 Scene recall: PTZ {cam_id} -> preset {preset_id}")
+                    except Exception as pe:
+                        print(f"⚠️ Scene recall PTZ failed for {cam_id}: {pe}")
+                # Restore mixer mute states
+                mixer_mutes = scene_data.get('mixer', {})
+                if mixer_mutes:
+                    try:
+                        for ch_idx, muted in (mixer_mutes.get('channels') or {}).items():
+                            x32_set_mute('ch', int(ch_idx), muted)
+                        for dca_idx, muted in (mixer_mutes.get('dcas') or {}).items():
+                            x32_set_mute('dca', int(dca_idx), muted)
+                        for bus_idx, muted in (mixer_mutes.get('buses') or {}).items():
+                            x32_set_mute('bus', int(bus_idx), muted)
+                        if 'main' in mixer_mutes:
+                            x32_set_mute('main', 0, mixer_mutes['main'])
+                        print(f"🔇 Scene recall: mixer mutes restored")
+                    except Exception as me:
+                        print(f"⚠️ Scene recall mixer mutes failed: {me}")
                 response["message"] = f"Scene {scene_id} recalled"
                 response["scene_data"] = scene_data
                 print(f"📍 Recalled scene: {scene_id}")
@@ -687,11 +726,13 @@ def dispatch_command(cmd_type, data):
                     low_src = 'decklink-multiview-low'
                     low_cmd = f'ffmpeg:{stream_src}#video=h264#width=640#height=360#bitrate=500'
                     add_stream(low_src, low_cmd)
+                    ensure_streams_registered()
                     stream_src = low_src
                 elif quality == 'medium' and stream_src == 'decklink-multiview':
                     med_src = 'decklink-multiview-med'
                     med_cmd = f'ffmpeg:{stream_src}#video=h264#width=960#height=540#bitrate=1500'
                     add_stream(med_src, med_cmd)
+                    ensure_streams_registered()
                     stream_src = med_src
                 # 'high' uses the original stream as-is
 

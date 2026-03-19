@@ -14,7 +14,6 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState, sourc
     const [me, setMe] = React.useState(0);
     const [transitionRate, setTransitionRate] = React.useState(ATEM_FPS);
     const [transitionStyle, setTransitionStyle] = React.useState('mix');
-    const [flipFlop, setFlipFlop] = React.useState(false);
     const [tBarPosition, setTBarPosition] = React.useState(0);
     const [tBarActive, setTBarActive] = React.useState(false);
     const [tBarReversed, setTBarReversed] = React.useState(false);
@@ -54,7 +53,7 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState, sourc
 
     const handleProgram = (input) => {
         if (onCommand) {
-            onCommand({ command: 'program', input, me, flip_flop: false });
+            onCommand({ command: 'program', input, me });
         }
     };
 
@@ -66,13 +65,13 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState, sourc
 
     const handleCut = () => {
         if (onCommand) {
-            onCommand({ command: 'cut', me, flip_flop: flipFlop });
+            onCommand({ command: 'cut', me });
         }
     };
 
     const handleAuto = () => {
         if (onCommand) {
-            onCommand({ command: 'auto', me, rate: transitionRate, flip_flop: flipFlop, style: transitionStyle });
+            onCommand({ command: 'auto', me, rate: transitionRate, style: transitionStyle });
         }
     };
 
@@ -191,14 +190,6 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState, sourc
             <div className="atem-header">
                 <h3>ATEM {atemId ? `- ${atemId}` : ''}</h3>
                 <div className="atem-header-controls">
-                    <label className="atem-toggle" title="Auto-swap preview to previous program after cut/auto">
-                        <input
-                            type="checkbox"
-                            checked={flipFlop}
-                            onChange={(e) => setFlipFlop(e.target.checked)}
-                        />
-                        <span className="atem-toggle-label">Flip-flop</span>
-                    </label>
                     <div className="atem-me-selector">
                         <label>ME:</label>
                         <select value={me} onChange={(e) => setMe(parseInt(e.target.value))}>

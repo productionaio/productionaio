@@ -74,6 +74,7 @@ _relay_join_code: Optional[str] = None
 _relay_persistent_id: Optional[str] = None
 _relay_dispatch_fn: Optional[Callable] = None
 _relay_notify_fn: Optional[Callable] = None
+_relay_generation: int = 0  # Incremented on each start; stale threads check and exit
 
 
 # =====================================================================
@@ -333,6 +334,7 @@ def start_relay_client(dispatch_fn: Callable, relay_url: str,
     """
     global _relay_thread, _relay_dispatch_fn, _relay_url, _relay_token
     global _relay_bridge_name, _relay_running, _relay_persistent_id, _relay_notify_fn
+    global _relay_generation
 
     # Stop any existing relay connection first to prevent duplicate bridges
     if _relay_running or _relay_ws is not None:
@@ -340,7 +342,7 @@ def start_relay_client(dispatch_fn: Callable, relay_url: str,
         stop_relay_client()
         # Give the old thread a moment to clean up
         if _relay_thread and _relay_thread.is_alive():
-            _relay_thread.join(timeout=3)
+            _relay_thread.join(timeout=5)
 
     _relay_dispatch_fn = dispatch_fn
     _relay_url = relay_url
@@ -349,10 +351,12 @@ def start_relay_client(dispatch_fn: Callable, relay_url: str,
     _relay_persistent_id = persistent_id
     _relay_notify_fn = notify_fn
     _relay_running = True
+    _relay_generation += 1
+    gen = _relay_generation
 
     _relay_thread = threading.Thread(
         target=_run_relay_client,
-        args=(metadata or {},),
+        args=(metadata or {}, gen),
         daemon=True,
         name='ws-relay-client'
     )
@@ -403,7 +407,7 @@ async def _relay_send(message: str):
             pass
 
 
-def _run_relay_client(metadata: Dict[str, Any]):
+def _run_relay_client(metadata: Dict[str, Any], generation: int = 0):
     """Background thread: connect to relay and handle commands from operators."""
     global _relay_loop, _relay_ws, _relay_bridge_id
 
@@ -423,7 +427,7 @@ def _run_relay_client(metadata: Dict[str, Any]):
 
         ssl_ctx = _get_ssl_context() if _relay_url.startswith('wss') else None
 
-        while _relay_running:
+        while _relay_running and generation == _relay_generation:
             try:
                 print(f"  🔗 Relay: connecting to {_relay_url}...", flush=True)
                 async with websockets.connect(_relay_url, ssl=ssl_ctx) as ws:
@@ -451,6 +455,12 @@ def _run_relay_client(metadata: Dict[str, Any]):
                         return  # Don't retry on auth failure
 
                     if reg_msg.get('type') == 'registered':
+                        # Stale thread — a newer generation has taken over
+                        if generation != _relay_generation:
+                            print("  ⚠️  Relay: stale thread detected after registration, exiting", flush=True)
+                            await ws.close()
+                            return
+
                         _relay_bridge_id = reg_msg.get('bridgeId')
                         _relay_join_code = reg_msg.get('joinCode')
                         id_short = _relay_bridge_id[:8] if _relay_bridge_id else '???'
