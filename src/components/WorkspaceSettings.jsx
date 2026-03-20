@@ -209,6 +209,56 @@ function WorkspaceSettings({
                             </div>
                         )}
 
+                        {/* ─── Controller ─── */}
+                        <div className="ws-section">
+                            <div
+                                className={`ws-section-header ${expandedSection === 'controller' ? 'expanded' : ''}`}
+                                onClick={() => toggleSection('controller')}
+                            >
+                                <span className="ws-section-icon">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="6" y1="12" x2="10" y2="12"/><circle cx="16" cy="10" r="1" fill="currentColor"/><circle cx="18" cy="12" r="1" fill="currentColor"/></svg>
+                                </span>
+                                <span>Controller</span>
+                                <span className="ws-section-chevron">{expandedSection === 'controller' ? '\u25B4' : '\u25BE'}</span>
+                            </div>
+                            {expandedSection === 'controller' && (
+                                <div className="ws-section-body">
+                                    <div style={{ marginBottom: '8px', fontSize: '11px', color: 'var(--text-muted)' }}>
+                                        Connect any standard gamepad (Xbox, PlayStation, ROG Ally) to control the production.
+                                    </div>
+                                    <div className="controller-map">
+                                        <div className="controller-map-group">
+                                            <div className="controller-map-title">Switcher</div>
+                                            <div className="controller-map-row"><span className="controller-key">RT</span><span>Cut</span></div>
+                                            <div className="controller-map-row"><span className="controller-key">LT</span><span>Auto Transition</span></div>
+                                            <div className="controller-map-row"><span className="controller-key">Y</span><span>Fade to Black</span></div>
+                                            <div className="controller-map-row"><span className="controller-key">D-Pad L/R</span><span>Cycle Preview</span></div>
+                                            <div className="controller-map-row"><span className="controller-key">D-Pad U/D</span><span>Transition Style</span></div>
+                                            <div className="controller-map-row"><span className="controller-key">Select / Start</span><span>Prev / Next M/E</span></div>
+                                        </div>
+                                        <div className="controller-map-group">
+                                            <div className="controller-map-title">PTZ Camera</div>
+                                            <div className="controller-map-row"><span className="controller-key">R-Stick</span><span>Pan / Tilt</span></div>
+                                            <div className="controller-map-row"><span className="controller-key">RB / LB</span><span>Zoom In / Out</span></div>
+                                            <div className="controller-map-row"><span className="controller-key">A</span><span>Cycle Camera</span></div>
+                                            <div className="controller-map-row"><span className="controller-key">R3</span><span>Home Preset</span></div>
+                                        </div>
+                                        <div className="controller-map-group">
+                                            <div className="controller-map-title">Audio Mixer</div>
+                                            <div className="controller-map-row"><span className="controller-key">L-Stick X</span><span>Select Channel</span></div>
+                                            <div className="controller-map-row"><span className="controller-key">L-Stick Y</span><span>Fader Up / Down</span></div>
+                                            <div className="controller-map-row"><span className="controller-key">L3</span><span>Mute / Unmute</span></div>
+                                        </div>
+                                        <div className="controller-map-group">
+                                            <div className="controller-map-title">Scenes</div>
+                                            <div className="controller-map-row"><span className="controller-key">X</span><span>Recall Scene</span></div>
+                                            <div className="controller-map-row"><span className="controller-key">B</span><span>Audio Focus</span></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
                         {/* ─── About ─── */}
                         <div className="ws-section">
                             <div

@@ -10,7 +10,7 @@
  * ║   D↓ Trans Style-        B  Audio Focus                  ║
  * ║                          A  Cycle PTZ Cam                ║
  * ║                                                           ║
- * ║  L-Stick  Audio Fader    R-Stick  PTZ Pan/Tilt           ║
+ * ║  L-Stick  Audio Fader    R-Stick  PTZ Pan/Tilt (inv Y)   ║
  * ║  L3       Mute Toggle    R3       PTZ Home               ║
  * ║  Select   Prev M/E       Start    Next M/E               ║
  * ╚════════════════════════════════════════════════════════════╝
@@ -64,9 +64,14 @@ function GamepadController({
     const ptzActiveRef = React.useRef(false);
     const zoomActiveRef = React.useRef(false);
 
-    // Dead zones
+    // Trigger state for hysteresis (prevents analog flutter on LT/RT)
+    const ltActiveRef = React.useRef(false);
+    const rtActiveRef = React.useRef(false);
+
+    // Dead zones & thresholds
     const STICK_DEADZONE = 0.18;
-    const TRIGGER_THRESHOLD = 0.5;
+    const TRIGGER_ON = 0.6;   // Trigger activates above this
+    const TRIGGER_OFF = 0.3;  // Trigger deactivates below this (hysteresis)
     const DPAD_REPEAT_MS = 250; // Repeat rate for D-pad cycle actions
     const STICK_SELECT_MS = 300; // Repeat rate for stick-based channel select
 
@@ -152,14 +157,22 @@ function GamepadController({
 
         // ═══ SWITCHING ═══════════════════════════════════════════
 
-        // RT → CUT (rising edge only)
-        if (justPressed(btns, prev, BTN.RT)) {
+        // RT → CUT (analog trigger with hysteresis to prevent flutter)
+        const rtVal = typeof btns[BTN.RT] === 'object' ? btns[BTN.RT].value : (btns[BTN.RT] || 0);
+        if (!rtActiveRef.current && rtVal > TRIGGER_ON) {
+            rtActiveRef.current = true;
             onCut?.();
+        } else if (rtActiveRef.current && rtVal < TRIGGER_OFF) {
+            rtActiveRef.current = false;
         }
 
-        // LT → AUTO (rising edge only)
-        if (justPressed(btns, prev, BTN.LT)) {
+        // LT → AUTO (analog trigger with hysteresis to prevent flutter)
+        const ltVal = typeof btns[BTN.LT] === 'object' ? btns[BTN.LT].value : (btns[BTN.LT] || 0);
+        if (!ltActiveRef.current && ltVal > TRIGGER_ON) {
+            ltActiveRef.current = true;
             onAuto?.();
+        } else if (ltActiveRef.current && ltVal < TRIGGER_OFF) {
+            ltActiveRef.current = false;
         }
 
         // D-pad Left/Right → Cycle preview source (with repeat)
@@ -213,14 +226,14 @@ function GamepadController({
                 onPTZMove?.({
                     direction: 'pantilt',
                     pan_direction: rx > 0 ? 'right' : 'left',
-                    tilt_direction: ry > 0 ? 'down' : 'up', // Inverted: stick down = VISCA up = view goes down
+                    tilt_direction: ry > 0 ? 'up' : 'down', // Stick down (positive) = tilt up
                     pan_speed: Math.max(1, panSpeed),
                     tilt_speed: Math.max(1, tiltSpeed),
                 });
             } else if (Math.abs(rx) > Math.abs(ry)) {
                 onPTZMove?.({ direction: rx > 0 ? 'right' : 'left', speed: Math.max(1, panSpeed) });
             } else {
-                onPTZMove?.({ direction: ry > 0 ? 'down' : 'up', speed: Math.max(1, tiltSpeed) }); // Inverted
+                onPTZMove?.({ direction: ry > 0 ? 'up' : 'down', speed: Math.max(1, tiltSpeed) });
             }
             ptzActiveRef.current = true;
         } else if (ptzActiveRef.current) {

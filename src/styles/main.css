@@ -5531,6 +5531,47 @@ select option { background: var(--void); color: var(--text); }
   to   { opacity: 1; transform: translateY(0); }
 }
 
+/* ── Controller Map (Settings) ── */
+.controller-map {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.controller-map-group {
+  background: var(--bg-tertiary);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.controller-map-title {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 6px;
+}
+.controller-map-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 11px;
+  color: var(--text);
+}
+.controller-key {
+  display: inline-block;
+  min-width: 72px;
+  padding: 2px 6px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--glow);
+  text-align: center;
+  font-family: var(--font-mono, monospace);
+}
+
 /* ─── Stream Output Panel ──────────────────────────────────── */
 .stream-output-panel { margin-top: 4px; }
 .stream-active-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }

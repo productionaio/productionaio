@@ -67,7 +67,13 @@
         "zip"
       ],
       "icon": "build/icon.icns",
-      "artifactName": "${productName}-${version}-Mac-${arch}.${ext}"
+      "artifactName": "${productName}-${version}-Mac-${arch}.${ext}",
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSCameraUsageDescription": "Production AIO needs camera access for video capture and monitoring.",
+        "NSMicrophoneUsageDescription": "Production AIO needs microphone access for audio monitoring."
+      }
     },
     "dmg": {
       "artifactName": "${productName}-${version}-Mac-${arch}.${ext}"
