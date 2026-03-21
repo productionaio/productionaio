@@ -1993,6 +1993,7 @@ function App() {
                                         streamUrl={`decklink://${current.type}`}
                                         label={current.label || `SDI ${current.index + 1}`}
                                         cameraId={streamId}
+                                        isRemote={!!connectedChurch?._relay}
                                     />
                                 </div>
                             </div>

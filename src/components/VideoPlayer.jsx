@@ -1,4 +1,4 @@
-function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
+function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort, isRemote }) {
     const videoRef = React.useRef(null);
     const peerConnectionRef = React.useRef(null);
     const [isConnected, setIsConnected] = React.useState(false);
@@ -7,6 +7,7 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
     const retryTimerRef = React.useRef(null);
     const mountedRef = React.useRef(true);
     const retryCountRef = React.useRef(0);
+    const iceAttemptRef = React.useRef(0);
     const connectWebRTCRef = React.useRef(null);
 
     const port = go2rtcPort || 1984;
@@ -14,9 +15,28 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
     const BASE_RETRY_DELAY = 3000; // Start at 3s
     const MAX_RETRIES = 8; // Stop after 8 retries (~3min total)
 
+    // ICE configs: STUN-only first, then STUN+TURN, then TURN-only (for remote)
+    const ICE_CONFIGS = React.useMemo(() => isRemote ? [
+        { iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+        ] },
+        { iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'turn:bridge.productionaio.com:3478', username: 'paio', credential: 'productionaio-turn' },
+            { urls: 'turn:bridge.productionaio.com:443?transport=tcp', username: 'paio', credential: 'productionaio-turn' },
+        ] },
+        { iceServers: [
+            { urls: 'turn:bridge.productionaio.com:443?transport=tcp', username: 'paio', credential: 'productionaio-turn' },
+        ], iceTransportPolicy: 'relay' },
+    ] : [
+        { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
+    ], [isRemote]);
+
     React.useEffect(() => {
         mountedRef.current = true;
         retryCountRef.current = 0;
+        iceAttemptRef.current = 0;
         if (!streamUrl || !videoRef.current) return;
 
         const video = videoRef.current;
@@ -63,9 +83,8 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
                 setConnectionStatus('connecting');
                 setError(null);
 
-                const pc = new RTCPeerConnection({
-                    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
-                });
+                const iceConfig = ICE_CONFIGS[iceAttemptRef.current] || ICE_CONFIGS[0];
+                const pc = new RTCPeerConnection(iceConfig);
                 peerConnectionRef.current = pc;
 
                 pc.addTransceiver('video', { direction: 'recvonly' });
@@ -77,38 +96,74 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
                         setIsConnected(true);
                         setConnectionStatus('connected');
                         retryCountRef.current = 0; // Reset backoff on success
+                        iceAttemptRef.current = 0; // Reset ICE cascade on success
                     }
                 };
 
+                // ICE failure timeout for remote — try next config after 8s
+                let iceTimeout = null;
                 pc.oniceconnectionstatechange = () => {
                     if (!mountedRef.current) return;
-                    const state = pc.iceConnectionState;
-                    setConnectionStatus(state);
-                    if (state === 'connected' || state === 'completed') {
+                    const iceState = pc.iceConnectionState;
+                    setConnectionStatus(iceState);
+                    if (iceState === 'connected' || iceState === 'completed') {
+                        clearTimeout(iceTimeout);
                         setIsConnected(true);
-                        retryCountRef.current = 0; // Reset backoff on success
-                    } else if (state === 'failed' || state === 'disconnected') {
+                        retryCountRef.current = 0;
+                        iceAttemptRef.current = 0;
+                    } else if (iceState === 'failed') {
+                        clearTimeout(iceTimeout);
                         setIsConnected(false);
-                        scheduleRetry(srcId);
+                        // Try next ICE config before doing full retry
+                        if (isRemote && iceAttemptRef.current + 1 < ICE_CONFIGS.length) {
+                            iceAttemptRef.current++;
+                            connectWebRTC(srcId);
+                        } else {
+                            iceAttemptRef.current = 0;
+                            scheduleRetry(srcId);
+                        }
+                    } else if (iceState === 'disconnected') {
+                        setIsConnected(false);
+                        iceTimeout = setTimeout(() => {
+                            if (pc.iceConnectionState === 'disconnected') {
+                                scheduleRetry(srcId);
+                            }
+                        }, 5000);
                     }
                 };
 
                 const offer = await pc.createOffer();
                 await pc.setLocalDescription(offer);
 
-                // go2rtc WebRTC signaling: POST SDP offer, get SDP answer
-                const signalingUrl = `http://localhost:${port}/api/webrtc?src=${encodeURIComponent(srcId)}`;
-                const resp = await fetch(signalingUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/sdp' },
-                    body: pc.localDescription.sdp
-                });
-
-                if (!resp.ok) {
-                    throw new Error(`go2rtc signaling failed: ${resp.status}`);
+                let answerSdp;
+                if (isRemote) {
+                    // Remote mode: send SDP offer through relay → bridge → go2rtc
+                    const { ipcRenderer } = require('electron');
+                    const resp = await ipcRenderer.invoke('send-command', {
+                        type: 'VIDEO_OFFER',
+                        data: { src: srcId, offer: pc.localDescription.sdp, quality: 'medium' }
+                    });
+                    if (!resp || resp.status === 'error') {
+                        throw new Error(resp?.message || 'VIDEO_OFFER failed');
+                    }
+                    answerSdp = resp.answer;
+                    if (!answerSdp) {
+                        throw new Error('No SDP answer from bridge');
+                    }
+                } else {
+                    // Local mode: direct HTTP to go2rtc
+                    const signalingUrl = `http://localhost:${port}/api/webrtc?src=${encodeURIComponent(srcId)}`;
+                    const resp = await fetch(signalingUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/sdp' },
+                        body: pc.localDescription.sdp
+                    });
+                    if (!resp.ok) {
+                        throw new Error(`go2rtc signaling failed: ${resp.status}`);
+                    }
+                    answerSdp = await resp.text();
                 }
 
-                const answerSdp = await resp.text();
                 await pc.setRemoteDescription(new RTCSessionDescription({
                     type: 'answer',
                     sdp: answerSdp
@@ -123,7 +178,14 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
                 setError(err.message);
                 setConnectionStatus('failed');
                 setIsConnected(false);
-                scheduleRetry(srcId);
+                // Try next ICE config before doing full retry
+                if (isRemote && iceAttemptRef.current + 1 < ICE_CONFIGS.length) {
+                    iceAttemptRef.current++;
+                    connectWebRTC(srcId);
+                } else {
+                    iceAttemptRef.current = 0;
+                    scheduleRetry(srcId);
+                }
             }
         };
 
@@ -168,7 +230,7 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort }) {
             setIsConnected(false);
             setConnectionStatus('disconnected');
         };
-    }, [streamUrl, cameraId, port]);
+    }, [streamUrl, cameraId, port, isRemote, ICE_CONFIGS]);
 
     return (
         <div className="video-player">
