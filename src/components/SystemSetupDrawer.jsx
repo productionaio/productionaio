@@ -118,7 +118,6 @@ function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove
                                                         device_path: dev ? (dev.path || String(devIdx)) : String(devIdx)
                                                     });
                                                 }}
-                                                style={{ flex: '1 1 40%', minWidth: 0 }}
                                             >
                                                 <option value={-1}>Select device...</option>
                                                 {detectedDevices.map((dev) => (
@@ -132,12 +131,10 @@ function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove
                                                 placeholder="Label"
                                                 value={input.label}
                                                 onChange={(e) => updateInput(idx, { label: e.target.value })}
-                                                style={{ flex: '0 1 25%', minWidth: 0 }}
                                             />
                                             <select
                                                 value={input.type}
                                                 onChange={(e) => updateInput(idx, { type: e.target.value })}
-                                                style={{ flex: '0 1 25%', minWidth: 0 }}
                                             >
                                                 <option value="multiview">Multiview</option>
                                                 <option value="program">Program</option>
