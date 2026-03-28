@@ -59,10 +59,17 @@ def list_capture_devices() -> List[Dict[str, Any]]:
         { "name": str, "backend": str, "path": str, "index": int }
     """
     devices = []
-    devices.extend(_list_v4l2_devices())
-    if platform.system() == 'Darwin':
+    system = platform.system()
+    if system == 'Linux':
+        devices.extend(_list_v4l2_devices())
+    elif system == 'Darwin':
         devices.extend(_list_avfoundation_devices())
+    elif system == 'Windows':
+        devices.extend(_list_dshow_devices())
     devices.extend(_list_decklink_devices())
+    # Re-index so each device has a unique sequential index
+    for i, dev in enumerate(devices):
+        dev['index'] = i
     return devices
 
 
@@ -87,41 +94,31 @@ def _list_avfoundation_devices() -> List[Dict[str, Any]]:
             capture_output=True, text=True, timeout=5
         )
         # Parse stderr — ffmpeg outputs device list there
-        # Format: [AVFoundation ...] [0] FaceTime HD Camera
-        #         [AVFoundation ...] [1] DeckLink Duo 2 (1)
+        # Format:
+        #   [AVFoundation ...] AVFoundation video devices:
+        #   [AVFoundation ...] [0] FaceTime HD Camera
+        #   [AVFoundation ...] [1] DeckLink Duo 2 (1)
+        #   [AVFoundation ...] AVFoundation audio devices:
+        #   [AVFoundation ...] [0] Built-in Microphone
+        in_video = False
         for line in result.stderr.split('\n'):
-            # Match video device lines like: [AVFoundation ...] [0] Device Name
-            m = re.search(r'\[(\d+)\]\s+(.+)', line)
-            if m and 'AVFoundation' in line and 'video' in line.lower().split('AVFoundation')[0].lower() if 'AVFoundation' in line else False:
-                idx = int(m.group(1))
-                name = m.group(2).strip()
-                devices.append({
-                    'name': name,
-                    'backend': 'avfound',
-                    'path': str(idx),
-                    'index': idx,
-                })
-        # If regex didn't match (format varies), try simpler parsing
-        if not devices:
-            in_video = False
-            for line in result.stderr.split('\n'):
-                if 'AVFoundation video devices' in line:
-                    in_video = True
-                    continue
-                if 'AVFoundation audio devices' in line:
-                    in_video = False
-                    continue
-                if in_video:
-                    m = re.search(r'\[(\d+)\]\s+(.+)', line)
-                    if m:
-                        idx = int(m.group(1))
-                        name = m.group(2).strip()
-                        devices.append({
-                            'name': name,
-                            'backend': 'avfound',
-                            'path': str(idx),
-                            'index': idx,
-                        })
+            if 'AVFoundation video devices' in line:
+                in_video = True
+                continue
+            if 'AVFoundation audio devices' in line:
+                in_video = False
+                continue
+            if in_video:
+                m = re.search(r'\[(\d+)\]\s+(.+)', line)
+                if m:
+                    idx = int(m.group(1))
+                    name = m.group(2).strip()
+                    devices.append({
+                        'name': name,
+                        'backend': 'avfound',
+                        'path': str(idx),
+                        'index': idx,
+                    })
     except Exception:
         pass
 
@@ -188,6 +185,39 @@ def _v4l2_device_name(dev_path: str) -> Optional[str]:
     except Exception:
         pass
     return None
+
+
+def _list_dshow_devices() -> List[Dict[str, Any]]:
+    """List DirectShow video devices on Windows."""
+    ffmpeg = _find_ffmpeg()
+    if not ffmpeg:
+        return []
+
+    devices = []
+    try:
+        result = subprocess.run(
+            [ffmpeg, '-hide_banner', '-f', 'dshow', '-list_devices', 'true', '-i', 'dummy'],
+            capture_output=True, text=True, timeout=5
+        )
+        in_video = True  # dshow lists video devices first
+        for line in result.stderr.split('\n'):
+            if 'audio devices' in line.lower():
+                in_video = False
+                continue
+            if in_video:
+                # Match lines like: [dshow ...] "Device Name" (video)
+                m = re.search(r'"(.+?)"', line)
+                if m and 'Alternative name' not in line:
+                    name = m.group(1)
+                    devices.append({
+                        'name': name,
+                        'backend': 'dshow',
+                        'path': name,
+                        'index': len(devices),
+                    })
+    except Exception:
+        pass
+    return devices
 
 
 def _list_decklink_devices() -> List[Dict[str, Any]]:

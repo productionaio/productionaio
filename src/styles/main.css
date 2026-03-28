@@ -1360,10 +1360,10 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 
 /* SDI input rows with toggle */
 .decklink-sdi-row {
-  display: grid; grid-template-columns: 28px 44px 1fr 100px; gap: 6px; align-items: center;
+  display: grid; grid-template-columns: 28px 1fr 25% 100px 24px; gap: 6px; align-items: center;
   padding: 4px 0; transition: opacity 0.15s;
 }
-.decklink-sdi-row.inactive { opacity: 0.4; grid-template-columns: 28px 44px 1fr; }
+.decklink-sdi-row.inactive { opacity: 0.4; grid-template-columns: 28px 1fr 24px; }
 .decklink-sdi-row input[type="text"],
 .decklink-sdi-row select {
   padding: 6px 8px; border: 1px solid var(--metal-border);
