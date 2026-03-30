@@ -34,6 +34,10 @@ _process: Optional[subprocess.Popen] = None
 _lock = threading.Lock()
 _streams: Dict[str, str] = {}  # stream_name → source_url
 
+# TURN credentials — override with TURN_USERNAME / TURN_CREDENTIAL env vars
+_TURN_USERNAME = os.environ.get('TURN_USERNAME', 'paio')
+_TURN_CREDENTIAL = os.environ.get('TURN_CREDENTIAL', 'productionaio-turn')
+
 
 def _bin_dir() -> str:
     """Return the bin/ directory alongside the Python backend."""
@@ -180,11 +184,11 @@ def _write_go2rtc_config(port: int, streams: Optional[Dict[str, str]] = None) ->
             '    - urls: ["stun:stun.l.google.com:19302"]',
             '    - urls: ["stun:stun1.l.google.com:19302"]',
             '    - urls: ["turn:bridge.productionaio.com:3478"]',
-            '      username: paio',
-            '      credential: productionaio-turn',
+            f'      username: {_TURN_USERNAME}',
+            f'      credential: {_TURN_CREDENTIAL}',
             '    - urls: ["turn:bridge.productionaio.com:443?transport=tcp"]',
-            '      username: paio',
-            '      credential: productionaio-turn',
+            f'      username: {_TURN_USERNAME}',
+            f'      credential: {_TURN_CREDENTIAL}',
         ]
 
         # Add pre-configured streams

@@ -18,6 +18,7 @@ Stream IDs for go2rtc:
 
 from __future__ import annotations
 
+import functools
 import os
 import platform
 import re
@@ -26,7 +27,7 @@ import subprocess
 import threading
 from typing import Dict, List, Optional, Any
 
-from modules.stream_server import add_stream, ensure_streams_registered, is_running as go2rtc_running, start_stream_server
+from modules.stream_server import add_stream, ensure_streams_registered, is_running as go2rtc_running, start_stream_server, stop_stream_server
 
 _ffmpeg_procs: Dict[str, subprocess.Popen] = {}
 _lock = threading.Lock()
@@ -75,6 +76,13 @@ def list_capture_devices() -> List[Dict[str, Any]]:
 
 # Cache AVFoundation device list (expensive to query)
 _avf_devices_cache: Optional[List[Dict[str, Any]]] = None
+
+
+def refresh_capture_devices():
+    """Clear the AVFoundation device cache so the next call re-queries hardware."""
+    global _avf_devices_cache
+    _avf_devices_cache = None
+    print("  🔄 Capture device cache cleared — next query will re-scan hardware", flush=True)
 
 
 def _list_avfoundation_devices() -> List[Dict[str, Any]]:
@@ -257,6 +265,7 @@ def configure_capture(config: Dict[str, Any]):
         "enabled": True,
         "device": "DeckLink Duo 2" | "/dev/video0" | "AVerMedia ...",
         "backend": "decklink" | "v4l2" | "dshow" | "avfound" | "auto",
+        "framerate": 30,   # Optional — defaults to 30 if omitted
         "inputs": [
             { "index": 0, "label": "PTZ 1", "type": "camera_iso" },
             { "index": 1, "label": "Multiview", "type": "multiview" },
@@ -298,6 +307,7 @@ def _guess_backend(device: str) -> str:
     return _detect_system_backend()
 
 
+@functools.lru_cache(maxsize=None)
 def _ffmpeg_has_decklink() -> bool:
     """Check if the installed ffmpeg was compiled with --enable-decklink."""
     ffmpeg = _find_ffmpeg()
@@ -330,7 +340,7 @@ def _stream_id_for_input(input_cfg: Dict) -> str:
 
 # ────────────────────── FFmpeg Command Builders ──────────────────────
 
-def _build_ffmpeg_cmd(backend: str, device: str, index: int) -> str:
+def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate: int = 30) -> str:
     """Build the ffmpeg exec source command for go2rtc."""
 
     if backend == 'decklink':
@@ -348,7 +358,7 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int) -> str:
         dev_path = device if device.startswith('/dev/') else f"/dev/video{index}"
         return (
             f"exec:ffmpeg -f v4l2 -input_format mjpeg -video_size 1920x1080 "
-            f"-framerate 30 -i \"{dev_path}\" "
+            f"-framerate {framerate} -i \"{dev_path}\" "
             f"-c:v libx264 -preset ultrafast -tune zerolatency "
             f"-b:v 4M -maxrate 4M -bufsize 2M "
             f"-an -f mpegts -"
@@ -358,7 +368,7 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int) -> str:
         # DirectShow (Windows)
         return (
             f"exec:ffmpeg -f dshow -video_size 1920x1080 "
-            f"-framerate 30 -i video=\"{device}\" "
+            f"-framerate {framerate} -i video=\"{device}\" "
             f"-c:v libx264 -preset ultrafast -tune zerolatency "
             f"-b:v 4M -maxrate 4M -bufsize 2M "
             f"-an -f mpegts -"
@@ -369,7 +379,7 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int) -> str:
         # Use VideoToolbox hardware encoder for instant encoding
         return (
             f"exec:ffmpeg -f avfoundation "
-            f"-pixel_format uyvy422 -framerate 30 -i \"{index}:none\" "
+            f"-pixel_format uyvy422 -framerate {framerate} -i \"{index}:none\" "
             f"-c:v h264_videotoolbox -realtime true "
             f"-b:v 4M -maxrate 4M -bufsize 2M "
             f"-an -f mpegts -"
@@ -377,7 +387,7 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int) -> str:
 
     else:
         # Fallback: treat as V4L2
-        return _build_ffmpeg_cmd('v4l2', device, index)
+        return _build_ffmpeg_cmd('v4l2', device, index, framerate)
 
 
 # ────────────────────── Capture Control ──────────────────────
@@ -396,6 +406,7 @@ def start_capture():
     backend = _capture_config.get('backend', 'auto')
     if backend == 'auto':
         backend = _guess_backend(device)
+    framerate = int(_capture_config.get('framerate', 30))
 
     inputs = _capture_config.get('inputs', [])
 
@@ -413,7 +424,7 @@ def start_capture():
 
         stream_id = _stream_id_for_input(input_cfg)
         dev = input_cfg.get('device_path', device)
-        ffmpeg_cmd = _build_ffmpeg_cmd(backend, dev, dev_index)
+        ffmpeg_cmd = _build_ffmpeg_cmd(backend, dev, dev_index, framerate)
 
         add_stream(stream_id, ffmpeg_cmd)
         label = input_cfg.get('label', f'Input {dev_index}')
@@ -431,17 +442,8 @@ start_decklink = start_capture
 
 
 def stop_capture():
-    """Stop all ffmpeg capture processes."""
-    with _lock:
-        for stream_id, proc in _ffmpeg_procs.items():
-            if proc and proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-        _ffmpeg_procs.clear()
-
+    """Stop all capture by shutting down go2rtc (which owns the ffmpeg exec processes)."""
+    stop_stream_server()
     if _capture_config:
         print("  🔌 Video capture stopped", flush=True)
 

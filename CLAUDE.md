@@ -5,7 +5,7 @@
 - **App:** Production AIO — Universal Remote Console for Church Production
 - **Stack:** Electron + vanilla JS frontend, Python backend (PyInstaller-bundled)
 - **Repo:** `augusteye/productionaio` (private)
-- **Current version:** 0.6.6
+- **Current version:** 0.8.6
 - **Package manager:** npm
 - **Entry point:** `main.js`
 

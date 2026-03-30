@@ -15,7 +15,7 @@
  *   WS  /bridge       — church bridge registers here (long-lived)
  *   WS  /operate      — remote operator connects here, gets proxied to a bridge
  *   GET /             — public splash page (no connection details)
- *   GET /dashboard    — admin dashboard (requires ?secret=RELAY_SECRET)
+ *   GET /dashboard    — admin dashboard (requires x-relay-secret header)
  *   GET /join/:code   — join page for operators (shows code + instructions)
  *   GET /api/bridges  — list registered bridges (requires x-relay-secret header)
  *   GET /api/bridge/:persistentId/status — check bridge online status (public)
@@ -166,13 +166,13 @@ app.get('/', (req, res) => {
 
 // ─── Dashboard — requires RELAY_SECRET to access ─────────────────
 app.get('/dashboard', (req, res) => {
-  const auth = req.query.secret || req.headers['x-relay-secret'];
+  const auth = req.headers['x-relay-secret'];
   if (auth !== RELAY_SECRET) {
     return res.status(401).send(`<!DOCTYPE html>
 <html><head><title>Unauthorized</title>
 <style>body{font-family:sans-serif;background:#050508;color:#e0e0e0;display:flex;align-items:center;justify-content:center;height:100vh;}
 .box{text-align:center;}.box h2{color:#ef4444;margin-bottom:8px;}.box p{color:#888;}</style></head>
-<body><div class="box"><h2>Unauthorized</h2><p>Access the dashboard with ?secret=YOUR_RELAY_SECRET</p></div></body></html>`);
+<body><div class="box"><h2>Unauthorized</h2><p>Access the dashboard with the x-relay-secret header</p></div></body></html>`);
   }
 
   const bridgeList = [];
@@ -336,7 +336,7 @@ app.get('/api/join/:code', (req, res) => {
 
 // API: list bridges (requires relay secret)
 app.get('/api/bridges', (req, res) => {
-  const auth = req.headers['x-relay-secret'] || req.query.secret;
+  const auth = req.headers['x-relay-secret'];
   if (auth !== RELAY_SECRET) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
