@@ -143,6 +143,14 @@ def _find_avf_decklink_indices() -> List[int]:
     return [d['index'] for d in devices if 'decklink' in d['name'].lower()]
 
 
+def _is_decklink_avf_index(index: int) -> bool:
+    """Return True if the given AVFoundation device index is a DeckLink SDI input."""
+    try:
+        return int(index) in _find_avf_decklink_indices()
+    except Exception:
+        return False
+
+
 def _list_v4l2_devices() -> List[Dict[str, Any]]:
     """List V4L2 video capture devices on Linux."""
     if platform.system() != 'Linux':
@@ -340,13 +348,35 @@ def _stream_id_for_input(input_cfg: Dict) -> str:
 
 # ────────────────────── FFmpeg Command Builders ──────────────────────
 
-def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate: int = 30) -> str:
-    """Build the ffmpeg exec source command for go2rtc."""
+def _fmt_framerate(framerate) -> str:
+    """Format framerate for ffmpeg — supports decimals (29.97, 59.94) and fractions."""
+    if isinstance(framerate, str):
+        return framerate  # Let user pass "30000/1001" or "29.97" directly
+    try:
+        f = float(framerate)
+        if f == int(f):
+            return str(int(f))
+        return f"{f:.2f}".rstrip('0').rstrip('.')
+    except Exception:
+        return "30"
+
+
+def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> str:
+    """Build the ffmpeg exec source command for go2rtc.
+
+    framerate: int, float, or str. Pass 0 or None to let ffmpeg auto-detect.
+    """
+    fr = _fmt_framerate(framerate) if framerate else None
+    fr_flag = f"-framerate {fr} " if fr else ""
 
     if backend == 'decklink':
-        decklink_name = f"{device}@{index}"
+        # Native Decklink demuxer (requires ffmpeg --enable-decklink).
+        # The device name IS the full listed name, no @index suffix.
+        # Each SDI input on a Duo/Duo2 is its own listed device.
+        fr_decklink = f"-r {fr} " if fr else ""
         return (
-            f"exec:ffmpeg -f decklink -i \"{decklink_name}\" "
+            f"exec:ffmpeg -f decklink -raw_format uyvy422 {fr_decklink}"
+            f"-i \"{device}\" "
             f"-c:v libx264 -preset ultrafast -tune zerolatency "
             f"-b:v 4M -maxrate 4M -bufsize 2M "
             f"-an -f mpegts -"
@@ -358,28 +388,48 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate: int = 30
         dev_path = device if device.startswith('/dev/') else f"/dev/video{index}"
         return (
             f"exec:ffmpeg -f v4l2 -input_format mjpeg -video_size 1920x1080 "
-            f"-framerate {framerate} -i \"{dev_path}\" "
+            f"{fr_flag}-i \"{dev_path}\" "
             f"-c:v libx264 -preset ultrafast -tune zerolatency "
             f"-b:v 4M -maxrate 4M -bufsize 2M "
             f"-an -f mpegts -"
         )
 
     elif backend == 'dshow':
-        # DirectShow (Windows)
+        # DirectShow (Windows). Blackmagic DirectShow filter needs rtbufsize and
+        # uyvy422. Generic webcams (Logitech, etc.) want yuyv422/mjpeg — detect.
+        is_decklink = 'decklink' in device.lower() or 'blackmagic' in device.lower()
+        if is_decklink:
+            return (
+                f"exec:ffmpeg -f dshow -rtbufsize 702000k "
+                f"-pixel_format uyvy422 -video_size 1920x1080 "
+                f"{fr_flag}-i video=\"{device}\" "
+                f"-c:v libx264 -preset ultrafast -tune zerolatency "
+                f"-b:v 4M -maxrate 4M -bufsize 2M "
+                f"-an -f mpegts -"
+            )
         return (
             f"exec:ffmpeg -f dshow -video_size 1920x1080 "
-            f"-framerate {framerate} -i video=\"{device}\" "
+            f"{fr_flag}-i video=\"{device}\" "
             f"-c:v libx264 -preset ultrafast -tune zerolatency "
             f"-b:v 4M -maxrate 4M -bufsize 2M "
             f"-an -f mpegts -"
         )
 
     elif backend == 'avfound':
-        # AVFoundation (macOS) — video_device:audio_device ("none" = no audio)
-        # Use VideoToolbox hardware encoder for instant encoding
+        # AVFoundation (macOS) — video_device:audio_device ("none" = no audio).
+        # Decklink via AVFoundation MUST have framerate matching the SDI signal,
+        # otherwise ffmpeg errors out. Default is 29.97 (NTSC broadcast standard).
+        # uyvy422 is the standard pixel format Blackmagic's AVFoundation driver
+        # exposes for SDI capture. VideoToolbox HW encoder for low-latency encoding.
+        #
+        # Note: _capture_device_name() is the AVF device name — if it looks like a
+        # webcam (FaceTime, Logitech, etc.) we skip the uyvy422 hint so the device
+        # can negotiate its native format (yuyv422 / nv12 / etc.).
+        is_decklink_like = _is_decklink_avf_index(index)
+        pix_fmt_flag = "-pixel_format uyvy422 " if is_decklink_like else ""
         return (
             f"exec:ffmpeg -f avfoundation "
-            f"-pixel_format uyvy422 -framerate {framerate} -i \"{index}:none\" "
+            f"{pix_fmt_flag}{fr_flag}-i \"{index}:none\" "
             f"-c:v h264_videotoolbox -realtime true "
             f"-b:v 4M -maxrate 4M -bufsize 2M "
             f"-an -f mpegts -"
@@ -406,7 +456,8 @@ def start_capture():
     backend = _capture_config.get('backend', 'auto')
     if backend == 'auto':
         backend = _guess_backend(device)
-    framerate = int(_capture_config.get('framerate', 30))
+    # framerate may be int, float (29.97), or str ("29.97"). Keep as-is.
+    framerate = _capture_config.get('framerate', 29.97)
 
     inputs = _capture_config.get('inputs', [])
 

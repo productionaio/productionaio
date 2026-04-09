@@ -147,6 +147,18 @@ function App() {
                         mixer_ip: churchData.mixer_ip || null,
                         mixer_bus: churchData.mixer_bus || null,
                         mixer_show_main: churchData.mixer_show_main || false,
+                        // Send decklink config so remote operators can see SDI feeds
+                        decklink: churchData.decklink?.enabled ? {
+                            enabled: true,
+                            framerate: churchData.decklink.framerate || 29.97,
+                            inputs: (churchData.decklink.inputs || [])
+                                .filter(i => i.active !== false && (i.device_index ?? -1) >= 0)
+                                .map(i => ({
+                                    index: i.index,
+                                    label: i.label,
+                                    type: i.type,
+                                })),
+                        } : null,
                     },
                 }).catch(() => {});
             }, 1000);
@@ -1475,6 +1487,9 @@ function App() {
                     atem_ip: meta.atem_ip || null,
                     atem_id: meta.atem_id || 'atem1',
                     cameras: meta.cameras || [],
+                    decklink: meta.decklink || null,
+                    mixer_ip: meta.mixer_ip || null,
+                    mixer_bus: meta.mixer_bus || null,
                     _remote: true,
                     _relay: true,
                     _bridgeId: result.bridgeId,
@@ -1578,6 +1593,7 @@ function App() {
                     atem_ip: config.atem_ip || null,
                     atem_id: config.atem_id || 'atem1',
                     cameras: config.cameras || [],
+                    decklink: config.decklink || null,
                 };
                 setConnectedChurch(updatedChurch);
 

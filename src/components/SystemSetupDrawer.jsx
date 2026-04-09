@@ -10,6 +10,7 @@ const DEVICE_TYPES = [
 const DEFAULT_DECKLINK = {
     enabled: false,
     device: '',
+    framerate: 29.97,
     inputs: [
         { index: 0, label: 'Input 1', type: 'multiview', active: false, device_index: -1 },
         { index: 1, label: 'Input 2', type: 'program', active: false, device_index: -1 },
@@ -83,13 +84,34 @@ function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove
             </div>
             {expanded && (
                 <div className="device-card-body">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                        <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px' }}>
+                        <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', flex: '0 0 auto' }}>
                             Video Inputs
                         </div>
-                        <button className="btn-secondary btn-small" onClick={scanDevices} disabled={scanning} type="button">
-                            {scanning ? 'Scanning...' : 'Rescan'}
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginLeft: 'auto' }}>
+                            <label style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>FPS</label>
+                            <select
+                                value={formData.decklink?.framerate ?? 29.97}
+                                onChange={(e) => setFormData(prev => ({
+                                    ...prev,
+                                    decklink: { ...prev.decklink, framerate: parseFloat(e.target.value) }
+                                }))}
+                                style={{ padding: '2px 6px', fontSize: '11px', height: '24px' }}
+                                title="Must match your SDI signal framerate — Decklink via AVFoundation is strict"
+                            >
+                                <option value={23.98}>23.98</option>
+                                <option value={24}>24</option>
+                                <option value={25}>25</option>
+                                <option value={29.97}>29.97</option>
+                                <option value={30}>30</option>
+                                <option value={50}>50</option>
+                                <option value={59.94}>59.94</option>
+                                <option value={60}>60</option>
+                            </select>
+                            <button className="btn-secondary btn-small" onClick={scanDevices} disabled={scanning} type="button">
+                                {scanning ? 'Scanning...' : 'Rescan'}
+                            </button>
+                        </div>
                     </div>
 
                     <div className="decklink-inputs">
@@ -155,7 +177,7 @@ function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove
                     <button className="btn-add" onClick={addInput} type="button" style={{ marginTop: '6px' }}>+ Add Input</button>
 
                     <div className="drawer-hint" style={{ marginTop: '6px' }}>
-                        Select a video device for each input. DeckLink SDI, USB capture cards, and webcams all appear in the list.
+                        Select a video device for each input. DeckLink SDI, USB capture cards, and webcams all appear in the list. FPS must match your SDI signal (29.97 is standard NTSC broadcast).
                     </div>
                 </div>
             )}
