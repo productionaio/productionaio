@@ -43,6 +43,9 @@ _args = _parser.parse_args()
 if _args.config_dir:
     os.makedirs(_args.config_dir, exist_ok=True)
     CONFIG_PATH = os.path.join(_args.config_dir, 'config.json')
+    # Expose the writable data dir to other modules (stream_server uses it
+    # for go2rtc binary/config download, which can't live inside the .app).
+    os.environ['PAIO_DATA_DIR'] = _args.config_dir
 else:
     CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')
 

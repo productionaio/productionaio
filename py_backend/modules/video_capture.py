@@ -34,9 +34,29 @@ _lock = threading.Lock()
 _capture_config: Optional[Dict] = None
 
 
+@functools.lru_cache(maxsize=1)
 def _find_ffmpeg() -> Optional[str]:
-    """Locate ffmpeg binary."""
-    return shutil.which('ffmpeg')
+    """Locate ffmpeg binary.
+
+    Packaged macOS apps launch with a minimal PATH (/usr/bin:/bin) that
+    excludes Homebrew, so `shutil.which('ffmpeg')` returns None even when
+    ffmpeg is installed. Check common install locations explicitly.
+    """
+    # 1. PATH (dev mode, or if user has ffmpeg in /usr/local/bin which is in default PATH)
+    found = shutil.which('ffmpeg')
+    if found:
+        return found
+    # 2. Common Mac/Linux install locations
+    candidates = [
+        '/opt/homebrew/bin/ffmpeg',   # Apple Silicon Homebrew
+        '/usr/local/bin/ffmpeg',      # Intel Homebrew
+        '/opt/local/bin/ffmpeg',      # MacPorts
+        '/usr/bin/ffmpeg',            # System (Linux)
+    ]
+    for path in candidates:
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
 
 
 # ────────────────────── Device Detection ──────────────────────
@@ -365,9 +385,14 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> st
     """Build the ffmpeg exec source command for go2rtc.
 
     framerate: int, float, or str. Pass 0 or None to let ffmpeg auto-detect.
+
+    Uses the absolute path to ffmpeg (not a bare 'ffmpeg') because go2rtc
+    spawns this command as a child process and inherits the packaged-app
+    PATH (which on macOS excludes Homebrew dirs).
     """
     fr = _fmt_framerate(framerate) if framerate else None
     fr_flag = f"-framerate {fr} " if fr else ""
+    ffmpeg_bin = _find_ffmpeg() or 'ffmpeg'
 
     if backend == 'decklink':
         # Native Decklink demuxer (requires ffmpeg --enable-decklink).
@@ -375,7 +400,7 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> st
         # Each SDI input on a Duo/Duo2 is its own listed device.
         fr_decklink = f"-r {fr} " if fr else ""
         return (
-            f"exec:ffmpeg -f decklink -raw_format uyvy422 {fr_decklink}"
+            f"exec:{ffmpeg_bin} -f decklink -raw_format uyvy422 {fr_decklink}"
             f"-i \"{device}\" "
             f"-c:v libx264 -preset ultrafast -tune zerolatency "
             f"-b:v 4M -maxrate 4M -bufsize 2M "
@@ -387,7 +412,7 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> st
         # For multi-input cards, each input is a separate /dev/videoN
         dev_path = device if device.startswith('/dev/') else f"/dev/video{index}"
         return (
-            f"exec:ffmpeg -f v4l2 -input_format mjpeg -video_size 1920x1080 "
+            f"exec:{ffmpeg_bin} -f v4l2 -input_format mjpeg -video_size 1920x1080 "
             f"{fr_flag}-i \"{dev_path}\" "
             f"-c:v libx264 -preset ultrafast -tune zerolatency "
             f"-b:v 4M -maxrate 4M -bufsize 2M "
@@ -400,7 +425,7 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> st
         is_decklink = 'decklink' in device.lower() or 'blackmagic' in device.lower()
         if is_decklink:
             return (
-                f"exec:ffmpeg -f dshow -rtbufsize 702000k "
+                f"exec:{ffmpeg_bin} -f dshow -rtbufsize 702000k "
                 f"-pixel_format uyvy422 -video_size 1920x1080 "
                 f"{fr_flag}-i video=\"{device}\" "
                 f"-c:v libx264 -preset ultrafast -tune zerolatency "
@@ -408,7 +433,7 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> st
                 f"-an -f mpegts -"
             )
         return (
-            f"exec:ffmpeg -f dshow -video_size 1920x1080 "
+            f"exec:{ffmpeg_bin} -f dshow -video_size 1920x1080 "
             f"{fr_flag}-i video=\"{device}\" "
             f"-c:v libx264 -preset ultrafast -tune zerolatency "
             f"-b:v 4M -maxrate 4M -bufsize 2M "
@@ -421,14 +446,10 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> st
         # otherwise ffmpeg errors out. Default is 29.97 (NTSC broadcast standard).
         # uyvy422 is the standard pixel format Blackmagic's AVFoundation driver
         # exposes for SDI capture. VideoToolbox HW encoder for low-latency encoding.
-        #
-        # Note: _capture_device_name() is the AVF device name — if it looks like a
-        # webcam (FaceTime, Logitech, etc.) we skip the uyvy422 hint so the device
-        # can negotiate its native format (yuyv422 / nv12 / etc.).
         is_decklink_like = _is_decklink_avf_index(index)
         pix_fmt_flag = "-pixel_format uyvy422 " if is_decklink_like else ""
         return (
-            f"exec:ffmpeg -f avfoundation "
+            f"exec:{ffmpeg_bin} -f avfoundation "
             f"{pix_fmt_flag}{fr_flag}-i \"{index}:none\" "
             f"-c:v h264_videotoolbox -realtime true "
             f"-b:v 4M -maxrate 4M -bufsize 2M "

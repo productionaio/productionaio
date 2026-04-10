@@ -40,9 +40,19 @@ _TURN_CREDENTIAL = os.environ.get('TURN_CREDENTIAL', 'productionaio-turn')
 
 
 def _bin_dir() -> str:
-    """Return the bin/ directory alongside the Python backend."""
-    backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    d = os.path.join(backend_dir, 'bin')
+    """Return a writable directory for go2rtc binary + config.
+
+    In packaged mode (PyInstaller .app bundle) the backend dir lives inside
+    the read-only signed .app, so we can't download go2rtc there. Use
+    PAIO_DATA_DIR (set by main.py from --config-dir) if available, otherwise
+    fall back to the backend directory (dev mode).
+    """
+    data_dir = os.environ.get('PAIO_DATA_DIR')
+    if data_dir:
+        d = os.path.join(data_dir, 'bin')
+    else:
+        backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        d = os.path.join(backend_dir, 'bin')
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -238,7 +248,11 @@ def _start_go2rtc_process(port: int) -> bool:
             print("  ⚠️  go2rtc not available — camera feeds will show placeholders", flush=True)
             return False
 
+        # Augment PATH so go2rtc's child ffmpeg processes can find ffmpeg
+        # on packaged macOS apps (launched with minimal /usr/bin:/bin PATH).
         env = os.environ.copy()
+        extra_paths = ['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin']
+        env['PATH'] = os.pathsep.join(extra_paths + [env.get('PATH', '')])
         config_path = _write_go2rtc_config(port, _streams if _streams else None)
         args = [binary]
         if config_path:

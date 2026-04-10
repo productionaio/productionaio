@@ -1,6 +1,6 @@
 {
   "name": "productionaio",
-  "version": "0.8.8",
+  "version": "0.8.9",
   "description": "Production AIO - Universal Remote Console for Church Production",
   "main": "main.js",
   "repository": {
