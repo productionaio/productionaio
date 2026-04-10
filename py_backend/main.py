@@ -684,6 +684,11 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'LIST_CAPTURE_DEVICES':
         try:
+            # Force a hardware re-scan — AVFoundation only exposes DeckLink
+            # sub-devices when they're receiving a signal, so the cache from
+            # a cold-start scan (before user plugs in SDI) would stay empty.
+            from modules.video_capture import refresh_capture_devices
+            refresh_capture_devices()
             devices = list_capture_devices()
             response["devices"] = devices
             response["message"] = f"Found {len(devices)} capture device(s)"
