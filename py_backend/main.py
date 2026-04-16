@@ -760,39 +760,23 @@ def dispatch_command(cmd_type, data):
         response["message"] = "Bridge status"
 
     elif cmd_type == 'VIDEO_OFFER':
-        # WebRTC signaling proxy: operator sends SDP offer, we forward to go2rtc
+        # WebRTC signaling proxy: operator sends SDP offer, we forward to go2rtc.
+        # go2rtc handles quality negotiation natively via WebRTC codec negotiation —
+        # no server-side re-encoding needed.
         stream_src = data.get('src', 'decklink-multiview')
         sdp_offer = data.get('offer', '')
-        quality = data.get('quality', 'medium')
         if not sdp_offer:
             response = {"status": "error", "message": "No SDP offer provided"}
         else:
             try:
                 from modules.stream_server import GO2RTC_PORT
                 from urllib import request as urlreq
-                # If operator requests low/medium quality, register a re-encoded stream
-                # go2rtc supports ffmpeg filter sources for transcoding
-                if quality == 'low' and stream_src == 'decklink-multiview':
-                    low_src = 'decklink-multiview-low'
-                    low_cmd = f'ffmpeg:{stream_src}#video=h264#width=640#height=360#bitrate=500'
-                    add_stream(low_src, low_cmd)
-                    ensure_streams_registered()
-                    stream_src = low_src
-                elif quality == 'medium' and stream_src == 'decklink-multiview':
-                    med_src = 'decklink-multiview-med'
-                    med_cmd = f'ffmpeg:{stream_src}#video=h264#width=960#height=540#bitrate=1500'
-                    add_stream(med_src, med_cmd)
-                    ensure_streams_registered()
-                    stream_src = med_src
-                # 'high' uses the original stream as-is
-
                 url = f"http://localhost:{GO2RTC_PORT}/api/webrtc?src={stream_src}"
                 req = urlreq.Request(url, data=sdp_offer.encode('utf-8'), method='POST')
                 req.add_header('Content-Type', 'application/sdp')
                 with urlreq.urlopen(req, timeout=10) as resp:
                     answer = resp.read().decode('utf-8')
                 response["answer"] = answer
-                response["quality"] = quality
                 response["message"] = "WebRTC answer generated"
             except Exception as e:
                 response = {"status": "error", "message": f"WebRTC signaling failed: {str(e)}"}
