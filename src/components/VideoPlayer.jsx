@@ -24,10 +24,9 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort, isRemote }) {
         { iceServers: [
             { urls: 'stun:stun.l.google.com:19302' },
             { urls: 'turn:bridge.productionaio.com:3478', username: 'paio', credential: 'productionaio-turn' },
-            { urls: 'turn:bridge.productionaio.com:443?transport=tcp', username: 'paio', credential: 'productionaio-turn' },
         ] },
         { iceServers: [
-            { urls: 'turn:bridge.productionaio.com:443?transport=tcp', username: 'paio', credential: 'productionaio-turn' },
+            { urls: 'turn:bridge.productionaio.com:3478', username: 'paio', credential: 'productionaio-turn' },
         ], iceTransportPolicy: 'relay' },
     ] : [
         { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
@@ -134,6 +133,19 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort, isRemote }) {
 
                 const offer = await pc.createOffer();
                 await pc.setLocalDescription(offer);
+
+                // Wait for all ICE candidates to be gathered before sending offer.
+                // go2rtc /api/webrtc is a one-shot HTTP exchange with no trickle channel.
+                await new Promise((resolve) => {
+                    if (pc.iceGatheringState === 'complete') { resolve(); return; }
+                    const timeout = setTimeout(resolve, 6000);
+                    pc.onicegatheringstatechange = () => {
+                        if (pc.iceGatheringState === 'complete') {
+                            clearTimeout(timeout);
+                            resolve();
+                        }
+                    };
+                });
 
                 let answerSdp;
                 if (isRemote) {
