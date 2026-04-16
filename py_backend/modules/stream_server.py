@@ -151,9 +151,18 @@ def _download_go2rtc() -> Optional[str]:
 
 def _find_go2rtc() -> Optional[str]:
     """Locate the go2rtc binary, downloading if necessary."""
+    binary_name = 'go2rtc.exe' if platform.system() == 'Windows' else 'go2rtc'
+
+    # 0. Check bundled resources path (packaged .app — go2rtc is in extraResources,
+    #    code-signed with the app so macOS Gatekeeper won't block it).
+    resources_path = os.environ.get('PAIO_RESOURCES_PATH')
+    if resources_path:
+        bundled = os.path.join(resources_path, binary_name)
+        if os.path.isfile(bundled) and os.access(bundled, os.X_OK):
+            return bundled
+
     # 1. Check bin/ directory (where auto-download puts it)
     bin_dir = _bin_dir()
-    binary_name = 'go2rtc.exe' if platform.system() == 'Windows' else 'go2rtc'
     bin_path = os.path.join(bin_dir, binary_name)
     if os.path.isfile(bin_path) and os.access(bin_path, os.X_OK):
         return bin_path

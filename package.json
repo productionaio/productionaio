@@ -73,7 +73,21 @@
       "extendInfo": {
         "NSCameraUsageDescription": "Production AIO needs camera access for video capture and monitoring.",
         "NSMicrophoneUsageDescription": "Production AIO needs microphone access for audio monitoring."
-      }
+      },
+      "extraResources": [
+        {
+          "from": "build/bin/go2rtc",
+          "to": "go2rtc"
+        }
+      ]
+    },
+    "win": {
+      "extraResources": [
+        {
+          "from": "build/bin/go2rtc.exe",
+          "to": "go2rtc.exe"
+        }
+      ]
     },
     "dmg": {
       "artifactName": "${productName}-${version}-Mac-${arch}.${ext}"

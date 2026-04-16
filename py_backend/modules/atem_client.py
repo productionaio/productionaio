@@ -290,13 +290,14 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
                         switcher.setTransitionMixRate(me, rate)
                     except Exception:
                         print(f"  ⚠️  ATEM: Could not set rate: {rate_err}")
-            prev_pgm = _read_program_input(switcher, me) if flip_flop else None
             switcher.execAutoME(me)
-            if flip_flop and prev_pgm is not None:
-                switcher.setPreviewInputVideoSource(me, prev_pgm)
-                print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me} rate={rate} (PVW -> {prev_pgm})")
-            else:
-                print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me} rate={rate}")
+            # No flip_flop for AUTO: the ATEM hardware gradually transitions over
+            # N frames. Setting preview immediately after execAutoME caused the
+            # operator to see "program copied to preview" with no visible dissolve
+            # because the preview monitor jumped before the transition completed.
+            # For CUT (instantaneous) flip_flop is fine; for AUTO, let the ATEM
+            # handle program/preview swap on its own schedule.
+            print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me} rate={rate}")
 
         elif command_type == "fade":
             rate = int(data.get("rate", 25))

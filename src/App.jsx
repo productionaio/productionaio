@@ -347,9 +347,9 @@ function App() {
                 next.mes[me].program = meState.preview;
                 next.mes[me].preview = meState.program;
             } else if (cmd === 'auto') {
-                // Auto transition moves preview → program
-                next.mes[me].program = meState.preview;
-                next.mes[me].preview = meState.program;
+                // No optimistic swap for AUTO — the transition is gradual (~25 frames).
+                // Swapping state immediately made it look like an instant cut.
+                // The backend state poll after the command completes will sync UI.
             }
             return next;
         });

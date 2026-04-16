@@ -179,7 +179,7 @@ function startPythonBackend() {
             pythonProcess = spawn(binaryPath, ['--config-dir', configDir], {
                 cwd: pyDistDir,
                 stdio: ['ignore', 'pipe', 'pipe'],
-                env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1' }
+                env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', PAIO_RESOURCES_PATH: process.resourcesPath }
             });
         } catch (spawnError) {
             safeLog(`❌ spawn() failed: ${spawnError.message}`, true);
