@@ -38,8 +38,18 @@
     ptzActive: false,
 
     // Mixer
-    mixerChannels: [],
-    mixerLayer: 0,          // 0-based layer index (0 = ch 1-8, 1 = ch 9-16, etc.)
+    mixerChannels: [],      // array of ch objects {index, name, fader, muted, ...}
+    mixerDcas: [],
+    mixerBuses: [],
+    mixerMain: null,
+    mixerLayer: 0,          // 0-based layer index
+    mixerViewMode: 'foh',   // 'foh' | 'stream'
+    mixerBus: null,         // bus assignment for stream mix (e.g. "01")
+    meterLevels: {},        // { ch1: 0.0–1.0, ch2: ... }
+    meterThrottle: 0,       // last render timestamp for meter throttling
+
+    // ATEM labels
+    atemLabels: {},         // { 1: 'CAM 1', 2: 'LOWER THIRD', ... }
 
     // Scenes
     storedScenes: [],
@@ -567,10 +577,63 @@
   }
 
   function handleEvent(eventType, data) {
-    if (eventType === 'DEVICE_STATUS') {
+    if (eventType === 'PROJECT_CONNECTED') {
+      // Update labels when a project connects (in case operator joined before project)
+      if (data.atem_labels) state.atemLabels = data.atem_labels;
+      if (data.mixer_bus != null) state.mixerBus = String(data.mixer_bus);
+      render();
+    } else if (eventType === 'PROJECT_DISCONNECTED') {
+      render();
+    } else if (eventType === 'DEVICE_STATUS') {
       // Could update telemetry indicators here
     } else if (eventType === 'ATEM_STATE_CHANGE' || eventType === 'atem_state') {
       updateAtemState(data);
+    } else if (eventType === 'MIXER_FADER_CHANGE') {
+      // Real-time fader change from X32 listener
+      if (data.target === 'ch' && data.index != null) {
+        const ch = state.mixerChannels[data.index - 1];
+        if (ch) { ch.fader = data.value; }
+        // Update visible fader if on current layer
+        const layer = MIXER_LAYERS[state.mixerLayer];
+        if (layer && layer.target === 'ch' && data.index >= layer.start && data.index <= layer.end) {
+          const stripIdx = data.index - layer.start;
+          const track = document.querySelectorAll('.mixer-fader-track')[stripIdx];
+          if (track) {
+            const fill = track.querySelector('.mixer-fader-fill');
+            const thumb = track.querySelector('.mixer-fader-thumb');
+            const dbLabel = track.parentElement.querySelector('.mixer-db');
+            const pct = data.value * 100;
+            if (fill) fill.style.height = `${pct}%`;
+            if (thumb) thumb.style.bottom = `${pct}%`;
+            if (dbLabel) dbLabel.textContent = faderToDb(data.value);
+          }
+        }
+      }
+    } else if (eventType === 'MIXER_MUTE_CHANGE') {
+      if (data.target === 'ch' && data.index != null) {
+        const ch = state.mixerChannels[data.index - 1];
+        if (ch) { ch.muted = data.muted; }
+        const layer = MIXER_LAYERS[state.mixerLayer];
+        if (layer && layer.target === 'ch' && data.index >= layer.start && data.index <= layer.end) {
+          const stripIdx = data.index - layer.start;
+          const btns = document.querySelectorAll('.mixer-mute-btn');
+          const btn = btns[stripIdx];
+          if (btn) {
+            btn.className = `mixer-mute-btn ${data.muted ? 'muted' : ''}`;
+            btn.textContent = data.muted ? 'MUTED' : 'MUTE';
+          }
+        }
+      }
+    } else if (eventType === 'MIXER_STATE') {
+      updateMixerState(data);
+    } else if (eventType === 'METER_UPDATE') {
+      // Throttle meter rendering to ~15fps
+      const now = Date.now();
+      if (data.levels) Object.assign(state.meterLevels, data.levels);
+      if (now - state.meterThrottle > 66) {
+        state.meterThrottle = now;
+        renderMeterBars();
+      }
     }
   }
 
@@ -579,6 +642,16 @@
     state.cameras = meta.cameras || [];
     state.selectedCamera = state.cameras.length > 0 ? state.cameras[0].id : null;
     state.atemInputs = meta.atem_inputs || 8;
+
+    // ATEM source labels: { "1": "CAM 1", "2": "LOWER THIRD", ... }
+    if (meta.atem_labels) {
+      state.atemLabels = meta.atem_labels;
+    }
+
+    // Mixer bus for stream/FOH toggle
+    if (meta.mixer_bus != null) {
+      state.mixerBus = String(meta.mixer_bus);
+    }
   }
 
   // ─── Initial State Queries ─────────────────────────────────
@@ -618,12 +691,56 @@
     renderAtemButtons();
   }
 
+  // ─── Mixer Layer Definitions (mirrors MixerControl.jsx) ──────
+  const MIXER_LAYERS = [
+    { label: '1-8',   start: 1,  end: 8,  target: 'ch' },
+    { label: '9-16',  start: 9,  end: 16, target: 'ch' },
+    { label: '17-24', start: 17, end: 24, target: 'ch' },
+    { label: '25-32', start: 25, end: 32, target: 'ch' },
+    { label: 'DCA',   start: 1,  end: 8,  target: 'dca' },
+    { label: 'Bus',   start: 1,  end: 16, target: 'bus' },
+    { label: 'Main',  start: 0,  end: 0,  target: 'main' },
+  ];
+
   function updateMixerState(mixerData) {
     if (!mixerData) return;
+    // Backend returns { channels: {1:{...},2:{...},...}, dcas: {...}, buses: {...}, main: {...} }
     if (mixerData.channels) {
-      state.mixerChannels = mixerData.channels;
-      renderMixerStrips();
+      // Convert object-keyed channels to array indexed by (index-1)
+      const chObj = mixerData.channels;
+      const arr = [];
+      const maxCh = 32;
+      for (let i = 1; i <= maxCh; i++) {
+        const ch = chObj[i] || chObj[String(i)] || {};
+        arr.push({ index: i, name: ch.name || `Ch ${i}`, fader: ch.fader || 0, muted: !!(ch.mute), ...ch });
+      }
+      state.mixerChannels = arr;
     }
+    if (mixerData.dcas) {
+      const obj = mixerData.dcas;
+      const arr = [];
+      for (let i = 1; i <= 8; i++) {
+        const d = obj[i] || obj[String(i)] || {};
+        arr.push({ index: i, name: d.name || `DCA ${i}`, fader: d.fader || 0, muted: !!(d.mute), ...d });
+      }
+      state.mixerDcas = arr;
+    }
+    if (mixerData.buses) {
+      const obj = mixerData.buses;
+      const arr = [];
+      for (let i = 1; i <= 16; i++) {
+        const b = obj[i] || obj[String(i)] || {};
+        arr.push({ index: i, name: b.name || `Bus ${i}`, fader: b.fader || 0, muted: !!(b.mute), ...b });
+      }
+      state.mixerBuses = arr;
+    }
+    if (mixerData.main) {
+      state.mixerMain = { index: 0, name: 'Main L/R', fader: mixerData.main.fader || 0, muted: !!(mixerData.main.mute) };
+    }
+    if (mixerData.mix_bus != null) {
+      state.mixerBus = mixerData.mix_bus;
+    }
+    renderMixerStrips();
   }
 
   // ─── Ping Loop ─────────────────────────────────────────────
@@ -805,24 +922,32 @@
   }
 
   // ─── Mixer Actions ─────────────────────────────────────────
-  function mixerSetFader(index, value) {
-    sendCommand('MIXER_FADER', {
-      target: 'ch',
-      index: index,
-      value: value,
-    });
+  function mixerSetFader(index, value, target) {
+    target = target || 'ch';
+    const cmd = { target, index, value };
+    // Stream view: send as bus send command
+    if (target === 'ch' && state.mixerViewMode === 'stream' && state.mixerBus) {
+      cmd.bus = state.mixerBus;
+    }
+    sendCommand('MIXER_FADER', cmd);
   }
 
-  function mixerToggleMute(index, currentlyMuted) {
-    sendCommand('MIXER_MUTE', {
-      target: 'ch',
-      index: index,
-      muted: !currentlyMuted,
-    });
-    // Update local state
-    const ch = state.mixerChannels.find(c => c.index === index);
+  function mixerToggleMute(index, currentlyMuted, target) {
+    target = target || 'ch';
+    const newMuted = !currentlyMuted;
+    const cmd = { target, index, muted: newMuted };
+    if (target === 'ch' && state.mixerViewMode === 'stream' && state.mixerBus) {
+      cmd.bus = state.mixerBus;
+    }
+    sendCommand('MIXER_MUTE', cmd);
+    // Optimistic local update
+    const arr = target === 'dca' ? state.mixerDcas :
+                target === 'bus' ? state.mixerBuses :
+                state.mixerChannels;
+    const ch = arr.find(c => c.index === index);
     if (ch) {
-      ch.muted = !currentlyMuted;
+      ch.muted = newMuted;
+      ch.mute = newMuted;
       renderMixerStrips();
     }
   }
@@ -837,7 +962,7 @@
   }
 
   // ─── Fader Touch Handler ───────────────────────────────────
-  function setupFader(trackEl, channelIndex) {
+  function setupFader(trackEl, channelIndex, target) {
     let active = false;
     let rect;
 
@@ -865,11 +990,13 @@
       const val = getValue(clientY);
       const fill = trackEl.querySelector('.mixer-fader-fill');
       const thumb = trackEl.querySelector('.mixer-fader-thumb');
-      const dbLabel = trackEl.parentElement.querySelector('.mixer-db');
+      // db label is in the parent strip, not in the fader-meter-row sibling
+      const strip = trackEl.closest('.mixer-strip');
+      const dbLabel = strip ? strip.querySelector('.mixer-db') : null;
       if (fill) fill.style.height = `${val * 100}%`;
       if (thumb) thumb.style.bottom = `${val * 100}%`;
       if (dbLabel) dbLabel.textContent = faderToDb(val);
-      mixerSetFader(channelIndex, val);
+      mixerSetFader(channelIndex, val, target);
     }
 
     function onEnd() {
@@ -1230,11 +1357,13 @@
     body.appendChild(el('div', { className: 'atem-row-label' }, 'Program'));
     const pgmRow = el('div', { className: 'atem-row', id: 'atem-pgm-row' });
     for (let i = 1; i <= state.atemInputs; i++) {
+      const label = state.atemLabels[i] || state.atemLabels[String(i)] || String(i);
       const btn = el('button', {
         className: `atem-btn ${state.atemProgram === i ? 'pgm' : ''}`,
         'data-input': String(i),
+        title: label,
         onClick: () => atemSetProgram(i),
-      }, String(i));
+      }, label);
       pgmRow.appendChild(btn);
     }
     body.appendChild(pgmRow);
@@ -1243,11 +1372,13 @@
     body.appendChild(el('div', { className: 'atem-row-label' }, 'Preview'));
     const pvwRow = el('div', { className: 'atem-row', id: 'atem-pvw-row' });
     for (let i = 1; i <= state.atemInputs; i++) {
+      const label = state.atemLabels[i] || state.atemLabels[String(i)] || String(i);
       const btn = el('button', {
         className: `atem-btn ${state.atemPreview === i ? 'pvw' : ''}`,
         'data-input': String(i),
+        title: label,
         onClick: () => atemSetPreview(i),
-      }, String(i));
+      }, label);
       pvwRow.appendChild(btn);
     }
     body.appendChild(pvwRow);
@@ -1289,11 +1420,17 @@
 
     pgmRow.querySelectorAll('.atem-btn').forEach(btn => {
       const input = parseInt(btn.dataset.input);
+      const label = state.atemLabels[input] || state.atemLabels[String(input)] || String(input);
       btn.className = `atem-btn ${state.atemProgram === input ? 'pgm' : ''}`;
+      btn.textContent = label;
+      btn.title = label;
     });
     pvwRow.querySelectorAll('.atem-btn').forEach(btn => {
       const input = parseInt(btn.dataset.input);
+      const label = state.atemLabels[input] || state.atemLabels[String(input)] || String(input);
       btn.className = `atem-btn ${state.atemPreview === input ? 'pvw' : ''}`;
+      btn.textContent = label;
+      btn.title = label;
     });
   }
 
@@ -1402,6 +1539,46 @@
     return section;
   }
 
+  // ─── Mixer helpers ─────────────────────────────────────────
+  function getMixerStripsForLayer() {
+    const layer = MIXER_LAYERS[state.mixerLayer];
+    if (!layer) return [];
+
+    if (layer.target === 'main') {
+      return [state.mixerMain || { index: 0, name: 'Main L/R', fader: 0, muted: false }];
+    }
+
+    const source = layer.target === 'dca' ? state.mixerDcas :
+                   layer.target === 'bus' ? state.mixerBuses :
+                   state.mixerChannels;
+
+    const strips = [];
+    for (let i = layer.start; i <= layer.end; i++) {
+      // arrays are 0-based, index 1-based
+      const ch = source[i - 1] || { index: i, name: `${layer.target === 'dca' ? 'DCA' : layer.target === 'bus' ? 'Bus' : 'Ch'} ${i}`, fader: 0, muted: false };
+
+      let fader = ch.fader || 0;
+      let muted = !!(ch.muted || ch.mute);
+
+      // Stream view: use bus send levels if mix_bus is assigned
+      if (layer.target === 'ch' && state.mixerViewMode === 'stream' && state.mixerBus) {
+        const busIdx = parseInt(state.mixerBus, 10);
+        const sends = ch.sends || {};
+        const send = sends[busIdx] || sends[String(busIdx)] || {};
+        fader = send.level != null ? send.level : ch.fader || 0;
+        muted = send.on === false;
+      }
+
+      strips.push({ ...ch, fader, muted });
+    }
+    return strips;
+  }
+
+  function getMixerCommandTarget() {
+    const layer = MIXER_LAYERS[state.mixerLayer];
+    return layer ? layer.target : 'ch';
+  }
+
   // ─── Mixer Section ─────────────────────────────────────────
   function renderMixerSection() {
     const collapsed = state.collapsedSections['mixer'];
@@ -1421,43 +1598,57 @@
 
     const body = el('div', { className: 'section-body' });
 
-    // Layer tabs
-    const totalCh = state.mixerChannels.length || 32;
-    const layerCount = Math.ceil(totalCh / 8);
-    if (layerCount > 1) {
-      const tabs = el('div', { className: 'mixer-layer-tabs' });
-      for (let i = 0; i < layerCount; i++) {
-        const start = i * 8 + 1;
-        const end = Math.min((i + 1) * 8, totalCh);
-        tabs.appendChild(el('button', {
-          className: `mixer-layer-tab ${state.mixerLayer === i ? 'active' : ''}`,
+    // Stream/FOH toggle — only show if mix_bus is configured
+    if (state.mixerBus) {
+      const toggleRow = el('div', { className: 'mixer-view-toggle' });
+      ['foh', 'stream'].forEach(mode => {
+        toggleRow.appendChild(el('button', {
+          className: `mixer-view-btn ${state.mixerViewMode === mode ? 'active' : ''}`,
           onClick: () => {
-            state.mixerLayer = i;
+            state.mixerViewMode = mode;
             renderMixerStrips();
+            // Also update toggle active states without full re-render
+            toggleRow.querySelectorAll('.mixer-view-btn').forEach(b => {
+              b.classList.toggle('active', b.dataset.mode === mode);
+            });
           },
-        }, `${start}-${end}`));
-      }
-      body.appendChild(tabs);
+          'data-mode': mode,
+        }, mode === 'foh' ? 'FOH Mix' : 'Stream Mix'));
+      });
+      body.appendChild(toggleRow);
     }
+
+    // Layer tabs
+    const tabs = el('div', { className: 'mixer-layer-tabs' });
+    MIXER_LAYERS.forEach((layer, i) => {
+      tabs.appendChild(el('button', {
+        className: `mixer-layer-tab ${state.mixerLayer === i ? 'active' : ''}`,
+        onClick: () => {
+          state.mixerLayer = i;
+          // Update tab active states
+          tabs.querySelectorAll('.mixer-layer-tab').forEach((t, ti) => {
+            t.classList.toggle('active', ti === i);
+          });
+          renderMixerStrips();
+        },
+      }, layer.label));
+    });
+    body.appendChild(tabs);
 
     // Fader strips
     const strips = el('div', { className: 'mixer-strips', id: 'mixer-strips' });
-    const offset = state.mixerLayer * 8;
-    for (let i = 0; i < 8; i++) {
-      const chIdx = offset + i;
-      const ch = state.mixerChannels[chIdx] || { name: `Ch ${chIdx + 1}`, fader: 0, muted: false, index: chIdx + 1 };
-      strips.appendChild(renderMixerStrip(ch));
-    }
+    getMixerStripsForLayer().forEach(ch => strips.appendChild(renderMixerStrip(ch)));
     body.appendChild(strips);
 
     section.appendChild(body);
 
     // Setup faders after DOM insert
     setTimeout(() => {
+      const target = getMixerCommandTarget();
       document.querySelectorAll('.mixer-fader-track').forEach((track, idx) => {
-        const chIdx = state.mixerLayer * 8 + idx;
-        const ch = state.mixerChannels[chIdx] || { index: chIdx + 1 };
-        setupFader(track, ch.index || chIdx + 1);
+        const strips = getMixerStripsForLayer();
+        const ch = strips[idx] || {};
+        setupFader(track, ch.index != null ? ch.index : idx + 1, target);
       });
     }, 0);
 
@@ -1466,17 +1657,29 @@
 
   function renderMixerStrip(ch) {
     const faderVal = ch.fader || 0;
-    const strip = el('div', { className: 'mixer-strip' },
-      el('div', { className: 'mixer-strip-name' }, ch.name || `Ch ${ch.index}`),
-      el('div', { className: 'mixer-fader-track' },
-        el('div', { className: 'mixer-fader-fill', style: { height: `${faderVal * 100}%` } }),
-        el('div', { className: 'mixer-fader-thumb', style: { bottom: `${faderVal * 100}%` } }),
+    const meterKey = `ch${ch.index}`;
+    const meterVal = state.meterLevels[meterKey] || 0;
+    const strip = el('div', { className: 'mixer-strip', 'data-ch': String(ch.index) },
+      el('div', { className: 'mixer-strip-name', title: ch.name || `Ch ${ch.index}` }, ch.name || `Ch ${ch.index}`),
+      el('div', { className: 'mixer-fader-meter-row' },
+        // Meter bar
+        el('div', { className: 'mixer-meter-track', 'data-meter': meterKey },
+          el('div', {
+            className: `mixer-meter-fill ${meterVal > 0.9 ? 'clip' : meterVal > 0.75 ? 'hot' : ''}`,
+            style: { height: `${meterVal * 100}%` },
+          }),
+        ),
+        // Fader
+        el('div', { className: 'mixer-fader-track' },
+          el('div', { className: 'mixer-fader-fill', style: { height: `${faderVal * 100}%` } }),
+          el('div', { className: 'mixer-fader-thumb', style: { bottom: `${faderVal * 100}%` } }),
+        ),
       ),
       el('div', { className: 'mixer-db' }, faderToDb(faderVal)),
       el('button', {
-        className: `mixer-mute-btn ${ch.muted ? 'muted' : ''}`,
-        onClick: () => mixerToggleMute(ch.index, ch.muted),
-      }, ch.muted ? 'MUTED' : 'MUTE'),
+        className: `mixer-mute-btn ${(ch.muted || ch.mute) ? 'muted' : ''}`,
+        onClick: () => mixerToggleMute(ch.index, !!(ch.muted || ch.mute), getMixerCommandTarget()),
+      }, (ch.muted || ch.mute) ? 'MUTED' : 'MUTE'),
     );
     return strip;
   }
@@ -1485,20 +1688,31 @@
     const container = $('#mixer-strips');
     if (!container) return;
     container.innerHTML = '';
-    const offset = state.mixerLayer * 8;
-    for (let i = 0; i < 8; i++) {
-      const chIdx = offset + i;
-      const ch = state.mixerChannels[chIdx] || { name: `Ch ${chIdx + 1}`, fader: 0, muted: false, index: chIdx + 1 };
-      container.appendChild(renderMixerStrip(ch));
-    }
+    const strips = getMixerStripsForLayer();
+    strips.forEach(ch => container.appendChild(renderMixerStrip(ch)));
+
     // Re-setup faders
     setTimeout(() => {
+      const target = getMixerCommandTarget();
       container.querySelectorAll('.mixer-fader-track').forEach((track, idx) => {
-        const chIdx = state.mixerLayer * 8 + idx;
-        const ch = state.mixerChannels[chIdx] || { index: chIdx + 1 };
-        setupFader(track, ch.index || chIdx + 1);
+        const ch = strips[idx] || {};
+        setupFader(track, ch.index != null ? ch.index : idx + 1, target);
       });
     }, 0);
+  }
+
+  function renderMeterBars() {
+    // Update meter bars in-place without re-rendering strips
+    const layer = MIXER_LAYERS[state.mixerLayer];
+    if (!layer || layer.target !== 'ch') return; // meters only for channel strips
+    for (const [key, val] of Object.entries(state.meterLevels)) {
+      const el = document.querySelector(`[data-meter="${key}"]`);
+      if (!el) continue;
+      const fill = el.querySelector('.mixer-meter-fill');
+      if (!fill) continue;
+      fill.style.height = `${val * 100}%`;
+      fill.className = `mixer-meter-fill ${val > 0.9 ? 'clip' : val > 0.75 ? 'hot' : ''}`;
+    }
   }
 
   // ─── Scene Section ─────────────────────────────────────────

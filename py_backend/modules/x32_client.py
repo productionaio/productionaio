@@ -24,6 +24,19 @@ import random
 # ── ZMQ PUB for real-time events to Electron ──────────────────────
 _zmq_pub = None
 
+# Optional broadcast callback — set by main.py after mixer connects.
+# Signature: callback(event_type: str, data: dict) -> None
+_broadcast_callback = None
+
+def set_broadcast_callback(fn):
+    """Register a callback for broadcasting events to WebSocket operators.
+
+    Called by main.py after mixer connects so that fader/mute/meter events
+    are forwarded to the relay WebSocket in addition to ZMQ.
+    """
+    global _broadcast_callback
+    _broadcast_callback = fn
+
 def _init_zmq_pub():
     """Initialize ZMQ PUB socket on port 5556 for real-time mixer events."""
     global _zmq_pub
@@ -38,11 +51,16 @@ def _init_zmq_pub():
         _zmq_pub = None
 
 def _publish(event_type, data):
-    """Publish event via ZMQ PUB (non-blocking, best-effort)."""
+    """Publish event via ZMQ PUB and optional broadcast callback."""
     if _zmq_pub:
         try:
             msg = json.dumps({"type": event_type, "data": data})
             _zmq_pub.send_string(msg, flags=1)  # NOBLOCK
+        except Exception:
+            pass
+    if _broadcast_callback:
+        try:
+            _broadcast_callback(event_type, data)
         except Exception:
             pass
 
@@ -145,7 +163,11 @@ _mix_bus = None  # e.g. "01" — which bus to track sends for
 
 _keepalive_thread = None
 _listener_thread = None
+_meter_thread = None
 _running = False
+
+# Meter throttle: only broadcast to WebSocket at most every 66ms (~15fps)
+_meter_last_broadcast = 0.0
 
 # Channel state: {1: {'name': 'Ch 01', 'fader': 0.0, 'mute': False, 'sends': {}}, ...}
 _channels = {}
@@ -323,6 +345,40 @@ def _keepalive_loop():
             if not _running:
                 return
             time.sleep(0.1)
+
+
+# ── Meter polling thread ──────────────────────────────────────────
+
+def _meter_loop():
+    """Poll X32 /meters/1 at ~20Hz and broadcast METER_UPDATE events.
+
+    /meters/1 response is a blob: 4-byte int32 count + count*float32 (linear 0–1).
+    The X32 returns per-channel pre-fader input levels for channels 1-32.
+    """
+    global _meter_last_broadcast, _running
+    while _running:
+        try:
+            if _socket and _connected and not _sim:
+                _send_osc('/meters/1')
+            # Sim mode: generate fake meter levels based on fader position
+            elif _sim and _connected and _broadcast_callback:
+                _now = time.time()
+                if _now - _meter_last_broadcast >= 0.066:
+                    _meter_last_broadcast = _now
+                    with _lock:
+                        levels = {
+                            f'ch{i}': round(_channels[i]['fader'] * (0.3 + 0.7 * abs(
+                                0.5 * (1 + 0.3 * ((_now * (i + 1)) % 1.0 - 0.5))
+                            )), 3)
+                            for i in range(1, 33)
+                        }
+                    try:
+                        _broadcast_callback('METER_UPDATE', {'levels': levels})
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        time.sleep(0.05)  # 20Hz poll rate
 
 
 # ── Listener thread ───────────────────────────────────────────────
@@ -568,6 +624,27 @@ def _handle_osc_update(address, args):
                 'target': 'main', 'index': 0, 'muted': _main['mute']
             })
 
+        # Meter bundle: /meters/1 response (pre-fader channel meters, blob)
+        elif address == '/meters/1' and args and isinstance(args[0], (bytes, bytearray)):
+            blob = args[0]
+            if len(blob) >= 4:
+                count = struct.unpack_from('>i', blob, 0)[0]
+                count = min(count, 32, (len(blob) - 4) // 4)
+                levels = {}
+                for i in range(count):
+                    # X32 meters are 0–1 linear level floats
+                    val = struct.unpack_from('>f', blob, 4 + i * 4)[0]
+                    levels[f'ch{i + 1}'] = round(max(0.0, min(1.0, val)), 3)
+                if levels and _broadcast_callback:
+                    global _meter_last_broadcast
+                    now = time.time()
+                    if now - _meter_last_broadcast >= 0.066:  # ~15fps max to relay
+                        _meter_last_broadcast = now
+                        try:
+                            _broadcast_callback('METER_UPDATE', {'levels': levels})
+                        except Exception:
+                            pass
+
 
 # ── Initial sync ──────────────────────────────────────────────────
 
@@ -647,7 +724,7 @@ def connect_x32(ip, port=10023, mix_bus=None, source_ip=None):
         dict with full state snapshot
     """
     global _socket, _ip, _port, _connected, _sim, _running, _mix_bus
-    global _keepalive_thread, _listener_thread
+    global _keepalive_thread, _listener_thread, _meter_thread
 
     # Disconnect if already connected
     if _connected:
@@ -661,10 +738,14 @@ def connect_x32(ip, port=10023, mix_bus=None, source_ip=None):
         _init_zmq_pub()
         _init_simulator()
         _connected = True
+        _running = True
         _ip = ip
         print(f"🎛️  X32 Simulator connected (mix_bus={mix_bus})", flush=True)
         state = get_state()
         _publish('MIXER_STATE', state)
+        # Start meter thread for sim mode (generates fake meters)
+        _meter_thread = threading.Thread(target=_meter_loop, daemon=True, name='x32-meters')
+        _meter_thread.start()
         return state
 
     # Real hardware
@@ -706,6 +787,10 @@ def connect_x32(ip, port=10023, mix_bus=None, source_ip=None):
         # Start listener thread
         _listener_thread = threading.Thread(target=_listener_loop, daemon=True, name='x32-listener')
         _listener_thread.start()
+
+        # Start meter polling thread
+        _meter_thread = threading.Thread(target=_meter_loop, daemon=True, name='x32-meters')
+        _meter_thread.start()
 
         # Run initial sync in background (populates state cache)
         sync_thread = threading.Thread(target=_initial_sync, daemon=True, name='x32-sync')

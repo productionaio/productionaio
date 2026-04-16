@@ -384,6 +384,43 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
         return False
 
 
+def get_atem_labels(atem_id: str, input_count: int = 8) -> Dict[str, str]:
+    """Return a dict of input number -> label for the given ATEM.
+
+    For real PyATEMMax hardware, reads inputProperties labels.
+    Falls back to numeric labels if not available or in sim mode.
+    """
+    if atem_id not in _atem_clients:
+        return {}
+
+    switcher = _atem_clients[atem_id]
+    labels: Dict[str, str] = {}
+
+    if isinstance(switcher, AtemSimulator):
+        # Simulator: return placeholder labels
+        for i in range(1, input_count + 1):
+            labels[str(i)] = f'Input {i}'
+        return labels
+
+    # Real hardware: attempt to read inputProperties
+    try:
+        for i in range(1, input_count + 1):
+            try:
+                prop = switcher.inputProperties[i]
+                name = getattr(prop, 'longName', None) or getattr(prop, 'shortName', None)
+                if name:
+                    labels[str(i)] = str(name).strip()
+                else:
+                    labels[str(i)] = f'Input {i}'
+            except (IndexError, AttributeError, KeyError):
+                labels[str(i)] = f'Input {i}'
+    except Exception:
+        for i in range(1, input_count + 1):
+            labels[str(i)] = f'Input {i}'
+
+    return labels
+
+
 def get_status() -> Dict[str, Any]:
     """Return connection status for all ATEMs."""
     statuses = {}

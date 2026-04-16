@@ -529,9 +529,22 @@ bridgeWss.on('connection', (ws, req) => {
     }
 
     if (msg.type === 'event') {
-      for (const opId of bridge.operators) {
-        const op = operators.get(opId);
-        if (op && op.ws.readyState === WebSocket.OPEN) op.ws.send(JSON.stringify(msg));
+      // Throttle meter events at the relay to ~10fps per bridge to protect operators
+      // on slow connections. Other events pass through immediately.
+      if (msg.event === 'METER_UPDATE') {
+        const now = Date.now();
+        if (!bridge.lastMeterForward || now - bridge.lastMeterForward >= 100) {
+          bridge.lastMeterForward = now;
+          for (const opId of bridge.operators) {
+            const op = operators.get(opId);
+            if (op && op.ws.readyState === WebSocket.OPEN) op.ws.send(JSON.stringify(msg));
+          }
+        }
+      } else {
+        for (const opId of bridge.operators) {
+          const op = operators.get(opId);
+          if (op && op.ws.readyState === WebSocket.OPEN) op.ws.send(JSON.stringify(msg));
+        }
       }
       return;
     }

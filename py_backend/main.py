@@ -98,13 +98,13 @@ except ImportError as e:
 
 try:
     from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status
-    from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status
+    from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status, get_atem_labels
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.stream_server import start_stream_server, stop_stream_server, add_stream, ensure_streams_registered, is_running as stream_server_running
     from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
     from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
-    from modules.x32_client import connect_x32, disconnect_x32, set_fader as x32_set_fader, set_mute as x32_set_mute, get_state as x32_get_state, get_status as x32_get_status
+    from modules.x32_client import connect_x32, disconnect_x32, set_fader as x32_set_fader, set_mute as x32_set_mute, get_state as x32_get_state, get_status as x32_get_status, set_broadcast_callback as x32_set_broadcast_callback
     from modules.stream_output import start_stream as stream_start, stop_stream as stream_stop, stop_all as stream_stop_all, get_status as stream_get_status
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
@@ -272,6 +272,13 @@ def dispatch_command(cmd_type, data):
         if mixer_state:
             response["mixer"] = mixer_state
 
+        # Register broadcast callback so x32 events reach WebSocket operators
+        if mixer_connected:
+            try:
+                x32_set_broadcast_callback(broadcast_event)
+            except Exception as e:
+                print(f"  ⚠️ Could not set x32 broadcast callback: {e}", flush=True)
+
         # Update API state cache
         update_state("connected", True)
         update_state("church_name", church_name)
@@ -305,6 +312,37 @@ def dispatch_command(cmd_type, data):
         except Exception:
             pass
 
+        # Gather ATEM labels and mixer channel names for relay metadata
+        atem_labels = {}
+        if atem_success:
+            try:
+                atem_inputs = data.get('atem_inputs', 8)
+                atem_labels = get_atem_labels(atem_id, int(atem_inputs))
+            except Exception:
+                pass
+
+        channel_names = {}
+        if mixer_state and mixer_state.get('channels'):
+            for idx, ch in mixer_state['channels'].items():
+                if ch.get('name'):
+                    channel_names[str(idx)] = ch['name']
+
+        # Push updated metadata to relay so operators see labels on join/reconnect
+        try:
+            relay_meta = {
+                'mixer_type': 'x32' if mixer_connected else None,
+                'mixer_ip': mixer_ip,
+                'mixer_bus': mix_bus,
+                'cameras': visca_successes,
+                'atem_ip': atem_ip,
+                'atem_inputs': data.get('atem_inputs', 8),
+                'atem_labels': atem_labels,
+                'channel_names': channel_names,
+            }
+            update_relay_metadata(relay_meta)
+        except Exception:
+            pass
+
         # Broadcast project change to all connected operators + local UI
         broadcast_event("PROJECT_CONNECTED", {
             "name": church_name,
@@ -314,6 +352,9 @@ def dispatch_command(cmd_type, data):
             "atem_id": atem_id,
             "mixer_connected": mixer_connected,
             "mixer_ip": mixer_ip,
+            "atem_labels": atem_labels,
+            "channel_names": channel_names,
+            "mixer_bus": mix_bus,
         })
 
     elif cmd_type == 'ATEM_COMMAND':

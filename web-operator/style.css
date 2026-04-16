@@ -339,13 +339,19 @@ html, body {
   border-radius: var(--radius-sm);
   background: var(--surface-deep);
   color: var(--text);
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 4px;
+  text-align: center;
+  line-height: 1.2;
 }
 
 .atem-btn:active {
@@ -711,6 +717,70 @@ html, body {
   background: var(--error);
   border-color: var(--error);
   color: #fff;
+}
+
+/* ─── Mixer: meter + fader side-by-side ──────────────────── */
+
+.mixer-fader-meter-row {
+  display: flex;
+  gap: 3px;
+  align-items: flex-end;
+}
+
+/* Meter track — sits next to the fader */
+.mixer-meter-track {
+  width: 4px;
+  height: 100px;
+  background: var(--border-dark);
+  border-radius: 2px;
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.mixer-meter-fill {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: var(--success);
+  border-radius: 2px;
+  transition: height 0.05s linear;
+}
+
+.mixer-meter-fill.hot {
+  background: var(--warning);
+}
+
+.mixer-meter-fill.clip {
+  background: var(--error);
+}
+
+/* ─── Mixer: Stream/FOH toggle ───────────────────────────── */
+
+.mixer-view-toggle {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.mixer-view-btn {
+  flex: 1;
+  height: 30px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  background: var(--surface-deep);
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  letter-spacing: 0.4px;
+}
+
+.mixer-view-btn.active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 /* ─── Scenes ─────────────────────────────────────────────────── */
