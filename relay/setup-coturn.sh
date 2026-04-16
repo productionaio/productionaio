@@ -42,8 +42,7 @@ cat > /etc/turnserver.conf << EOF
 listening-port=3478
 tls-listening-port=5349
 
-# Also listen on 443/tcp for restrictive firewalls
-alt-listening-port=443
+# NOTE: Do NOT use alt-listening-port=443 — nginx owns 443 on this VPS.
 
 # External IP (Hetzner VPS)
 external-ip=$VPS_IP
@@ -70,10 +69,7 @@ fingerprint
 min-port=49152
 max-port=65535
 
-# Max bandwidth per session (500 Kbps = reasonable for video relay)
-max-bps=500000
-
-# Total quota
+# Total quota per server
 total-quota=100
 EOF
 echo "    ✓ turnserver.conf written"

@@ -205,9 +205,6 @@ def _write_go2rtc_config(port: int, streams: Optional[Dict[str, str]] = None) ->
             '    - urls: ["turn:bridge.productionaio.com:3478"]',
             f'      username: {_TURN_USERNAME}',
             f'      credential: {_TURN_CREDENTIAL}',
-            '    - urls: ["turn:bridge.productionaio.com:443?transport=tcp"]',
-            f'      username: {_TURN_USERNAME}',
-            f'      credential: {_TURN_CREDENTIAL}',
         ]
 
         # Add pre-configured streams

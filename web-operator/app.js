@@ -264,16 +264,11 @@
     high:   { maxBitrate: 4000000, label: 'High (4M)',    width: 1920, height: 1080 },
   };
 
-  // ICE servers: STUN first, TURN fallback for symmetric NAT
-  // TURN server can be self-hosted via coturn on bridge.productionaio.com
-  // or configured via the relay's bridge metadata.
+  // ICE servers: STUN first, TURN fallback for symmetric NAT.
+  // TURN runs on bridge.productionaio.com:3478 (UDP) via coturn.
+  // Port 443 TCP is NOT used for TURN — nginx owns 443 on the VPS.
   const TURN_SERVER = {
     urls: 'turn:bridge.productionaio.com:3478',
-    username: 'paio',
-    credential: 'productionaio-turn',
-  };
-  const TURN_TCP = {
-    urls: 'turn:bridge.productionaio.com:443?transport=tcp',
     username: 'paio',
     credential: 'productionaio-turn',
   };
@@ -292,13 +287,12 @@
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
         TURN_SERVER,
-        TURN_TCP,
       ],
       iceTransportPolicy: 'all',
     },
-    // Attempt 3: TURN-only over TCP (force relay — guaranteed to work, higher latency)
+    // Attempt 3: TURN-only UDP (force relay — guaranteed to work if coturn is running)
     {
-      iceServers: [TURN_TCP],
+      iceServers: [TURN_SERVER],
       iceTransportPolicy: 'relay',
     },
   ];
