@@ -369,10 +369,24 @@
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
+      // Wait for ICE gathering to complete so the SDP includes all candidates
+      // (host, srflx from STUN, relay from TURN). Without this, offer.sdp has
+      // zero a=candidate lines — go2rtc gets no remote address and can't send RTP.
+      await new Promise((resolve) => {
+        if (pc.iceGatheringState === 'complete') { resolve(); return; }
+        const timeout = setTimeout(resolve, 6000); // 6s max — proceed with whatever we have
+        pc.onicegatheringstatechange = () => {
+          if (pc.iceGatheringState === 'complete') {
+            clearTimeout(timeout);
+            resolve();
+          }
+        };
+      });
+
       // Send SDP offer through relay → bridge → go2rtc
       const resp = await sendCommandWithResponse('VIDEO_OFFER', {
         src: src,
-        offer: offer.sdp,
+        offer: pc.localDescription.sdp,  // full SDP with all gathered ICE candidates
         quality: state.videoQuality,
         maxBitrate: quality.maxBitrate,
       });
