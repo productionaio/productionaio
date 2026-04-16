@@ -249,6 +249,7 @@ def dispatch_command(cmd_type, data):
         mixer_ip = (data.get('mixer_ip') or '').strip()
         mixer_connected = False
         mixer_state = None
+        mix_bus = None
         if _is_valid_ip(mixer_ip):
             try:
                 mix_bus = data.get('mixer_bus') or None
