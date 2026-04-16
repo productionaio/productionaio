@@ -6,6 +6,16 @@ const zmq = require('zeromq');
 
 const WebSocket = require('ws');
 
+// Augment PATH on macOS packaged builds. The .app bundle does not inherit the
+// user's shell PATH, so Homebrew-installed binaries (ffmpeg, go2rtc) are
+// invisible to shutil.which() and any exec() calls in child processes.
+// Prepending here covers every spawn() in this process and all children.
+if (process.platform === 'darwin') {
+  const extraPaths = ['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin'];
+  const existing = process.env.PATH || '';
+  process.env.PATH = [...extraPaths, existing].join(':');
+}
+
 let pythonProcess = null;
 let mainWindow = null;
 let zmqSocket = null;
