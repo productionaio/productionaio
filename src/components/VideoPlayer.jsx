@@ -9,6 +9,7 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort, isRemote }) {
     const retryCountRef = React.useRef(0);
     const iceAttemptRef = React.useRef(0);
     const connectWebRTCRef = React.useRef(null);
+    const cleanupDirectRef = React.useRef(null); // cleanup fn for connectDirect listeners
 
     const port = go2rtcPort || 1984;
     const MAX_RETRY_DELAY = 30000; // Cap at 30s
@@ -52,6 +53,10 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort, isRemote }) {
             if (video.srcObject) {
                 video.srcObject.getTracks().forEach(track => track.stop());
                 video.srcObject = null;
+            }
+            if (cleanupDirectRef.current) {
+                cleanupDirectRef.current();
+                cleanupDirectRef.current = null;
             }
         };
 
@@ -203,19 +208,26 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort, isRemote }) {
 
         const connectDirect = (url) => {
             // Direct HTTP/HTTPS video stream (HLS, DASH)
-            video.src = url;
-            video.addEventListener('loadedmetadata', () => {
+            const onLoad = () => {
                 if (mountedRef.current) {
                     setIsConnected(true);
                     setConnectionStatus('connected');
                 }
-            });
-            video.addEventListener('error', () => {
+            };
+            const onError = () => {
                 if (mountedRef.current) {
                     setError('Failed to load video stream');
                     setConnectionStatus('failed');
                 }
-            });
+            };
+            video.src = url;
+            video.addEventListener('loadedmetadata', onLoad);
+            video.addEventListener('error', onError);
+            cleanupDirectRef.current = () => {
+                video.removeEventListener('loadedmetadata', onLoad);
+                video.removeEventListener('error', onError);
+                video.src = '';
+            };
         };
 
         // Store ref for manual retry

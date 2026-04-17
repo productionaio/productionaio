@@ -38,6 +38,39 @@ _streams: Dict[str, str] = {}  # stream_name → source_url
 _TURN_USERNAME = os.environ.get('TURN_USERNAME', 'paio')
 _TURN_CREDENTIAL = os.environ.get('TURN_CREDENTIAL', 'productionaio-turn')
 
+# Crash monitor
+_monitor_thread: Optional[threading.Thread] = None
+_monitor_stop = threading.Event()
+_restart_count = 0
+_MAX_RESTARTS = 3
+_RESTART_BACKOFF_S = 10
+
+
+def _monitor_go2rtc() -> None:
+    """Background thread: detect unexpected go2rtc exits and restart up to _MAX_RESTARTS times."""
+    global _restart_count
+    _restart_count = 0
+    while not _monitor_stop.wait(timeout=5):
+        with _lock:
+            proc = _process
+        if proc is None:
+            return  # stop_stream_server() was called
+        if proc.poll() is None:
+            continue  # still running
+        # Unexpected exit
+        exit_code = proc.returncode
+        if _restart_count >= _MAX_RESTARTS:
+            print(f"  ❌ go2rtc crashed (exit {exit_code}) — max restarts ({_MAX_RESTARTS}) reached, "
+                  f"camera feeds will be offline", flush=True)
+            return
+        _restart_count += 1
+        print(f"  ⚠️  go2rtc crashed (exit {exit_code}) — "
+              f"restart {_restart_count}/{_MAX_RESTARTS} in {_RESTART_BACKOFF_S}s...", flush=True)
+        if _monitor_stop.wait(timeout=_RESTART_BACKOFF_S):
+            return  # stop requested during backoff
+        print(f"  🔄 Restarting go2rtc...", flush=True)
+        _start_go2rtc_process(GO2RTC_PORT)
+
 
 def _bin_dir() -> str:
     """Return a writable directory for go2rtc binary + config.
@@ -309,6 +342,15 @@ def _start_go2rtc_process(port: int) -> bool:
         # Log what go2rtc actually has
         _log_registered_streams()
 
+        # Start crash monitor (only if not already running)
+        global _monitor_thread
+        if _monitor_thread is None or not _monitor_thread.is_alive():
+            _monitor_stop.clear()
+            _monitor_thread = threading.Thread(
+                target=_monitor_go2rtc, daemon=True, name='go2rtc-monitor'
+            )
+            _monitor_thread.start()
+
         return True
 
 
@@ -320,6 +362,8 @@ def start_stream_server(port: int = GO2RTC_PORT) -> bool:
 def stop_stream_server():
     """Stop go2rtc subprocess."""
     global _process
+    # Signal monitor to stop before terminating the process
+    _monitor_stop.set()
     with _lock:
         if _process and _process.poll() is None:
             _process.terminate()

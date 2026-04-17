@@ -93,12 +93,24 @@ function loadRegistry() {
   }
 }
 
+// Async registry write with a "pending" flag to coalesce rapid saves and
+// avoid blocking the event loop with synchronous I/O.
+let _saveRegistryPending = false;
+let _saveRegistryDirty = false;
+
 function saveRegistry() {
-  try {
-    fs.writeFileSync(REGISTRY_PATH, JSON.stringify(bridgeRegistry, null, 2));
-  } catch (e) {
-    console.error('  Registry: failed to save:', e.message);
+  if (_saveRegistryPending) {
+    _saveRegistryDirty = true;  // Flush again when current write completes
+    return;
   }
+  _saveRegistryPending = true;
+  _saveRegistryDirty = false;
+  const data = JSON.stringify(bridgeRegistry, null, 2);
+  fs.writeFile(REGISTRY_PATH, data, 'utf8', (err) => {
+    _saveRegistryPending = false;
+    if (err) console.error('  Registry: failed to save:', err.message);
+    if (_saveRegistryDirty) saveRegistry();  // Flush coalesced writes
+  });
 }
 
 loadRegistry();

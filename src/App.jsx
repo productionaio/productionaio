@@ -731,6 +731,16 @@ function App() {
         }
     };
 
+    // Clear animation timers on unmount to prevent PTZ commands firing after teardown
+    React.useEffect(() => {
+        return () => {
+            appMountedRef.current = false;
+            animPlaybackTimers.current.forEach(t => clearTimeout(t));
+            animPlaybackTimers.current = [];
+            animLoopActive.current = null;
+        };
+    }, []);
+
     // Listen for device status updates and menu actions
     React.useEffect(() => {
         const handleDeviceStatusAll = (event, devices) => {
