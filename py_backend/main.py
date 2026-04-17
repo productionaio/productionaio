@@ -49,6 +49,17 @@ if _args.config_dir:
 else:
     CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')
 
+# App version — read from package.json (one directory up from py_backend/)
+def _read_app_version() -> str:
+    try:
+        pkg_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'package.json')
+        with open(pkg_path, 'r') as _f:
+            return json.load(_f).get('version', 'unknown')
+    except Exception:
+        return 'unknown'
+
+APP_VERSION = _read_app_version()
+
 # Thread-safe config access
 _config_lock = threading.Lock()
 
@@ -505,7 +516,7 @@ def dispatch_command(cmd_type, data):
                 response = {"status": "error", "message": f"Profile '{profile_name}' not found"}
             else:
                 export_data = {
-                    "paio_version": "0.6.8",
+                    "paio_version": APP_VERSION,
                     "export_date": datetime.datetime.now().isoformat(),
                     "project": profile
                 }
@@ -788,6 +799,8 @@ def dispatch_command(cmd_type, data):
     elif cmd_type == 'PING_DEVICES':
         import subprocess
         devices = {}
+        _is_win = os.name == 'nt'
+        _ping_cmd = (lambda ip: ['ping', '-n', '1', '-w', '1000', ip]) if _is_win else (lambda ip: ['ping', '-c', '1', '-W', '1', ip])
 
         # Ping ATEM
         atem_ip = data.get('atem_ip', '')
@@ -795,8 +808,8 @@ def dispatch_command(cmd_type, data):
             try:
                 start = time.time()
                 result = subprocess.run(
-                    ['ping', '-c', '1', '-W', '1', atem_ip],
-                    capture_output=True, timeout=2
+                    _ping_cmd(atem_ip),
+                    capture_output=True, timeout=3
                 )
                 latency = round((time.time() - start) * 1000)
                 devices['atem'] = {'ip': atem_ip, 'latency_ms': latency, 'reachable': result.returncode == 0}
@@ -811,8 +824,8 @@ def dispatch_command(cmd_type, data):
                 try:
                     start = time.time()
                     result = subprocess.run(
-                        ['ping', '-c', '1', '-W', '1', cam_ip],
-                        capture_output=True, timeout=2
+                        _ping_cmd(cam_ip),
+                        capture_output=True, timeout=3
                     )
                     latency = round((time.time() - start) * 1000)
                     devices[cam_id] = {'ip': cam_ip, 'latency_ms': latency, 'reachable': result.returncode == 0}

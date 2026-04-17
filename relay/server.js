@@ -751,15 +751,18 @@ setInterval(() => {
           registryDirty = true;
         }
       }
-      // Notify operators
+      // Notify operators and remove them from the operators map
       for (const opId of bridge.operators) {
         const op = operators.get(opId);
-        if (op && op.ws.readyState === WebSocket.OPEN) {
-          op.ws.send(JSON.stringify({
-            type: 'bridge_disconnected',
-            message: 'Bridge timed out',
-            persistentId: bridge.persistentId || null,
-          }));
+        if (op) {
+          if (op.ws.readyState === WebSocket.OPEN) {
+            op.ws.send(JSON.stringify({
+              type: 'bridge_disconnected',
+              message: 'Bridge timed out',
+              persistentId: bridge.persistentId || null,
+            }));
+          }
+          operators.delete(opId);
         }
       }
       bridge.ws.close();

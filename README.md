@@ -16,7 +16,7 @@ Grab the latest beta from [Releases](https://github.com/augusteye/productionaio/
 Production AIO has two roles:
 
 - **Client** — Runs at the venue, connected to hardware (ATEM switcher, PTZ cameras). Controls everything locally and hosts a relay bridge so remote operators can join.
-- **Operator** — Connects remotely via a 6-digit join code. Gets the same control surface as the client — audio knobs, ATEM switching, PTZ joystick.
+- **Operator** — Connects remotely via an 8-character join code (e.g. `XXXX-YYYY`). Gets the same control surface as the client — audio knobs, ATEM switching, PTZ joystick.
 
 The client's Python backend talks to hardware over the local network (OSC, MIDI/TCP, VISCA, ATEM protocol). The Electron UI communicates with the backend over ZeroMQ. For remote operation, a WebSocket relay server bridges the operator to the client's backend.
 
@@ -41,13 +41,11 @@ Click **Demo Mode** in the setup wizard to explore without hardware.
 
 ## Features
 
-### Audio Mixer Control (Deprecated)
-- **Allen & Heath SQ-5/6/7** — MIDI-over-TCP on port 51325. Fader level, mute, 48 input channels, live meter arcs.
-- **Behringer X32/M32** — OSC on port 10023. Fader level, channel names, real-time meters.
-- **Yamaha QL/CL/TF** — OSC on port 49280.
-- Rotary knob UI with drag, scroll wheel, dB readout, and color-coded meter rings.
-- 8-knob pages with prev/next for large channel counts.
-- Channel configurer with auto-discovery and sync.
+### Audio Mixer Control
+- **Behringer X32/M32** — OSC on port 10023. Fader level, mute, channel names, real-time meters.
+- 32-channel fader strips with DCA, Bus, and Main L/R layers.
+- Stream/FOH mix view toggle (when a mix bus is configured).
+- Live VU meter bars per channel.
 
 ### ATEM Video Switcher
 - Program/preview input selection with source labels.
@@ -70,7 +68,7 @@ Click **Demo Mode** in the setup wizard to explore without hardware.
 - Tally borders (red = program, green = preview).
 
 ### Remote Operation
-- Client registers with relay server and gets a 6-digit join code.
+- Client registers with relay server and gets an 8-character join code.
 - Operator enters the join code to connect — no IP addresses, no port forwarding.
 - Full control surface over WebSocket relay with sub-second latency.
 
@@ -102,6 +100,7 @@ Click **Demo Mode** in the setup wizard to explore without hardware.
 | `Shift + 1-8` | Set ATEM program input |
 | `Space` | CUT transition |
 | `Enter` | AUTO transition |
+| `F` | Fade to Black |
 | `Arrow Keys` | PTZ camera control |
 | `Cmd/Ctrl + K` | Open connection drawer |
 | `Cmd/Ctrl + D` | Disconnect |
@@ -126,21 +125,25 @@ productionaio/
 ├── src/
 │   ├── index.html                   # HTML entry point
 │   ├── constants.js                 # PAIO constants (roles, views, ports, timing)
-│   ├── App.jsx                      # Main app + AudioKnob component
+│   ├── App.jsx                      # Main app component
 │   ├── vendor/                      # Bundled React, ReactDOM, Babel
 │   ├── components/
 │   │   ├── ATEMControl.jsx          # ATEM switcher panel + T-bar
-│   │   ├── AudioMeter.jsx           # Audio level meter
 │   │   ├── DashboardScreen.jsx      # Profile dashboard + relay status
-│   │   ├── MixerConfigurer.jsx      # Channel config drawer
+│   │   ├── GamepadController.jsx    # Gamepad/joystick input
+│   │   ├── HomeScreen.jsx           # Home / role select
+│   │   ├── MixerControl.jsx         # X32/M32 fader strips + meters
 │   │   ├── NetworkSelector.jsx      # NIC picker
+│   │   ├── PTZAnimationPresets.jsx  # PTZ animation recording + loop/bounce
 │   │   ├── PTZJoystick.jsx          # Joystick with proportional speed
-│   │   ├── PTZPresets.jsx           # 6-preset store/recall
+│   │   ├── PTZPresets.jsx           # Preset store/recall
 │   │   ├── SceneRecall.jsx          # 8-scene store/recall
 │   │   ├── SetupWizard.jsx          # First-run setup wizard
+│   │   ├── StreamOutputPanel.jsx    # Stream output management
 │   │   ├── SystemSetupDrawer.jsx    # Profiles + DeckLink config + Demo Mode
 │   │   ├── Toast.jsx                # Toast notification system
-│   │   └── VideoPlayer.jsx          # WebRTC/HLS video (go2rtc signaling)
+│   │   ├── VideoPlayer.jsx          # WebRTC/HLS video (go2rtc signaling)
+│   │   └── WorkspaceSettings.jsx    # Per-project settings drawer
 │   └── styles/
 │       └── main.css                 # Full app styling (dark theme)
 ├── py_backend/
@@ -150,16 +153,20 @@ productionaio/
 │   └── modules/
 │       ├── api_server.py            # REST API + SSE on :8080
 │       ├── atem_client.py           # Blackmagic ATEM control (PyATEMMax)
-│       ├── decklink_capture.py      # DeckLink SDI capture (ffmpeg + go2rtc)
-│       ├── osc_client.py            # Behringer/Yamaha mixer (OSC/UDP)
-│       ├── osc_server.py            # OSC meter receiver
-│       ├── sq_client.py             # Allen & Heath SQ (MIDI/TCP)
+│       ├── network_scanner.py       # LAN device discovery
+│       ├── stream_output.py         # Stream output (RTMP/SRT)
 │       ├── stream_server.py         # go2rtc subprocess + auto-download
+│       ├── video_capture.py         # DeckLink SDI capture (ffmpeg + go2rtc)
 │       ├── visca_client.py          # PTZ camera (VISCA/TCP)
-│       └── ws_bridge.py             # WebSocket relay bridge client
+│       ├── ws_bridge.py             # WebSocket relay bridge client
+│       └── x32_client.py            # Behringer X32/M32 mixer (OSC/UDP)
+├── relay/
+│   ├── server.js                    # Relay server (VPS — bridges operators to clients)
+│   └── web-operator/                # Browser-based operator client
 ├── build/                           # App icons (png, icns, ico)
 └── .github/workflows/
-    └── release.yml                  # CI: PyInstaller + electron-builder
+    ├── ci.yml                       # CI: syntax + lock file checks
+    └── release.yml                  # Release: PyInstaller + electron-builder
 ```
 
 ## Building from Source

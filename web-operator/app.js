@@ -86,6 +86,23 @@
   const $ = (sel, ctx) => (ctx || document).querySelector(sel);
   const app = () => $('#app');
 
+  // Track document-level listeners so they can be removed before re-setup.
+  // setupFader/setupJoystick are called on every re-render; without cleanup
+  // the listener count grows without bound over a session.
+  const _docHandlers = [];
+
+  function _cleanupDocHandlers() {
+    _docHandlers.forEach(({ event, handler, options }) =>
+      document.removeEventListener(event, handler, options)
+    );
+    _docHandlers.length = 0;
+  }
+
+  function _addDocHandler(event, handler, options) {
+    document.addEventListener(event, handler, options);
+    _docHandlers.push({ event, handler, options });
+  }
+
   function el(tag, attrs, ...children) {
     const e = document.createElement(tag);
     if (attrs) {
@@ -693,7 +710,10 @@
   // ─── State Updates ─────────────────────────────────────────
   function updateAtemState(atemState) {
     if (!atemState) return;
-    const me0 = atemState.me0 || atemState;
+    // Backend returns { mes: { "0": { program, preview } } } — handle both formats
+    const me0 = atemState.mes
+      ? (atemState.mes['0'] || atemState.mes[0] || {})
+      : (atemState.me0 || atemState);
     if (me0.program != null) state.atemProgram = me0.program;
     if (me0.preview != null) state.atemPreview = me0.preview;
     renderAtemButtons();
@@ -923,10 +943,10 @@
 
     joystickEl.addEventListener('mousedown', onStart);
     joystickEl.addEventListener('touchstart', onStart, { passive: false });
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('touchmove', onMove, { passive: false });
-    document.addEventListener('mouseup', onEnd);
-    document.addEventListener('touchend', onEnd);
+    _addDocHandler('mousemove', onMove);
+    _addDocHandler('touchmove', onMove, { passive: false });
+    _addDocHandler('mouseup', onEnd);
+    _addDocHandler('touchend', onEnd);
   }
 
   // ─── Mixer Actions ─────────────────────────────────────────
@@ -1013,10 +1033,10 @@
 
     trackEl.addEventListener('mousedown', onStart);
     trackEl.addEventListener('touchstart', onStart, { passive: false });
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('touchmove', onMove, { passive: false });
-    document.addEventListener('mouseup', onEnd);
-    document.addEventListener('touchend', onEnd);
+    _addDocHandler('mousemove', onMove);
+    _addDocHandler('touchmove', onMove, { passive: false });
+    _addDocHandler('mouseup', onEnd);
+    _addDocHandler('touchend', onEnd);
   }
 
   function faderToDb(val) {
@@ -1538,8 +1558,9 @@
     body.appendChild(controls);
     section.appendChild(body);
 
-    // Setup joystick after DOM insert
+    // Setup joystick after DOM insert — clean up previous doc handlers first
     setTimeout(() => {
+      _cleanupDocHandlers();
       const jEl = $('#ptz-joystick');
       if (jEl) setupJoystick(jEl);
     }, 0);
@@ -1650,8 +1671,9 @@
 
     section.appendChild(body);
 
-    // Setup faders after DOM insert
+    // Setup faders after DOM insert — clean up previous doc handlers first
     setTimeout(() => {
+      _cleanupDocHandlers();
       const target = getMixerCommandTarget();
       document.querySelectorAll('.mixer-fader-track').forEach((track, idx) => {
         const strips = getMixerStripsForLayer();
@@ -1699,13 +1721,17 @@
     const strips = getMixerStripsForLayer();
     strips.forEach(ch => container.appendChild(renderMixerStrip(ch)));
 
-    // Re-setup faders
+    // Re-setup faders — clean up previous document handlers first
     setTimeout(() => {
+      _cleanupDocHandlers();
       const target = getMixerCommandTarget();
       container.querySelectorAll('.mixer-fader-track').forEach((track, idx) => {
         const ch = strips[idx] || {};
         setupFader(track, ch.index != null ? ch.index : idx + 1, target);
       });
+      // Re-attach joystick if the PTZ section is still in DOM
+      const jEl = $('#ptz-joystick');
+      if (jEl) setupJoystick(jEl);
     }, 0);
   }
 
