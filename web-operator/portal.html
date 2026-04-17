@@ -3,7 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ProductionAIO</title>
+  <title>ProductionAIO — Sign In</title>
+  <!--
+    CLERK SETUP NOTE:
+    Add https://app.productionaio.com to allowed redirect URLs in the Clerk dashboard:
+    Dashboard → Configure → Paths → Redirect URLs
+  -->
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -19,11 +24,7 @@
       padding: 40px 20px;
     }
 
-    .portal {
-      text-align: center;
-      max-width: 480px;
-      width: 100%;
-    }
+    #portal { text-align: center; max-width: 520px; width: 100%; }
 
     .logo {
       width: 80px;
@@ -51,10 +52,15 @@
     }
 
     .tagline {
-      font-size: 1.1rem;
+      font-size: 1.05rem;
       color: #888;
-      line-height: 1.55;
-      margin-bottom: 40px;
+      margin-bottom: 36px;
+    }
+
+    #welcome-msg {
+      font-size: 1rem;
+      color: #aaa;
+      margin-bottom: 28px;
     }
 
     .open-btn {
@@ -72,29 +78,57 @@
       cursor: pointer;
       box-shadow: 0 4px 20px rgba(139, 92, 246, 0.3);
       transition: opacity 0.15s, transform 0.15s;
+      margin-bottom: 20px;
     }
 
-    .open-btn:hover {
-      opacity: 0.9;
-      transform: translateY(-1px);
-    }
-
-    .open-btn:active {
-      transform: translateY(0);
-    }
-
+    .open-btn:hover { opacity: 0.9; transform: translateY(-1px); }
+    .open-btn:active { transform: translateY(0); }
     .open-btn svg { flex-shrink: 0; }
 
+    .sign-out-btn {
+      display: inline-block;
+      padding: 8px 20px;
+      background: transparent;
+      color: #666;
+      font-size: 0.875rem;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      cursor: pointer;
+      transition: color 0.15s, border-color 0.15s;
+    }
+
+    .sign-out-btn:hover { color: #aaa; border-color: rgba(255, 255, 255, 0.2); }
+
+    /* Clerk's SignIn component renders inside here; dark overrides */
+    #sign-in-mount {
+      margin-top: 8px;
+      display: flex;
+      justify-content: center;
+    }
+
+    #sign-in-mount .cl-card {
+      background: #0a0a0e !important;
+      border: 1px solid rgba(255,255,255,0.08) !important;
+      border-radius: 14px !important;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.5) !important;
+    }
+
+    #loading-spinner {
+      color: #555;
+      font-size: 0.9rem;
+      padding: 40px 0;
+    }
+
     .footer {
-      margin-top: 60px;
-      color: #444;
-      font-size: 0.78rem;
-      letter-spacing: 0.04em;
+      margin-top: 56px;
+      color: #333;
+      font-size: 0.75rem;
+      letter-spacing: 0.05em;
     }
   </style>
 </head>
 <body>
-  <div class="portal">
+  <div id="portal">
     <div class="logo">
       <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor"
            stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -102,20 +136,87 @@
         <polygon points="10,8 16,12 10,16" fill="currentColor" stroke="none"/>
       </svg>
     </div>
-
     <h1>ProductionAIO</h1>
-    <p class="tagline">Universal remote console for church production.</p>
 
-    <a class="open-btn" href="/operator/">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-           stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="2" y="3" width="20" height="14" rx="2"/>
-        <path d="M8 21h8M12 17v4"/>
-      </svg>
-      Open Operator
-    </a>
+    <div id="loading-spinner">Loading...</div>
+
+    <!-- Signed-out state -->
+    <div id="signed-out-view" style="display:none">
+      <p class="tagline">Sign in to access your operator console.</p>
+      <div id="sign-in-mount"></div>
+    </div>
+
+    <!-- Signed-in state -->
+    <div id="signed-in-view" style="display:none">
+      <p id="welcome-msg"></p>
+      <a class="open-btn" href="/operator/">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="14" rx="2"/>
+          <path d="M8 21h8M12 17v4"/>
+        </svg>
+        Open Operator
+      </a>
+      <br>
+      <button class="sign-out-btn" id="sign-out-btn">Sign Out</button>
+    </div>
 
     <p class="footer">PRODUCTIONAIO &nbsp;&bull;&nbsp; OPERATOR PORTAL</p>
   </div>
+
+  <script>
+    const PUBLISHABLE_KEY = 'pk_test_c291bmQtdHVya2V5LTIxLmNsZXJrLmFjY291bnRzLmRldiQ';
+
+    async function initClerk() {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/@clerk/clerk-js@latest/dist/clerk.browser.js';
+      document.head.appendChild(script);
+
+      await new Promise((resolve, reject) => {
+        script.onload = resolve;
+        script.onerror = reject;
+      });
+
+      const clerk = new window.Clerk(PUBLISHABLE_KEY);
+      await clerk.load();
+
+      document.getElementById('loading-spinner').style.display = 'none';
+
+      if (clerk.user) {
+        showSignedIn(clerk);
+      } else {
+        showSignedOut(clerk);
+      }
+    }
+
+    function showSignedIn(clerk) {
+      document.getElementById('signed-out-view').style.display = 'none';
+      document.getElementById('signed-in-view').style.display = 'block';
+
+      const user = clerk.user;
+      const org = clerk.organization;
+      const name = user.firstName || user.emailAddresses[0]?.emailAddress || 'there';
+      const orgName = org?.name;
+      const msg = orgName ? `Welcome, ${name} — ${orgName}` : `Welcome, ${name}`;
+      document.getElementById('welcome-msg').textContent = msg;
+
+      document.getElementById('sign-out-btn').addEventListener('click', async () => {
+        await clerk.signOut();
+        location.reload();
+      });
+    }
+
+    function showSignedOut(clerk) {
+      document.getElementById('signed-in-view').style.display = 'none';
+      document.getElementById('signed-out-view').style.display = 'block';
+
+      clerk.mountSignIn(document.getElementById('sign-in-mount'));
+    }
+
+    initClerk().catch(err => {
+      document.getElementById('loading-spinner').textContent = 'Failed to load authentication. Please refresh.';
+      console.error('Clerk init failed:', err);
+    });
+  </script>
 </body>
 </html>

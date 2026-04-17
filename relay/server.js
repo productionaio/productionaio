@@ -437,6 +437,11 @@ bridgeWss.on('connection', (ws, req) => {
     if (!authenticated && msg.type === 'register') {
       clearTimeout(authTimeout);
 
+      // TODO(clerk-jwt): When full Clerk auth is enforced, verify the operator's
+      // Clerk session JWT (passed as msg.clerkToken) here before accepting registration.
+      // Validate against: https://sound-turkey-21.clerk.accounts.dev/.well-known/jwks.json
+      // Until then, the relay secret + join code is the auth gate.
+
       if (msg.token !== RELAY_SECRET) {
         ws.send(JSON.stringify({ type: 'error', message: 'Invalid token' }));
         ws.close(); return;
