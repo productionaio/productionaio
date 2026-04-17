@@ -1,5 +1,40 @@
 const { ipcRenderer } = require('electron');
 
+// ─── PTZ Animation Helpers ────────────────────────────────────────────────────
+
+function _reverseCmd(cmd) {
+    if (!cmd) return cmd;
+    const FLIP = { left: 'right', right: 'left', up: 'down', down: 'up', zoom_in: 'zoom_out', zoom_out: 'zoom_in' };
+    if (FLIP[cmd.direction] !== undefined) {
+        return { ...cmd, direction: FLIP[cmd.direction] };
+    }
+    if (cmd.direction === 'pantilt') {
+        const FLIPD = { left: 'right', right: 'left', up: 'down', down: 'up', stop: 'stop' };
+        return {
+            ...cmd,
+            pan_direction: FLIPD[cmd.pan_direction] || cmd.pan_direction,
+            tilt_direction: FLIPD[cmd.tilt_direction] || cmd.tilt_direction,
+        };
+    }
+    return cmd;
+}
+
+// Reverse a keyframe sequence for bounce mode.
+// Reverses both the command order (with direction flip) and the inter-frame timing gaps,
+// so the camera retraces its path at the same speed profile.
+function _buildBounceKeyframes(keyframes) {
+    if (!keyframes || keyframes.length < 2) return keyframes || [];
+    const gaps = keyframes.slice(1).map((kf, i) => kf.t - keyframes[i].t);
+    const reversedCmds = [...keyframes].reverse().map(kf => _reverseCmd(kf.cmd));
+    const reversedGaps = [...gaps].reverse();
+    let t = 0;
+    return reversedCmds.map((cmd, i) => {
+        const kf = { t, cmd };
+        if (i < reversedGaps.length) t += reversedGaps[i];
+        return kf;
+    });
+}
+
 // Main App Component
 function App() {
     const { VIEW, MODE, RELAY, POLL, SILENT_COMMANDS } = PAIO;
@@ -33,6 +68,7 @@ function App() {
     const [animRecording, setAnimRecording] = React.useState(null);    // { slot, cameraId, startTime, keyframes: [] } | null
     const [animPlaying, setAnimPlaying] = React.useState(null);        // { slot, cameraId } | null
     const animPlaybackTimers = React.useRef([]);                       // active setTimeout IDs for playback
+    const animLoopActive = React.useRef(null);                         // { slot, cameraId } when looping, null otherwise
     const manualUpdateCheck = React.useRef(false);                     // suppress IPC toasts during manual check
     const appMountedRef = React.useRef(true);                          // guard against unmounted state updates
 
@@ -434,47 +470,88 @@ function App() {
     const handleAnimPlay = (slotId) => {
         if (!selectedCamera || animRecording) return;
         const camPresets = animationPresets[selectedCamera];
-        const preset = camPresets && camPresets[slotId];
-        if (!preset || !preset.keyframes || preset.keyframes.length === 0) return;
+        const preset = camPresets?.[slotId];
+        if (!preset?.keyframes?.length) return;
 
-        setAnimPlaying({ slot: slotId, cameraId: selectedCamera });
-
-        // Recall start position first (hidden VISCA preset 101-106)
+        // Snapshot mutable values at call time — these are referenced inside async
+        // setTimeout chains, so capturing here avoids stale closure issues.
+        const cameraId = selectedCamera;
+        const loopMode = preset.loopMode || 'none';
         const startPresetId = preset.startPresetId || (100 + slotId);
-        handlePTZRecallPreset(selectedCamera, startPresetId);
 
-        // Wait for camera to settle at start position, then play keyframes
-        const settleTimer = setTimeout(() => {
-            // Schedule each keyframe (offset by settle time)
-            const timers = preset.keyframes.map((kf) => {
-                return setTimeout(() => {
-                    if (kf.cmd) {
-                        handlePTZMove(selectedCamera, kf.cmd);
-                    }
-                }, kf.t);
-            });
+        setAnimPlaying({ slot: slotId, cameraId });
+        animLoopActive.current = loopMode !== 'none' ? { slot: slotId, cameraId } : null;
 
-            // Schedule end
-            timers.push(setTimeout(() => {
+        handlePTZRecallPreset(cameraId, startPresetId);
+
+        // Schedule a pass of keyframes; replaces animPlaybackTimers.current each call.
+        const schedulePass = (keyframes, duration, onComplete) => {
+            const timers = keyframes.map(kf =>
+                setTimeout(() => { if (kf.cmd) handlePTZMove(cameraId, kf.cmd); }, kf.t)
+            );
+            animPlaybackTimers.current = [...timers, setTimeout(onComplete, duration + 100)];
+        };
+
+        const onForwardDone = () => {
+            if (!animLoopActive.current || animLoopActive.current.slot !== slotId) {
                 setAnimPlaying(null);
-                animPlaybackTimers.current = [];
-            }, preset.duration + 100));
+                return;
+            }
+            if (loopMode === 'loop') {
+                // Return to start position, then replay forward pass
+                handlePTZRecallPreset(cameraId, startPresetId);
+                animPlaybackTimers.current = [setTimeout(() => {
+                    if (!animLoopActive.current) { setAnimPlaying(null); return; }
+                    schedulePass(preset.keyframes, preset.duration, onForwardDone);
+                }, ANIM_SETTLE_MS)];
+            } else if (loopMode === 'bounce') {
+                schedulePass(_buildBounceKeyframes(preset.keyframes), preset.duration, onBounceDone);
+            } else {
+                setAnimPlaying(null);
+            }
+        };
 
-            animPlaybackTimers.current = timers;
-        }, ANIM_SETTLE_MS);
+        const onBounceDone = () => {
+            if (!animLoopActive.current || animLoopActive.current.slot !== slotId) {
+                setAnimPlaying(null);
+                return;
+            }
+            // After reverse pass, play forward again immediately (no settle needed — camera is there)
+            schedulePass(preset.keyframes, preset.duration, onForwardDone);
+        };
 
-        animPlaybackTimers.current = [settleTimer];
+        animPlaybackTimers.current = [setTimeout(() => {
+            schedulePass(preset.keyframes, preset.duration, onForwardDone);
+        }, ANIM_SETTLE_MS)];
     };
 
     const handleAnimStopPlayback = () => {
-        // Cancel all scheduled commands
         animPlaybackTimers.current.forEach(t => clearTimeout(t));
         animPlaybackTimers.current = [];
-        // Stop the camera
+        animLoopActive.current = null;
         if (animPlaying) {
             handlePTZStop(animPlaying.cameraId);
         }
         setAnimPlaying(null);
+    };
+
+    const handleAnimSetLoopMode = (slotId, mode) => {
+        if (!selectedCamera) return;
+        setAnimationPresets(prev => {
+            const camPresets = prev[selectedCamera] || {};
+            const slot = camPresets[slotId];
+            if (!slot) return prev;
+            const updated = {
+                ...prev,
+                [selectedCamera]: { ...camPresets, [slotId]: { ...slot, loopMode: mode } },
+            };
+            if (connectedChurch) {
+                const profile = { ...connectedChurch, animation_presets: updated };
+                setConnectedChurch(profile);
+                handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
+            }
+            return updated;
+        });
     };
 
     const handleAnimPresetsChange = (newPresets) => {
@@ -1965,6 +2042,7 @@ function App() {
                                                 playing={animPlaying && animPlaying.cameraId === cam.id ? animPlaying : null}
                                                 onPlay={handleAnimPlay}
                                                 onStopPlayback={handleAnimStopPlayback}
+                                                onLoopModeChange={handleAnimSetLoopMode}
                                             />
                                         </>
                                     );

@@ -2,11 +2,11 @@
  * PTZAnimationPresets — Record and playback PTZ movement sequences
  *
  * Records joystick/zoom commands with timestamps, then replays them.
- * 6 animation preset slots per camera, with record/stop/play controls.
+ * 6 animation preset slots per camera, with record/stop/play/loop controls.
  *
  * Props:
  *   cameraId            - current camera ID
- *   animationPresets    - { [slotId]: { label, duration, keyframes } }
+ *   animationPresets    - { [slotId]: { label, duration, keyframes, loopMode } }
  *   onPresetsChange     - callback(newPresets) for persistence
  *   recording           - { slot } | null — which slot is recording
  *   onStartRecording    - callback(slotId) — start recording into slot
@@ -14,6 +14,7 @@
  *   playing             - { slot } | null — which slot is playing
  *   onPlay              - callback(slotId) — start playback
  *   onStopPlayback      - callback() — cancel playback
+ *   onLoopModeChange    - callback(slotId, mode) — set loop mode ('none'|'loop'|'bounce')
  */
 function PTZAnimationPresets({
     cameraId,
@@ -25,6 +26,7 @@ function PTZAnimationPresets({
     playing,
     onPlay,
     onStopPlayback,
+    onLoopModeChange,
 }) {
     const [editingSlot, setEditingSlot] = React.useState(null);
     const [editValue, setEditValue] = React.useState('');
@@ -33,35 +35,25 @@ function PTZAnimationPresets({
     const presets = animationPresets || {};
 
     const handleSlotClick = (slotId) => {
-        // If currently recording — ignore clicks on other slots
         if (recording) return;
-
-        // If currently playing this slot — stop it
-        if (playing && playing.slot === slotId) {
-            onStopPlayback();
-            return;
-        }
-
-        // If currently playing another slot — stop that first
-        if (playing) {
-            onStopPlayback();
-            return;
-        }
-
-        // If slot has data — play it
-        if (presets[slotId]) {
-            onPlay(slotId);
-        }
+        if (playing && playing.slot === slotId) { onStopPlayback(); return; }
+        if (playing) { onStopPlayback(); return; }
+        if (presets[slotId]) onPlay(slotId);
     };
 
     const handleRecord = (slotId) => {
         if (recording && recording.slot === slotId) {
-            // Stop recording
             onStopRecording();
         } else if (!recording && !playing) {
-            // Start recording
             onStartRecording(slotId);
         }
+    };
+
+    const handleLoopToggle = (e, slotId, mode) => {
+        e.stopPropagation();
+        if (recording || !presets[slotId] || !onLoopModeChange) return;
+        const current = presets[slotId]?.loopMode || 'none';
+        onLoopModeChange(slotId, current === mode ? 'none' : mode);
     };
 
     const handleClear = (e, slotId) => {
@@ -105,8 +97,7 @@ function PTZAnimationPresets({
 
     const formatDuration = (ms) => {
         if (!ms) return '';
-        const secs = (ms / 1000).toFixed(1);
-        return `${secs}s`;
+        return `${(ms / 1000).toFixed(1)}s`;
     };
 
     return (
@@ -117,11 +108,19 @@ function PTZAnimationPresets({
                     const preset = presets[slotId];
                     const isRecording = recording && recording.slot === slotId;
                     const isPlaying = playing && playing.slot === slotId;
+                    const loopMode = preset?.loopMode || 'none';
+                    const isLoopActive = isPlaying && loopMode !== 'none';
 
                     return (
                         <div key={slotId} className="animation-slot-group">
                             <button
-                                className={`animation-slot-btn ${preset ? 'has-data' : ''} ${isPlaying ? 'playing' : ''} ${isRecording ? 'recording-target' : ''}`}
+                                className={[
+                                    'animation-slot-btn',
+                                    preset ? 'has-data' : '',
+                                    isPlaying ? 'playing' : '',
+                                    isRecording ? 'recording-target' : '',
+                                    isLoopActive ? 'loop-active' : '',
+                                ].filter(Boolean).join(' ')}
                                 onClick={() => handleSlotClick(slotId)}
                                 onDoubleClick={(e) => preset && startEditing(e, slotId)}
                                 onContextMenu={(e) => { e.preventDefault(); preset && handleClear(e, slotId); }}
@@ -148,22 +147,42 @@ function PTZAnimationPresets({
                                     />
                                 ) : (
                                     <>
-                                        {isPlaying && <span className="animation-playing-icon">▶</span>}
+                                        {isPlaying && <span className="animation-playing-icon">{isLoopActive ? (loopMode === 'bounce' ? '⇌' : '↻') : '▶'}</span>}
                                         {!isPlaying && <span className="preset-num">{slotId}</span>}
                                         {preset?.label && <span className="preset-label">{preset.label}</span>}
                                         {!preset?.label && preset && <span className="preset-label">{formatDuration(preset.duration)}</span>}
                                     </>
                                 )}
                             </button>
-                            <button
-                                className={`animation-rec-btn ${isRecording ? 'active' : ''}`}
-                                onClick={() => handleRecord(slotId)}
-                                title={isRecording ? 'Stop recording' : 'Record animation'}
-                                type="button"
-                                disabled={playing || (recording && !isRecording)}
-                            >
-                                {isRecording ? '■' : '●'}
-                            </button>
+                            <div className="animation-controls-row">
+                                <button
+                                    className={`animation-rec-btn ${isRecording ? 'active' : ''}`}
+                                    onClick={() => handleRecord(slotId)}
+                                    title={isRecording ? 'Stop recording' : 'Record animation'}
+                                    type="button"
+                                    disabled={playing || (recording && !isRecording)}
+                                >
+                                    {isRecording ? '■' : '●'}
+                                </button>
+                                <button
+                                    className={`animation-loop-btn ${loopMode === 'loop' ? 'active' : ''}`}
+                                    onClick={(e) => handleLoopToggle(e, slotId, 'loop')}
+                                    title={loopMode === 'loop' ? 'Loop on — click to turn off' : 'Loop: repeat from start'}
+                                    type="button"
+                                    disabled={!preset || recording}
+                                >
+                                    ↻
+                                </button>
+                                <button
+                                    className={`animation-loop-btn ${loopMode === 'bounce' ? 'active' : ''}`}
+                                    onClick={(e) => handleLoopToggle(e, slotId, 'bounce')}
+                                    title={loopMode === 'bounce' ? 'Bounce on — click to turn off' : 'Bounce: ping-pong back and forth'}
+                                    type="button"
+                                    disabled={!preset || recording}
+                                >
+                                    ⇌
+                                </button>
+                            </div>
                         </div>
                     );
                 })}
