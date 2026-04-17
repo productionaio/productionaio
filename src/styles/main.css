@@ -4197,6 +4197,82 @@ select option { background: var(--void); color: var(--text); }
 .panel-atem { grid-area: atem; }
 .panel-mixer { grid-area: mixer; }
 
+/* ─── Theater Mode ─── */
+
+.workspace-grid {
+  transition: grid-template-rows 0.25s ease;
+}
+
+/* Video takes ~65%, controls collapse to compact strip */
+.workspace-grid.theater-mode.has-multiview {
+  grid-template-rows: 65% 1fr;
+}
+.workspace-grid.theater-mode.has-multiview.has-mixer:not(.has-ptz) {
+  grid-template-rows: 65% 1fr;
+  grid-template-areas:
+    "multiview multiview"
+    "atem atem";
+}
+.workspace-grid.theater-mode.has-multiview.has-ptz.has-mixer {
+  grid-template-rows: 65% 1fr;
+  grid-template-areas:
+    "ptz multiview multiview"
+    "ptz atem atem";
+}
+.workspace-grid.theater-mode .panel-mixer {
+  display: none;
+}
+
+/* Theater toggle button in video panel header */
+.theater-toggle {
+  margin-left: auto;
+  background: none;
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 1px 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+.theater-toggle:hover {
+  color: var(--text);
+  border-color: var(--text-dim);
+}
+.theater-toggle.active {
+  color: var(--accent, #4a9eff);
+  border-color: var(--accent, #4a9eff);
+}
+
+/* Compact ATEM strip shown in theater mode */
+.atem-control-compact {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 12px;
+}
+.atem-compact-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.atem-compact-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.atem-compact-label.pgm { color: #e84040; }
+.atem-compact-label.pvw { color: #40c040; }
+.atem-compact-source {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  min-width: 60px;
+}
+
 /* ─── Panel Card Styling ─── */
 
 .panel {

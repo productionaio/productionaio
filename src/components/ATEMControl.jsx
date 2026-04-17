@@ -10,7 +10,7 @@ const TRANSITION_STYLES = [
     { id: 'wipe', label: 'Wipe' },
 ];
 
-function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState, sourceLabels, onSourceLabelsChange, inputCount }) {
+function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState, sourceLabels, onSourceLabelsChange, inputCount, compact }) {
     const [me, setMe] = React.useState(0);
     const [transitionRate, setTransitionRate] = React.useState(ATEM_FPS);
     const [transitionStyle, setTransitionStyle] = React.useState('mix');
@@ -184,6 +184,21 @@ function ATEMControl({ atemId, onCommand, connected, sourceMap, atemState, sourc
             </button>
         );
     };
+
+    if (compact) {
+        return (
+            <div className="atem-control atem-control-compact">
+                <div className="atem-compact-row">
+                    <span className="atem-compact-label pgm">PGM</span>
+                    <span className="atem-compact-source">{inputLabels[programInput] || `In ${programInput}`}</span>
+                    <button className="atem-btn-cut" onClick={handleCut}>CUT</button>
+                    <button className="atem-btn-auto" onClick={handleAuto}>AUTO</button>
+                    <span className="atem-compact-label pvw">PVW</span>
+                    <span className="atem-compact-source">{inputLabels[previewInput] || `In ${previewInput}`}</span>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="atem-control">

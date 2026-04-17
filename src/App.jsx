@@ -89,6 +89,7 @@ function App() {
     const machineIdRef = React.useRef(null);
     const [streamOutputs, setStreamOutputs] = React.useState({}); // { stream_id: { active, dest, uptime } }
     const [activeSdiTab, setActiveSdiTab] = React.useState(0); // Index into active DeckLink inputs
+    const [theaterMode, setTheaterMode] = React.useState(false);
 
     const handleCommand = async (type, data) => {
         try {
@@ -1978,7 +1979,7 @@ function App() {
                 )}
                 {/* ─── Adaptive Command Center ────────────────────── */}
                 {connectedChurch && (
-                <div className={`workspace-grid${localControlDisabled ? ' controls-disabled' : ''}${cameras.length > 0 ? ' has-ptz' : ''}${connectedChurch?.atem_ip ? ' has-atem' : ''}${connectedChurch?.mixer_ip ? ' has-mixer' : ''}${connectedChurch?.decklink?.enabled && (connectedChurch.decklink.inputs || []).some(i => i.active !== false) ? ' has-multiview' : ''}`}>
+                <div className={`workspace-grid${localControlDisabled ? ' controls-disabled' : ''}${cameras.length > 0 ? ' has-ptz' : ''}${connectedChurch?.atem_ip ? ' has-atem' : ''}${connectedChurch?.mixer_ip ? ' has-mixer' : ''}${connectedChurch?.decklink?.enabled && (connectedChurch.decklink.inputs || []).some(i => i.active !== false) ? ' has-multiview' : ''}${theaterMode ? ' theater-mode' : ''}`}>
 
                     {/* ─── PTZ Panel ─── */}
                     {cameras.length > 0 && (
@@ -2080,6 +2081,13 @@ function App() {
                                     ) : (
                                         <span className="panel-title">{current.label || 'SDI'}</span>
                                     )}
+                                    <button
+                                        className={`theater-toggle${theaterMode ? ' active' : ''}`}
+                                        onClick={() => setTheaterMode(t => !t)}
+                                        title={theaterMode ? 'Exit theater mode' : 'Theater mode'}
+                                    >
+                                        {theaterMode ? '⊡' : '⊞'}
+                                    </button>
                                 </div>
                                 <div className="panel-body panel-body-flush">
                                     <VideoPlayer
@@ -2106,6 +2114,7 @@ function App() {
                                     atemState={atemState}
                                     sourceLabels={sourceLabels}
                                     onSourceLabelsChange={handleSourceLabelsChange}
+                                    compact={theaterMode}
                                 />
                             </div>
                         </div>
