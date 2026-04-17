@@ -35,6 +35,14 @@ let remoteRequestId = 0;
 let relayPingInterval = null;
 let relayPingPending = null; // { pingId, ts }
 
+// Operator relay reconnect state
+let relayIntentionalDisconnect = false;
+let relayReconnectAttempt = 0;
+let relayReconnectTimer = null;
+let relayOperatorParams = null; // { relayUrl, token, bridgeId, operatorName, joinCode, persistentId }
+const RELAY_RECONNECT_CAP_MS = 30000;
+const RELAY_RECONNECT_MAX = 10;
+
 // Safe logging function that handles EPIPE errors (module-level so all functions can use it)
 const safeLog = (message, isError = false) => {
     try {
@@ -401,6 +409,10 @@ async function setupMeterSubscription() {
                                 mainWindow.webContents.send('project-connected', data.data);
                             } else if (data.type === 'PROJECT_DISCONNECTED') {
                                 mainWindow.webContents.send('project-disconnected', data.data);
+                            } else if (data.type === 'RELAY_BRIDGE_STATUS') {
+                                mainWindow.webContents.send('relay-bridge-status', data.data);
+                            } else if (data.type === 'ATEM_STATUS') {
+                                mainWindow.webContents.send('atem-status', data.data);
                             }
                         }
                     } catch (error) {
@@ -591,9 +603,149 @@ function sendToRemoteBridge(type, data) {
 
 // ────────────────────── Relay Operator Connection ──────────────────────
 
+function scheduleRelayReconnect() {
+    if (relayIntentionalDisconnect || !relayOperatorParams) return;
+    if (relayReconnectAttempt >= RELAY_RECONNECT_MAX) {
+        safeLog('🔗 Relay: max reconnect attempts reached, resetting to local mode');
+        relayReconnectAttempt = 0;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('backend-status', { status: 'disconnected', remote: true, relay: true });
+        }
+        startPythonBackend();
+        return;
+    }
+    relayReconnectAttempt++;
+    const delay = Math.min(2000 * Math.pow(2, relayReconnectAttempt - 1), RELAY_RECONNECT_CAP_MS);
+    safeLog(`🔗 Relay: reconnecting in ${Math.round(delay / 1000)}s (attempt ${relayReconnectAttempt}/${RELAY_RECONNECT_MAX})`);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('relay-reconnecting', {
+            attempt: relayReconnectAttempt,
+            maxAttempts: RELAY_RECONNECT_MAX,
+            delayMs: delay,
+        });
+    }
+    relayReconnectTimer = setTimeout(() => {
+        if (relayIntentionalDisconnect) return;
+        doRelayJoin();
+    }, delay);
+}
+
+function doRelayJoin() {
+    const params = relayOperatorParams;
+    if (!params || relayIntentionalDisconnect) return;
+
+    if (remoteBridgeSocket) {
+        try { remoteBridgeSocket.close(); } catch (e) {}
+        remoteBridgeSocket = null;
+    }
+
+    const wsUrl = params.relayUrl.replace(/\/$/, '') + '/operate';
+    remoteBridgeSocket = new WebSocket(wsUrl);
+    remoteBridgeMode = true;
+
+    remoteBridgeSocket.on('open', () => {
+        const joinMsg = { type: 'join', name: params.operatorName || 'Remote Operator' };
+        if (params.joinCode) joinMsg.joinCode = params.joinCode;
+        else if (params.persistentId) joinMsg.persistentId = params.persistentId;
+        else { joinMsg.token = params.token; if (params.bridgeId) joinMsg.bridgeId = params.bridgeId; }
+        remoteBridgeSocket.send(JSON.stringify(joinMsg));
+    });
+
+    remoteBridgeSocket.on('message', (rawData) => {
+        try {
+            const msg = JSON.parse(rawData.toString());
+            if (msg.type === 'joined') {
+                relayReconnectAttempt = 0;
+                safeLog(`🔗 Relay: reconnected to bridge "${msg.bridgeName}"`);
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('relay-reconnected', {
+                        bridgeName: msg.bridgeName,
+                        bridgeId: msg.bridgeId,
+                    });
+                    // Also send a fresh backend-status so renderer knows we're live again
+                    mainWindow.webContents.send('backend-status', {
+                        status: 'connected', remote: true, relay: true,
+                        bridgeName: msg.bridgeName, bridgeId: msg.bridgeId,
+                        metadata: msg.metadata || {},
+                        persistentId: msg.persistentId || null,
+                    });
+                }
+                if (relayPingInterval) clearInterval(relayPingInterval);
+                relayPingInterval = setInterval(() => {
+                    if (remoteBridgeSocket && remoteBridgeSocket.readyState === WebSocket.OPEN) {
+                        const pingId = `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                        relayPingPending = { pingId, ts: Date.now() };
+                        remoteBridgeSocket.send(JSON.stringify({ type: 'relay_ping', pingId, ts: Date.now() }));
+                    }
+                }, 5000);
+                return;
+            }
+            if (msg.type === 'bridge_disconnected') {
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('backend-status', { status: 'bridge_disconnected', remote: true, relay: true });
+                }
+                return;
+            }
+            if (msg.type === 'relay_pong' && relayPingPending && msg.pingId === relayPingPending.pingId) {
+                const rtt = Date.now() - relayPingPending.ts;
+                relayPingPending = null;
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('relay-latency', { latency_ms: rtt });
+                }
+                return;
+            }
+            if (msg.type === 'response' && msg.id) {
+                const pending = remotePendingRequests.get(msg.id);
+                if (pending) {
+                    clearTimeout(pending.timeout);
+                    remotePendingRequests.delete(msg.id);
+                    pending.resolve(msg);
+                }
+                return;
+            }
+            if (msg.type === 'event' && msg.event && mainWindow && !mainWindow.isDestroyed()) {
+                const eventType = msg.event;
+                const eventData = msg.data;
+                if (eventType === 'DEVICE_STATUS') {
+                    mainWindow.webContents.send('device-status-update', eventData);
+                } else if (eventType === 'PROJECT_CONNECTED') {
+                    mainWindow.webContents.send('project-connected', eventData);
+                } else if (eventType === 'PROJECT_DISCONNECTED') {
+                    mainWindow.webContents.send('project-disconnected', eventData);
+                } else if (eventType === 'MIXER_STATE' || eventType === 'MIXER_FADER_CHANGE' || eventType === 'MIXER_MUTE_CHANGE') {
+                    mainWindow.webContents.send('mixer-state-update', { type: eventType, ...eventData });
+                }
+            }
+        } catch (e) {
+            safeLog(`🔗 Relay reconnect message error: ${e.message}`, true);
+        }
+    });
+
+    remoteBridgeSocket.on('close', () => {
+        if (relayPingInterval) { clearInterval(relayPingInterval); relayPingInterval = null; }
+        relayPingPending = null;
+        for (const [id, pending] of remotePendingRequests) {
+            clearTimeout(pending.timeout);
+            pending.reject({ status: 'error', message: 'Relay disconnected' });
+        }
+        remotePendingRequests.clear();
+        if (!relayIntentionalDisconnect) {
+            scheduleRelayReconnect();
+        }
+    });
+
+    remoteBridgeSocket.on('error', (err) => {
+        safeLog(`🔗 Relay reconnect error: ${err.message}`, true);
+    });
+}
+
 function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode, persistentId) {
     return new Promise((resolve, reject) => {
         remoteBridgeMode = true;
+        relayIntentionalDisconnect = false;
+        relayReconnectAttempt = 0;
+        if (relayReconnectTimer) { clearTimeout(relayReconnectTimer); relayReconnectTimer = null; }
+        relayOperatorParams = { relayUrl, token, bridgeId, operatorName, joinCode, persistentId };
 
         // Stop local Python if running
         if (pythonProcess) {
@@ -733,24 +885,29 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode,
         });
 
         remoteBridgeSocket.on('close', () => {
-            safeLog('🔗 Relay operator disconnected — resetting to local mode');
-            remoteBridgeSocket = null;
-            remoteBridgeMode = false;
             if (relayPingInterval) { clearInterval(relayPingInterval); relayPingInterval = null; }
             relayPingPending = null;
-            // Clear pending requests
             for (const [id, pending] of remotePendingRequests) {
                 clearTimeout(pending.timeout);
                 pending.reject({ status: 'error', message: 'Relay disconnected' });
             }
             remotePendingRequests.clear();
-            if (mainWindow && !mainWindow.isDestroyed()) {
-                mainWindow.webContents.send('backend-status', { status: 'disconnected', remote: true, relay: true });
-            }
-            // Restart local Python backend if not already running (avoid double-start
-            // when disconnect-relay IPC handler already called startPythonBackend)
-            if (!pythonProcess) {
-                startPythonBackend();
+
+            if (joined && !relayIntentionalDisconnect) {
+                // Connection dropped after a successful join — try to reconnect
+                safeLog('🔗 Relay operator connection dropped — scheduling reconnect');
+                scheduleRelayReconnect();
+            } else {
+                // Either never joined (initial failure) or user-initiated disconnect
+                safeLog('🔗 Relay operator disconnected — resetting to local mode');
+                remoteBridgeSocket = null;
+                remoteBridgeMode = false;
+                if (!relayIntentionalDisconnect && mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('backend-status', { status: 'disconnected', remote: true, relay: true });
+                }
+                if (!pythonProcess && !relayIntentionalDisconnect) {
+                    startPythonBackend();
+                }
             }
         });
 
@@ -1013,6 +1170,10 @@ ipcMain.handle('push-config', async (event, { config }) => {
 });
 
 ipcMain.handle('disconnect-relay', async () => {
+    relayIntentionalDisconnect = true;
+    relayOperatorParams = null;
+    if (relayReconnectTimer) { clearTimeout(relayReconnectTimer); relayReconnectTimer = null; }
+    relayReconnectAttempt = 0;
     disconnectRemoteBridge(); // Same cleanup — shared socket state
     // Notify renderer that we're reconnecting locally
     if (mainWindow && !mainWindow.isDestroyed()) {

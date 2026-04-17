@@ -220,8 +220,8 @@
       return;
     }
 
-    // Exponential backoff: 1s, 2s, 4s, 8s... capped at 15s
-    const delay = Math.min(1000 * Math.pow(2, state.reconnectAttempt - 1), 15000);
+    // Exponential backoff: 1s, 2s, 4s, 8s... capped at 30s
+    const delay = Math.min(1000 * Math.pow(2, state.reconnectAttempt - 1), 30000);
     state.view = 'reconnecting';
     render();
 
@@ -1193,8 +1193,32 @@
   }
 
   function renderReconnectingScreen() {
-    const delay = Math.min(1000 * Math.pow(2, state.reconnectAttempt - 1), 15000);
+    const delay = Math.min(1000 * Math.pow(2, state.reconnectAttempt - 1), 30000);
     const delaySec = Math.round(delay / 1000);
+    const cancelFn = () => {
+      clearTimeout(state.reconnectTimer);
+      state.reconnectAttempt = 0;
+      state.intentionalDisconnect = true;
+      state.view = 'join';
+      render();
+    };
+
+    // If we have metadata, keep the control surface visible with a banner overlay
+    if (state.metadata && Object.keys(state.metadata).length > 0) {
+      const wrapper = el('div', { style: { position: 'relative', display: 'contents' } });
+      const banner = el('div', { className: 'reconnecting-banner' },
+        el('span', { className: 'reconnecting-spinner' }),
+        el('span', {}, `Reconnecting… attempt ${state.reconnectAttempt}/${state.reconnectMaxAttempts} (retrying in ${delaySec}s)`),
+        el('button', { className: 'reconnecting-banner-cancel', onClick: cancelFn }, '×'),
+      );
+      const frag = document.createDocumentFragment();
+      frag.appendChild(banner);
+      frag.appendChild(renderHeader());
+      frag.appendChild(renderControlSurface());
+      return frag;
+    }
+
+    // No metadata (dropped during initial connect) — full screen
     return el('div', { className: 'join-screen' },
       el('div', { className: 'join-spinner' }),
       el('div', { className: 'join-title', style: { marginTop: '16px' } }, 'Reconnecting...'),
@@ -1207,13 +1231,7 @@
       el('button', {
         className: 'btn btn-ghost',
         style: { marginTop: '16px', width: '140px' },
-        onClick: () => {
-          clearTimeout(state.reconnectTimer);
-          state.reconnectAttempt = 0;
-          state.intentionalDisconnect = true;
-          state.view = 'join';
-          render();
-        },
+        onClick: cancelFn,
       }, 'Cancel'),
     );
   }

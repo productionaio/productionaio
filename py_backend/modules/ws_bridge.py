@@ -469,6 +469,16 @@ def _run_relay_client(metadata: Dict[str, Any], generation: int = 0):
                         if _relay_join_code:
                             print(f"  🔑 Join code: {_relay_join_code}", flush=True)
 
+                        # Notify frontend that relay bridge is connected
+                        if _relay_notify_fn:
+                            try:
+                                _relay_notify_fn('RELAY_BRIDGE_STATUS', {
+                                    'connected': True, 'reconnecting': False,
+                                    'join_code': _relay_join_code,
+                                })
+                            except Exception:
+                                pass
+
                     # Main message loop
                     heartbeat_task = asyncio.ensure_future(_relay_heartbeat(ws))
 
@@ -491,6 +501,15 @@ def _run_relay_client(metadata: Dict[str, Any], generation: int = 0):
                 if _relay_running:
                     print(f"  ⚠️  Relay: connection failed ({type(e).__name__}: {e}), "
                           f"reconnecting in {reconnect_delay}s...", flush=True)
+                    # Notify frontend that relay bridge is reconnecting
+                    if _relay_notify_fn:
+                        try:
+                            _relay_notify_fn('RELAY_BRIDGE_STATUS', {
+                                'connected': False, 'reconnecting': True,
+                                'join_code': None,
+                            })
+                        except Exception:
+                            pass
                     await asyncio.sleep(reconnect_delay)
                     reconnect_delay = min(reconnect_delay * 2, 60)
 

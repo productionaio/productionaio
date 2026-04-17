@@ -91,6 +91,12 @@ function App() {
     const [activeSdiTab, setActiveSdiTab] = React.useState(0); // Index into active DeckLink inputs
     const [theaterMode, setTheaterMode] = React.useState(false);
 
+    // Connection health states
+    const [relayBridgeReconnecting, setRelayBridgeReconnecting] = React.useState(false);
+    const [relayOperatorReconnecting, setRelayOperatorReconnecting] = React.useState(null); // null | { attempt, maxAttempts }
+    const [go2rtcRunning, setGo2rtcRunning] = React.useState(false);
+    const [mixerConnected, setMixerConnected] = React.useState(false);
+
     const handleCommand = async (type, data) => {
         try {
             const response = await ipcRenderer.invoke('send-command', { type, data });
@@ -750,6 +756,8 @@ function App() {
                     atem: devices.atem || prev.atem,
                     cameras: devices.cameras || prev.cameras,
                 }));
+                if (devices.mixer) setMixerConnected(!!devices.mixer.connected);
+                if (devices.go2rtc) setGo2rtcRunning(!!devices.go2rtc.running);
             }
         };
 
@@ -998,6 +1006,41 @@ function App() {
             }
         };
 
+        // Relay bridge status (bridge-side relay connection)
+        const handleRelayBridgeStatus = (event, data) => {
+            if (data.connected) {
+                setRelayBridgeReconnecting(false);
+                // Update bridgeStatus with fresh join code if present
+                if (data.join_code) {
+                    setBridgeStatus(prev => ({
+                        ...prev,
+                        relay: { connected: true, join_code: data.join_code }
+                    }));
+                }
+            } else if (data.reconnecting) {
+                setRelayBridgeReconnecting(true);
+            }
+        };
+
+        // Operator relay reconnect events (Electron operator mode)
+        const handleRelayReconnecting = (event, data) => {
+            setRelayOperatorReconnecting({ attempt: data.attempt, maxAttempts: data.maxAttempts });
+        };
+        const handleRelayReconnected = () => {
+            setRelayOperatorReconnecting(null);
+        };
+
+        // ATEM status updates (reconnect loop)
+        const handleAtemStatus = (event, data) => {
+            setDeviceStatus(prev => ({
+                ...prev,
+                atem: {
+                    ...prev.atem,
+                    [data.atem_id]: { ...(prev.atem[data.atem_id] || {}), status: data.status },
+                },
+            }));
+        };
+
         if (ipcRenderer) {
             ipcRenderer.on('device-status-update-all', handleDeviceStatusAll);
             ipcRenderer.on('menu-action', handleMenuAction);
@@ -1016,6 +1059,10 @@ function App() {
             ipcRenderer.on('relay-latency', handleRelayLatency);
             ipcRenderer.on('project-connected', handleProjectConnected);
             ipcRenderer.on('project-disconnected', handleProjectDisconnected);
+            ipcRenderer.on('relay-bridge-status', handleRelayBridgeStatus);
+            ipcRenderer.on('relay-reconnecting', handleRelayReconnecting);
+            ipcRenderer.on('relay-reconnected', handleRelayReconnected);
+            ipcRenderer.on('atem-status', handleAtemStatus);
         }
 
         return () => {
@@ -1037,6 +1084,10 @@ function App() {
                 ipcRenderer.removeListener('relay-latency', handleRelayLatency);
                 ipcRenderer.removeListener('project-connected', handleProjectConnected);
                 ipcRenderer.removeListener('project-disconnected', handleProjectDisconnected);
+                ipcRenderer.removeListener('relay-bridge-status', handleRelayBridgeStatus);
+                ipcRenderer.removeListener('relay-reconnecting', handleRelayReconnecting);
+                ipcRenderer.removeListener('relay-reconnected', handleRelayReconnected);
+                ipcRenderer.removeListener('atem-status', handleAtemStatus);
             }
         };
     }, []);
@@ -1772,6 +1823,23 @@ function App() {
                 </div>
             )}
 
+            {/* Relay Bridge Reconnecting Banner */}
+            {relayBridgeReconnecting && connectionMode !== MODE.RELAY && (
+                <div className="reconnecting-banner">
+                    <span className="reconnecting-spinner" />
+                    <span>Relay reconnecting… PTZ and ATEM controls remain active</span>
+                    <button onClick={() => setRelayBridgeReconnecting(false)}>×</button>
+                </div>
+            )}
+
+            {/* Operator Relay Reconnecting Banner */}
+            {relayOperatorReconnecting && (
+                <div className="reconnecting-banner">
+                    <span className="reconnecting-spinner" />
+                    <span>Reconnecting to bridge… (attempt {relayOperatorReconnecting.attempt}/{relayOperatorReconnecting.maxAttempts})</span>
+                </div>
+            )}
+
             {/* Backend Error Banner */}
             {backendError && (
                 <div className={`backend-error-banner ${backendError.fatal ? 'fatal' : ''}`}>
@@ -1905,6 +1973,35 @@ function App() {
                                     </svg>
                                 </button>
                             )}
+                            {/* Connection status strip */}
+                            {(() => {
+                                const atemEntries = Object.entries(deviceStatus.atem || {});
+                                const atemStatus = atemEntries.length === 0 ? null
+                                    : atemEntries.some(([, v]) => v.status === 'connected') ? 'ok'
+                                    : atemEntries.some(([, v]) => v.status === 'reconnecting' || v.status === 'connecting') ? 'warn'
+                                    : 'error';
+                                const relayStatus = connectedChurch?._relay
+                                    ? (relayOperatorReconnecting ? 'warn' : 'ok')
+                                    : bridgeStatus?.relay?.connected
+                                    ? (relayBridgeReconnecting ? 'warn' : 'ok')
+                                    : 'warn';
+                                const showMixer = !!connectedChurch?.mixer_ip;
+                                const showGo2rtc = !!(connectedChurch?.decklink?.enabled || (connectedChurch?.cameras || []).length > 0);
+                                return (
+                                    <div className="conn-status-strip">
+                                        <span className={`conn-dot conn-dot-${relayStatus}`} title={`Relay: ${relayStatus === 'ok' ? 'connected' : relayStatus === 'warn' ? 'reconnecting' : 'offline'}`} />
+                                        {atemStatus && connectedChurch?.atem_ip && (
+                                            <span className={`conn-dot conn-dot-${atemStatus}`} title={`ATEM: ${atemStatus === 'ok' ? 'connected' : atemStatus === 'warn' ? 'connecting' : 'offline'}`} />
+                                        )}
+                                        {showMixer && (
+                                            <span className={`conn-dot conn-dot-${mixerConnected ? 'ok' : 'error'}`} title={`X32: ${mixerConnected ? 'connected' : 'offline'}`} />
+                                        )}
+                                        {showGo2rtc && (
+                                            <span className={`conn-dot conn-dot-${go2rtcRunning ? 'ok' : 'warn'}`} title={`go2rtc: ${go2rtcRunning ? 'running' : 'stopped'}`} />
+                                        )}
+                                    </div>
+                                );
+                            })()}
                             {/* Disconnect */}
                             <button className="btn-disconnect" onClick={handleDisconnect}>Disconnect</button>
                         </>

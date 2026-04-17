@@ -109,7 +109,7 @@ except ImportError as e:
 
 try:
     from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status
-    from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status, get_atem_labels
+    from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status, get_atem_labels, set_atem_notify_fn
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.stream_server import start_stream_server, stop_stream_server, add_stream, ensure_streams_registered, is_running as stream_server_running
     from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices
@@ -836,9 +836,17 @@ def dispatch_command(cmd_type, data):
         response["message"] = "Ping complete"
 
     elif cmd_type == 'QUERY_DEVICE_STATUS':
+        mixer_status = x32_get_status()
         response["devices"] = {
             "atem": atem_get_status(),
             "cameras": visca_get_status(),
+            "mixer": {
+                "connected": mixer_status.get("connected", False),
+                "sim": mixer_status.get("sim", False),
+            },
+            "go2rtc": {
+                "running": stream_server_running(),
+            },
         }
         response["message"] = "Device status"
 
@@ -1071,6 +1079,9 @@ def _publish_with_bridge(event_type, data):
     except Exception:
         pass
 publish_event = _publish_with_bridge
+
+# Wire ATEM reconnect notifications into the same event bus
+set_atem_notify_fn(publish_event)
 
 # Register dispatch function with the API server and start it
 set_dispatch_fn(dispatch_command)

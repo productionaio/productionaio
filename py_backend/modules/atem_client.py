@@ -17,8 +17,9 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Any
+from typing import Callable, Dict, Optional, Any, Set
 
 try:
     from PyATEMMax import ATEMMax  # type: ignore
@@ -121,6 +122,75 @@ _atem_clients: Dict[str, Any] = {}
 _atem_connecting: Dict[str, bool] = {}  # Track pending background connections
 _atem_lock = threading.Lock()
 
+# Reconnect support
+_atem_registered: Dict[str, str] = {}   # { atem_id: atem_ip } — survives drops
+_atem_reconnecting: Set[str] = set()    # IDs currently in reconnect loop
+_atem_notify_fn: Optional[Callable] = None  # callback for ATEM_STATUS events
+
+
+def set_atem_notify_fn(fn: Callable) -> None:
+    global _atem_notify_fn
+    _atem_notify_fn = fn
+
+
+def _emit_atem_status(atem_id: str, status: str) -> None:
+    if _atem_notify_fn:
+        try:
+            _atem_notify_fn('ATEM_STATUS', {'atem_id': atem_id, 'status': status})
+        except Exception:
+            pass
+
+
+def _start_atem_reconnect(atem_id: str, atem_ip: str) -> None:
+    """Start a background thread that retries ATEM connection every 5s."""
+    with _atem_lock:
+        if atem_id in _atem_reconnecting:
+            return  # Already retrying
+        _atem_reconnecting.add(atem_id)
+
+    _emit_atem_status(atem_id, 'reconnecting')
+
+    def _loop():
+        while True:
+            time.sleep(5)
+            with _atem_lock:
+                if atem_id not in _atem_registered:
+                    _atem_reconnecting.discard(atem_id)
+                    return
+                if atem_id in _atem_clients and not _atem_connecting.get(atem_id):
+                    _atem_reconnecting.discard(atem_id)
+                    return
+            print(f"  🔄 ATEM: Reconnecting {atem_id} at {atem_ip}...", flush=True)
+            if ATEMMax is None:
+                continue
+            try:
+                switcher = ATEMMax()
+                switcher.connect(atem_ip, connTimeout=60)
+                with _atem_lock:
+                    _atem_clients[atem_id] = switcher
+                    _atem_connecting[atem_id] = True
+                connected = switcher.waitForConnection(infinite=False)
+                with _atem_lock:
+                    _atem_connecting.pop(atem_id, None)
+                if connected:
+                    print(f"  ✅ ATEM: Reconnected {atem_id}", flush=True)
+                    _emit_atem_status(atem_id, 'connected')
+                    with _atem_lock:
+                        _atem_reconnecting.discard(atem_id)
+                    return
+                else:
+                    print(f"  ❌ ATEM: Reconnect timed out for {atem_id}", flush=True)
+                    with _atem_lock:
+                        _atem_clients.pop(atem_id, None)
+            except Exception as e:
+                print(f"  ❌ ATEM: Reconnect error for {atem_id}: {e}", flush=True)
+                with _atem_lock:
+                    _atem_clients.pop(atem_id, None)
+                    _atem_connecting.pop(atem_id, None)
+
+    t = threading.Thread(target=_loop, daemon=True, name=f"atem-reconnect-{atem_id}")
+    t.start()
+
 
 def _should_use_sim(atem_ip: str) -> bool:
     if os.environ.get("PRODUCTIONAIO_ATEM_SIM", "0") == "1":
@@ -145,6 +215,7 @@ def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
                 switcher = AtemSimulator(name=f"{atem_id}-sim")
                 switcher.connect()
                 _atem_clients[atem_id] = switcher
+                _atem_registered[atem_id] = atem_ip
             print(f"  ✅ ATEM Simulator connected for {atem_id} ({atem_ip})")
             return True
 
@@ -155,10 +226,11 @@ def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
         print(f"  📡 ATEM: Connecting to {atem_id} at {atem_ip} (background)...", flush=True)
         switcher.connect(atem_ip, connTimeout=60)
 
-        # Register the client immediately so get_status reports "connecting"
+        # Register so get_status reports "connecting" and reconnect knows the IP
         with _atem_lock:
             _atem_clients[atem_id] = switcher
             _atem_connecting[atem_id] = True
+            _atem_registered[atem_id] = atem_ip
 
         # Wait for handshake in a background daemon thread
         def _wait_for_connection():
@@ -167,10 +239,13 @@ def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
                 _atem_connecting.pop(atem_id, None)
             if connected:
                 print(f"  ✅ ATEM Connected to {atem_id} at {atem_ip}", flush=True)
+                _emit_atem_status(atem_id, 'connected')
             else:
                 print(f"  ❌ ATEM: {atem_id} at {atem_ip} did not connect within 60s", flush=True)
                 with _atem_lock:
                     _atem_clients.pop(atem_id, None)
+                _emit_atem_status(atem_id, 'disconnected')
+                _start_atem_reconnect(atem_id, atem_ip)
 
         t = threading.Thread(target=_wait_for_connection, daemon=True,
                              name=f"atem-connect-{atem_id}")
@@ -380,6 +455,16 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
 
         return True
 
+    except (ConnectionResetError, ConnectionAbortedError, OSError) as e:
+        print(f"  ❌ ATEM Connection drop for {atem_id}: {e}", flush=True)
+        with _atem_lock:
+            _atem_clients.pop(atem_id, None)
+            _atem_connecting.pop(atem_id, None)
+            ip = _atem_registered.get(atem_id)
+        _emit_atem_status(atem_id, 'disconnected')
+        if ip:
+            _start_atem_reconnect(atem_id, ip)
+        return False
     except Exception as e:
         print(f"  ❌ ATEM Error for {atem_id}: {e}")
         return False
@@ -433,15 +518,21 @@ def get_status() -> Dict[str, Any]:
                 "status": "connecting" if is_connecting else "connected",
                 "sim": is_sim,
             }
+        # Include ATEMs that are registered but currently reconnecting
+        for atem_id in _atem_reconnecting:
+            if atem_id not in statuses:
+                statuses[atem_id] = {"status": "reconnecting", "sim": False}
     return statuses
 
 
 def disconnect_atem(atem_id: Optional[str] = None):
-    """Disconnect ATEM switcher(s)."""
+    """Disconnect ATEM switcher(s) — removes from registered to stop reconnect loops."""
     global _atem_clients
 
     with _atem_lock:
         if atem_id:
+            _atem_registered.pop(atem_id, None)
+            _atem_reconnecting.discard(atem_id)
             if atem_id in _atem_clients:
                 try:
                     _atem_clients[atem_id].disconnect()
@@ -450,6 +541,8 @@ def disconnect_atem(atem_id: Optional[str] = None):
                 del _atem_clients[atem_id]
                 print(f"  🔌 ATEM Disconnected: {atem_id}")
         else:
+            _atem_registered.clear()
+            _atem_reconnecting.clear()
             for atem_id_key, switcher in list(_atem_clients.items()):
                 try:
                     switcher.disconnect()
