@@ -1191,6 +1191,18 @@ ipcMain.handle('get-connection-mode', async () => {
     return { mode: 'local', connected: !!zmqSocket };
 });
 
+// First-launch setup flag
+ipcMain.handle('check-first-launch', async () => {
+    const setupFlagPath = path.join(app.getPath('userData'), 'setup-complete.json');
+    return { isFirstLaunch: !fs.existsSync(setupFlagPath) };
+});
+
+ipcMain.handle('complete-setup', async () => {
+    const setupFlagPath = path.join(app.getPath('userData'), 'setup-complete.json');
+    fs.writeFileSync(setupFlagPath, JSON.stringify({ completedAt: new Date().toISOString() }));
+    return { status: 'ok' };
+});
+
 // Export project — show save dialog then tell backend to write file
 ipcMain.handle('export-project', async (event, { profileName }) => {
     const result = await dialog.showSaveDialog(mainWindow, {
@@ -1342,6 +1354,14 @@ app.whenReady().then(() => {
                     click: () => {
                         if (mainWindow && !mainWindow.isDestroyed()) {
                             mainWindow.webContents.send('menu-action', 'settings');
+                        }
+                    }
+                },
+                {
+                    label: 'Setup Wizard...',
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.webContents.send('menu-action', 'redo-setup');
                         }
                     }
                 },

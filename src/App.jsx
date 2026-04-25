@@ -77,6 +77,7 @@ function App() {
     const [profiles, setProfiles] = React.useState([]);
     const [lastConnectedProfile, setLastConnectedProfile] = React.useState(null);
     const [showWizard, setShowWizard] = React.useState(false);
+    const [showFirstLaunchSetup, setShowFirstLaunchSetup] = React.useState(false);
     const [bridgeStatus, setBridgeStatus] = React.useState(null);
     const [savedBridges, setSavedBridges] = React.useState([]);
     const [connectedOperators, setConnectedOperators] = React.useState([]);
@@ -802,6 +803,9 @@ function App() {
                 case 'reset-all':
                     handleResetAll();
                     break;
+                case 'redo-setup':
+                    setShowFirstLaunchSetup(true);
+                    break;
             }
         };
 
@@ -1495,6 +1499,17 @@ function App() {
                 machineIdRef.current
             );
 
+            // Check for first-launch setup
+            try {
+                const flResp = await ipcRenderer.invoke('check-first-launch');
+                if (flResp?.isFirstLaunch) {
+                    setLoadingProgress(100);
+                    setCurrentView(VIEW.HOME);
+                    setShowFirstLaunchSetup(true);
+                    return;
+                }
+            } catch (e) { /* best effort — proceed normally if check fails */ }
+
             // Always show home screen — no auto-reconnect
             setLoadingProgress(100);
             setCurrentView(VIEW.HOME);
@@ -1533,6 +1548,23 @@ function App() {
 
         // Refresh profiles list
         refreshProfiles();
+    };
+
+    // First-launch setup completion — write flag, save profile, connect
+    const handleFirstLaunchComplete = async (profileData) => {
+        setShowFirstLaunchSetup(false);
+        try {
+            await ipcRenderer.invoke('complete-setup');
+        } catch (e) { /* best effort */ }
+        await handleWizardComplete(profileData);
+    };
+
+    // First-launch setup skipped — write flag so it won't show again
+    const handleFirstLaunchSkip = async () => {
+        setShowFirstLaunchSetup(false);
+        try {
+            await ipcRenderer.invoke('complete-setup');
+        } catch (e) { /* best effort */ }
     };
 
     // Remote wizard complete — operator pushes config to bridge via relay
@@ -2452,6 +2484,14 @@ function App() {
                 />
             )}
             <ToastContainer />
+
+            {/* First-Launch Setup — shown on first install or via File → Setup Wizard */}
+            {showFirstLaunchSetup && (
+                <FirstLaunchSetup
+                    onComplete={handleFirstLaunchComplete}
+                    onSkip={handleFirstLaunchSkip}
+                />
+            )}
 
             {/* Setup Wizard — overlay on any view */}
             {showWizard && (
