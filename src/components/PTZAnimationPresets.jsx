@@ -174,7 +174,7 @@ function PTZAnimationPresets({
                                     ↻
                                 </button>
                                 <button
-                                    className={`animation-loop-btn ${loopMode === 'bounce' ? 'active' : ''}`}
+                                    className={`animation-loop-btn animation-bounce-btn ${loopMode === 'bounce' ? 'active' : ''}`}
                                     onClick={(e) => handleLoopToggle(e, slotId, 'bounce')}
                                     title={loopMode === 'bounce' ? 'Bounce on — click to turn off' : 'Bounce: ping-pong back and forth'}
                                     type="button"

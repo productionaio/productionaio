@@ -20,19 +20,35 @@ function _reverseCmd(cmd) {
 }
 
 // Reverse a keyframe sequence for bounce mode.
-// Reverses both the command order (with direction flip) and the inter-frame timing gaps,
-// so the camera retraces its path at the same speed profile.
+// Each movement command at index i runs for gaps[i] ms. The last keyframe is always
+// a stop marker. We pair each movement command with its run-duration, reverse the
+// pairs, flip the directions, and reconstruct timestamps — so the camera retraces
+// its exact speed profile in reverse.
 function _buildBounceKeyframes(keyframes) {
     if (!keyframes || keyframes.length < 2) return keyframes || [];
+
+    // gaps[i] = how long command i runs before command i+1 fires
     const gaps = keyframes.slice(1).map((kf, i) => kf.t - keyframes[i].t);
-    const reversedCmds = [...keyframes].reverse().map(kf => _reverseCmd(kf.cmd));
-    const reversedGaps = [...gaps].reverse();
+
+    // Movement frames are everything before the final stop.
+    // Pair each with the duration it runs for (gaps[i]), then reverse the pairs.
+    const pairs = keyframes.slice(0, -1).map((kf, i) => ({
+        cmd: _reverseCmd(kf.cmd),
+        duration: gaps[i],
+    }));
+    pairs.reverse();
+
+    // Reconstruct timestamps from the reversed pairs
     let t = 0;
-    return reversedCmds.map((cmd, i) => {
-        const kf = { t, cmd };
-        if (i < reversedGaps.length) t += reversedGaps[i];
+    const result = pairs.map(pair => {
+        const kf = { t, cmd: pair.cmd };
+        t += pair.duration;
         return kf;
     });
+
+    // Final stop lands exactly at preset.duration (sum of all gaps)
+    result.push({ t, cmd: { direction: 'stop' } });
+    return result;
 }
 
 // Main App Component
