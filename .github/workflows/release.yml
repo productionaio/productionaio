@@ -133,16 +133,18 @@ jobs:
         run: |
           gh api "repos/augusteye/productionaio/releases?per_page=100" \
             --jq ".[] | select(.tag_name==\"${{ github.ref_name }}\" and .draft==true) | .id" \
-            | while read id; do
+            | while read -r id; do
                 echo "Deleting draft release $id"
                 gh api -X DELETE "repos/augusteye/productionaio/releases/$id" || true
               done
+          echo "Draft cleanup done"
 
       - name: Create and publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create ${{ github.ref_name }} \
+            --repo augusteye/productionaio \
             --title "ProductionAIO ${{ github.ref_name }}" \
             --generate-notes \
             release-assets/*
