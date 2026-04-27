@@ -112,7 +112,7 @@
         "provider": "github",
         "owner": "augusteye",
         "repo": "productionaio",
-        "releaseType": "release"
+        "releaseType": "draft"
       }
     ],
     "extraResources": [

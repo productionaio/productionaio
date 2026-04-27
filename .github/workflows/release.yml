@@ -97,14 +97,19 @@ jobs:
     needs: [build-mac-arm64, build-win]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Update release notes
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          prerelease: false
-          name: "ProductionAIO ${{ github.ref_name }}"
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_ID=$(gh api repos/augusteye/productionaio/releases \
+            --jq ".[] | select(.tag_name==\"${{ github.ref_name }}\") | .id" | head -1)
+          if [ -z "$RELEASE_ID" ]; then
+            echo "No release found for tag ${{ github.ref_name }}"; exit 1
+          fi
+          gh api --method PATCH repos/augusteye/productionaio/releases/$RELEASE_ID \
+            -f draft=false \
+            -f name="ProductionAIO ${{ github.ref_name }}" \
+            -f generate_release_notes=true
 
   # Trigger immediate sync on VPS update mirror so electron-updater
   # can fetch from updates.productionaio.com right away.
