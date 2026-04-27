@@ -20,33 +20,37 @@ function _reverseCmd(cmd) {
 }
 
 // Reverse a keyframe sequence for bounce mode.
-// Each movement command at index i runs for gaps[i] ms. The last keyframe is always
-// a stop marker. We pair each movement command with its run-duration, reverse the
-// pairs, flip the directions, and reconstruct timestamps — so the camera retraces
-// its exact speed profile in reverse.
+// Recordings always contain stop commands (when the joystick is released mid-recording
+// and as a final stop marker). Including these stops when reversing causes the bounce
+// pass to open with a stop at t=0, so the camera never visibly moves.
+//
+// Fix: extract only the actual movement segments (non-stop commands), each paired
+// with the duration it runs until the NEXT keyframe. Reverse and flip those segments.
+// This correctly retraces the camera's path regardless of how many stops were recorded.
 function _buildBounceKeyframes(keyframes) {
     if (!keyframes || keyframes.length < 2) return keyframes || [];
 
-    // gaps[i] = how long command i runs before command i+1 fires
-    const gaps = keyframes.slice(1).map((kf, i) => kf.t - keyframes[i].t);
+    // Collect movement-only segments: each non-stop command paired with how long
+    // it runs (time until the next keyframe). Stops are ignored.
+    const segments = [];
+    for (let i = 0; i < keyframes.length - 1; i++) {
+        const kf = keyframes[i];
+        if (!kf.cmd || kf.cmd.direction === 'stop') continue;
+        const duration = keyframes[i + 1].t - kf.t;
+        if (duration > 0) segments.push({ cmd: kf.cmd, duration });
+    }
 
-    // Movement frames are everything before the final stop.
-    // Pair each with the duration it runs for (gaps[i]), then reverse the pairs.
-    const pairs = keyframes.slice(0, -1).map((kf, i) => ({
-        cmd: _reverseCmd(kf.cmd),
-        duration: gaps[i],
-    }));
-    pairs.reverse();
+    // Nothing to bounce (recording had no real movement)
+    if (segments.length === 0) return [{ t: 0, cmd: { direction: 'stop' } }];
 
-    // Reconstruct timestamps from the reversed pairs
+    // Reverse the order and flip each direction so the camera retraces its path
+    segments.reverse();
     let t = 0;
-    const result = pairs.map(pair => {
-        const kf = { t, cmd: pair.cmd };
-        t += pair.duration;
+    const result = segments.map(seg => {
+        const kf = { t, cmd: _reverseCmd(seg.cmd) };
+        t += seg.duration;
         return kf;
     });
-
-    // Final stop lands exactly at preset.duration (sum of all gaps)
     result.push({ t, cmd: { direction: 'stop' } });
     return result;
 }
@@ -529,7 +533,11 @@ function App() {
                     schedulePass(preset.keyframes, preset.duration, onForwardDone);
                 }, ANIM_SETTLE_MS)];
             } else if (loopMode === 'bounce') {
-                schedulePass(_buildBounceKeyframes(preset.keyframes), preset.duration, onBounceDone);
+                const bounceKf = _buildBounceKeyframes(preset.keyframes);
+                // Use the actual bounce duration (sum of movement segments, may differ
+                // from preset.duration which includes stops) so onBounceDone fires promptly.
+                const bounceDuration = bounceKf.length > 1 ? bounceKf[bounceKf.length - 1].t : 0;
+                schedulePass(bounceKf, bounceDuration, onBounceDone);
             } else {
                 setAnimPlaying(null);
             }
