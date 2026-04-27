@@ -116,7 +116,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,   # UPX disabled — corrupts pyzmq .pyd/.dll on Windows
     console=True,  # MUST be True — Electron reads stdout for __ZMQ_PORT__
 )
 
@@ -125,7 +125,7 @@ coll = COLLECT(
     a.binaries,
     a.datas,
     strip=False,
-    upx=True,
+    upx=False,   # UPX disabled — corrupts pyzmq .pyd/.dll on Windows
     upx_exclude=[],
     name='paio-backend',
 )

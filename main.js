@@ -44,6 +44,17 @@ const RELAY_RECONNECT_CAP_MS = 30000;
 const RELAY_RECONNECT_MAX = 10;
 
 // Safe logging function that handles EPIPE errors (module-level so all functions can use it)
+// On Windows, also writes to a log file in userData so crashes are diagnosable without DevTools.
+let _logStream = null;
+if (process.platform === 'win32') {
+    try {
+        const logDir = app.getPath('userData');
+        const logPath = path.join(logDir, 'paio-backend.log');
+        _logStream = fs.createWriteStream(logPath, { flags: 'a' });
+        _logStream.write(`\n--- Session started ${new Date().toISOString()} ---\n`);
+    } catch (e) { _logStream = null; }
+}
+
 const safeLog = (message, isError = false) => {
     try {
         if (isError) {
@@ -59,6 +70,9 @@ const safeLog = (message, isError = false) => {
                 // Even error logging failed, ignore
             }
         }
+    }
+    if (_logStream) {
+        try { _logStream.write(`[${new Date().toISOString()}] ${message}\n`); } catch (e) {}
     }
 };
 
@@ -187,6 +201,7 @@ function startPythonBackend() {
             pythonProcess = spawn(binaryPath, ['--config-dir', configDir], {
                 cwd: pyDistDir,
                 stdio: ['ignore', 'pipe', 'pipe'],
+                windowsHide: true,   // prevent console window flash on Windows
                 env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', PAIO_RESOURCES_PATH: process.resourcesPath }
             });
         } catch (spawnError) {

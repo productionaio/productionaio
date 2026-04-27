@@ -18,7 +18,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
       - uses: actions/setup-python@v5
         with:
@@ -48,17 +47,18 @@ jobs:
 
       - name: Build Electron app (mac arm64)
         run: npx electron-builder --mac --arm64 --publish never
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload Mac artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: mac-artifacts
+          name: mac-arm64
           path: |
             dist/*.dmg
-            dist/*.dmg.blockmap
-            dist/*.zip
-            dist/*.zip.blockmap
+            dist/*.blockmap
             dist/latest-mac.yml
+          retention-days: 1
 
   build-win:
     runs-on: windows-latest
@@ -68,7 +68,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
       - uses: actions/setup-python@v5
         with:
@@ -85,6 +84,26 @@ jobs:
           pyinstaller paio-backend.spec --clean --noconfirm
           dir dist\paio-backend\
 
+      - name: Smoke-test Python backend
+        shell: pwsh
+        run: |
+          $proc = Start-Process `
+            -FilePath "py_backend\dist\paio-backend\paio-backend.exe" `
+            -RedirectStandardOutput "backend_out.txt" `
+            -RedirectStandardError  "backend_err.txt" `
+            -PassThru -NoNewWindow
+          Start-Sleep -Seconds 5
+          $proc | Stop-Process -Force -ErrorAction SilentlyContinue
+          $out = Get-Content "backend_out.txt" -ErrorAction SilentlyContinue
+          $err = Get-Content "backend_err.txt" -ErrorAction SilentlyContinue
+          Write-Host "=== stdout ===" ; if ($out) { $out } else { "(empty)" }
+          Write-Host "=== stderr ===" ; if ($err) { $err } else { "(empty)" }
+          if (-not ($out -match "__ZMQ_PORT__")) {
+            Write-Error "Backend did not emit __ZMQ_PORT__ — startup failed"
+            exit 1
+          }
+          Write-Host "✅ Backend smoke test passed"
+
       - name: Download go2rtc (win64)
         shell: pwsh
         run: |
@@ -98,46 +117,33 @@ jobs:
 
       - name: Build Electron app (Windows x64)
         run: npx electron-builder --win --x64 --publish never
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: win-artifacts
+          name: win-x64
           path: |
             dist/*.exe
-            dist/*.exe.blockmap
+            dist/*.blockmap
             dist/latest.yml
+          retention-days: 1
 
   finalize-release:
     needs: [build-mac-arm64, build-win]
     runs-on: ubuntu-latest
     steps:
-      - name: Download Mac artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: mac-artifacts
-          path: release-assets
+      - uses: actions/checkout@v4
 
-      - name: Download Windows artifacts
+      - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
-          name: win-artifacts
           path: release-assets
+          merge-multiple: true
 
       - name: List release assets
         run: ls -lh release-assets/
-
-      - name: Delete any existing drafts for this tag
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh api "repos/augusteye/productionaio/releases?per_page=100" \
-            --jq ".[] | select(.tag_name==\"${{ github.ref_name }}\" and .draft==true) | .id" \
-            | while read -r id; do
-                echo "Deleting draft release $id"
-                gh api -X DELETE "repos/augusteye/productionaio/releases/$id" || true
-              done
-          echo "Draft cleanup done"
 
       - name: Create and publish release
         env:
@@ -149,9 +155,6 @@ jobs:
             --generate-notes \
             release-assets/*
 
-  # Trigger immediate sync on VPS update mirror so electron-updater
-  # can fetch from updates.productionaio.com right away.
-  # (VPS also polls every 5 min via systemd timer as a fallback.)
   sync-update-mirror:
     needs: [finalize-release]
     runs-on: ubuntu-latest
