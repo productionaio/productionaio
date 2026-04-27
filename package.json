@@ -111,7 +111,8 @@
       {
         "provider": "github",
         "owner": "augusteye",
-        "repo": "productionaio"
+        "repo": "productionaio",
+        "releaseType": "release"
       }
     ],
     "extraResources": [
