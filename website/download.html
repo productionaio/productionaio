@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Download — Production AIO</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+  <script type="text/babel" src="shared.jsx"></script>
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    // Fetch latest version info from the update server YML files
+    function useLatestRelease() {
+      const [release, setRelease] = useState(null);
+      useEffect(() => {
+        Promise.all([
+          fetch('https://updates.productionaio.com/latest-mac.yml').then(r => r.text()),
+          fetch('https://updates.productionaio.com/latest.yml').then(r => r.text())
+        ]).then(([macYml, winYml]) => {
+          const macVersion = macYml.match(/^version:\s*(.+)$/m)?.[1]?.trim();
+          const macPath    = macYml.match(/^path:\s*(.+)$/m)?.[1]?.trim();
+          const winPath    = winYml.match(/^path:\s*(.+)$/m)?.[1]?.trim();
+          if (macVersion && macPath && winPath) {
+            setRelease({
+              version: `v${macVersion}`,
+              mac: { file: macPath, href: `https://updates.productionaio.com/${macPath}` },
+              win: { file: winPath, href: `https://updates.productionaio.com/${winPath}` }
+            });
+          }
+        }).catch(() => {
+          // Fallback: link to GitHub releases page
+          setRelease({ fallback: true });
+        });
+      }, []);
+      return release;
+    }
+
+    const macIcon = (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M17.6 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.7-3-2-3.7-2-1.6-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.3 2.5 1.3-.1 1.8-.9 3.4-.9 1.6 0 2 .9 3.4.8 1.4 0 2.3-1.3 3.2-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-3.8zM15 4.7c.7-.9 1.2-2.1 1.1-3.4-1 0-2.3.7-3 1.6-.6.8-1.2 2-1.1 3.2 1.1.1 2.3-.6 3-1.4z"/>
+      </svg>
+    );
+    const winIcon = (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M3 5.5L10.5 4.5V11.5H3V5.5ZM3 12.5H10.5V19.5L3 18.5V12.5ZM11.5 4.5L21 3V11.5H11.5V4.5ZM11.5 12.5H21V21L11.5 19.5V12.5Z"/>
+      </svg>
+    );
+    const linuxIcon = (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M12 2C9.5 2 8 4 8 6c0 1 .3 1.8.5 2.5C7 10 6 12 6 14c0 1.5.5 3 1.5 4-1 .5-2 1.5-2.5 3-.3.8 0 1.5.8 1.7 1 .3 2-.3 2.7-1 1 1 2.3 1.3 3.5 1.3s2.5-.3 3.5-1.3c.7.7 1.7 1.3 2.7 1 .8-.2 1.1-.9.8-1.7-.5-1.5-1.5-2.5-2.5-3 1-1 1.5-2.5 1.5-4 0-2-1-4-2.5-5.5.2-.7.5-1.5.5-2.5 0-2-1.5-4-4-4z"/>
+      </svg>
+    );
+
+    const App = () => {
+      const release = useLatestRelease();
+      const version = release?.version || '';
+      const ghReleasesUrl = 'https://github.com/augusteye/productionaio/releases/latest';
+
+      const builds = [
+        {
+          os: 'macOS',
+          arch: 'Apple Silicon (arm64)',
+          file: release?.mac?.file || null,
+          href: release?.fallback ? ghReleasesUrl : (release?.mac?.href || null),
+          primary: true,
+          icon: macIcon
+        },
+        {
+          os: 'Windows',
+          arch: 'x64',
+          file: release?.win?.file || null,
+          href: release?.fallback ? ghReleasesUrl : (release?.win?.href || null),
+          primary: false,
+          icon: winIcon
+        },
+        {
+          os: 'Linux',
+          arch: 'x86_64 — coming soon',
+          file: null,
+          href: null,
+          primary: false,
+          icon: linuxIcon
+        }
+      ];
+
+      return (
+        <>
+          <Nav current="download"/>
+          <PageHero
+            eyebrow={`DOWNLOAD${version ? ' · ' + version : ''}`}
+            title="Grab the console. Set up the relay."
+            sub="Download the console for your laptop. Then run a one-liner on your relay box (Pi, NUC, or VPS) and you're connected. Whole setup is under five minutes."/>
+          <section className="section">
+            <div className="container">
+              <div className="label" style={{marginBottom: 14}}>01 — INSTALL THE CONSOLE</div>
+              <div style={{display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, marginBottom: 56}}>
+                {builds.map((b, i) => (
+                  <div key={i} style={{
+                    border: b.primary ? '1px solid var(--line-strong)' : '1px solid var(--line)',
+                    borderRadius: 6,
+                    background: 'var(--bg-1)',
+                    padding: 24,
+                    display: 'flex', flexDirection: 'column',
+                    position: 'relative',
+                    opacity: b.href ? 1 : 0.6
+                  }}>
+                    {b.primary && (
+                      <span className="pill" style={{
+                        position: 'absolute', top: 16, right: 16
+                      }}><span className="pill-dot"/>Latest</span>
+                    )}
+                    <div style={{
+                      width: 44, height: 44, borderRadius: 6,
+                      background: 'var(--bg-2)', border: '1px solid var(--line)',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      color: 'var(--fg)', marginBottom: 18
+                    }}>{b.icon}</div>
+                    <h3 style={{
+                      margin: '0 0 4px', fontSize: 20, fontWeight: 500,
+                      letterSpacing: '-0.015em'
+                    }}>{b.os}</h3>
+                    <span className="mono" style={{
+                      color: 'var(--fg-muted)', fontSize: 12, marginBottom: 18
+                    }}>{b.arch}</span>
+                    {b.href ? (
+                      <a href={b.href}
+                         className={b.primary ? 'btn btn-primary' : 'btn'}
+                         style={{justifyContent: 'center', marginBottom: 14}}>
+                        {release ? `Download ${version}` : 'Download'}
+                      </a>
+                    ) : (
+                      <div className="btn" style={{
+                        justifyContent: 'center', marginBottom: 14,
+                        cursor: 'not-allowed', opacity: 0.5
+                      }}>
+                        Coming soon
+                      </div>
+                    )}
+                    {b.file && (
+                      <div style={{
+                        fontFamily: 'var(--mono)', fontSize: 10.5,
+                        color: 'var(--fg-dim)', letterSpacing: '0.04em',
+                        paddingTop: 12, borderTop: '1px solid var(--line)'
+                      }}>
+                        <div>{b.file}</div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="label" style={{marginBottom: 14}}>02 — SET UP THE RELAY</div>
+              <div style={{
+                border: '1px solid var(--line)', borderRadius: 6,
+                background: '#0a0c0f',
+                overflow: 'hidden', marginBottom: 56
+              }}>
+                <div style={{
+                  display: 'flex', alignItems: 'center', gap: 8,
+                  padding: '10px 14px',
+                  borderBottom: '1px solid var(--line)',
+                  background: 'var(--bg-1)'
+                }}>
+                  <span style={{width: 9, height: 9, borderRadius: '50%', background: '#ed6a5e'}}/>
+                  <span style={{width: 9, height: 9, borderRadius: '50%', background: '#f5bf4f'}}/>
+                  <span style={{width: 9, height: 9, borderRadius: '50%', background: '#61c554'}}/>
+                  <span className="label-dim" style={{marginLeft: 12}}>relay-host : ~</span>
+                </div>
+                <pre style={{
+                  margin: 0, padding: '20px 24px',
+                  fontFamily: 'var(--mono)', fontSize: 13,
+                  color: 'var(--fg)', lineHeight: 1.7,
+                  whiteSpace: 'pre-wrap'
+                }}>
+<span style={{color: 'var(--fg-dim)'}}># pi · debian · ubuntu · macOS</span>{'\n'}
+<span style={{color: 'var(--preview)'}}>$</span> curl -sSL get.productionaio.com/relay | bash{'\n\n'}
+<span style={{color: 'var(--fg-muted)'}}>›</span> downloading productionaio-relay...{'\n'}
+<span style={{color: 'var(--fg-muted)'}}>›</span> installing systemd unit...{'\n'}
+<span style={{color: 'var(--fg-muted)'}}>›</span> generating pairing token: <span style={{color: '#8aaaff'}}>GNP8-PRY4</span>{'\n'}
+<span style={{color: 'var(--fg-muted)'}}>›</span> relay listening on <span style={{color: 'var(--fg)'}}>:8081</span>{'\n\n'}
+<span style={{color: '#6dd17f'}}>✓ Ready. Open the console and paste the token.</span>
+                </pre>
+              </div>
+
+              <div className="label" style={{marginBottom: 14}}>03 — REQUIREMENTS</div>
+              <div style={{
+                display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 0,
+                border: '1px solid var(--line)', borderRadius: 6,
+                background: 'var(--bg-1)', overflow: 'hidden'
+              }}>
+                {[
+                  ['CONSOLE', 'macOS 11+ (arm64) · Windows 10+ (x64)'],
+                  ['RELAY', 'Raspberry Pi 4 · any x86_64 Linux · macOS · 256 MB RAM'],
+                  ['NETWORK', 'Console & relay on same LAN OR relay on a reachable VPS'],
+                  ['STORAGE', '~120 MB for the binary, ~50 MB per scene library']
+                ].map(([k, v], i) => (
+                  <div key={i} style={{
+                    padding: '20px 24px',
+                    borderRight: i % 2 === 0 ? '1px solid var(--line)' : 'none',
+                    borderBottom: i < 2 ? '1px solid var(--line)' : 'none'
+                  }}>
+                    <div className="label-dim" style={{marginBottom: 8}}>{k}</div>
+                    <div style={{fontSize: 14, color: 'var(--fg)'}}>{v}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{
+                marginTop: 56,
+                padding: 24,
+                border: '1px solid var(--line)', borderRadius: 6,
+                background: 'var(--bg-1)',
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                gap: 16, flexWrap: 'wrap'
+              }}>
+                <div>
+                  <div className="label-dim" style={{marginBottom: 6}}>NEXT</div>
+                  <div style={{fontSize: 16, fontWeight: 500}}>Walk through the quick-start guide.</div>
+                </div>
+                <a href="/docs.html" className="btn">Open docs →</a>
+              </div>
+            </div>
+          </section>
+          <Footer/>
+        </>
+      );
+    };
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+name: Deploy Website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H 178.156.243.186 >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Find website root and deploy
+        run: |
+          VPS="root@178.156.243.186"
+
+          # Find the nginx web root for productionaio.com
+          SITE_ROOT=$(ssh "$VPS" "nginx -T 2>/dev/null | grep -A20 'server_name productionaio.com' | grep 'root ' | head -1 | awk '{print \$2}' | tr -d ';'")
+
+          if [ -z "$SITE_ROOT" ]; then
+            # Try common paths
+            for path in /var/www/productionaio.com /var/www/productionaio /var/www/html /opt/productionaio-site; do
+              if ssh "$VPS" "[ -f $path/index.html ]"; then
+                SITE_ROOT=$path
+                break
+              fi
+            done
+          fi
+
+          if [ -z "$SITE_ROOT" ]; then
+            echo "❌ Could not find website root. Checked nginx config and common paths."
+            exit 1
+          fi
+
+          echo "✅ Website root: $SITE_ROOT"
+
+          # Deploy changed files
+          scp website/shared.jsx   "$VPS:$SITE_ROOT/shared.jsx"
+          scp website/download.html "$VPS:$SITE_ROOT/download.html"
+          scp website/hardware.html "$VPS:$SITE_ROOT/hardware.html"
+          scp website/index.html   "$VPS:$SITE_ROOT/index.html"
+
+          echo "✅ Website deployed to $SITE_ROOT"
