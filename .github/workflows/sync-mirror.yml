@@ -14,10 +14,16 @@ jobs:
           username: root
           key: ${{ secrets.VPS_SSH_KEY }}
           script: |
-            GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }} \
-              node /opt/productionaio-relay/relay/update-mirror.js
+            # Find the actual path of update-mirror.js
+            SCRIPT=$(find /opt/productionaio-relay -name "update-mirror.js" 2>/dev/null | head -1)
+            echo "Found sync script at: $SCRIPT"
+            if [ -z "$SCRIPT" ]; then
+              echo "ERROR: update-mirror.js not found, listing /opt/productionaio-relay:"
+              ls -la /opt/productionaio-relay/
+              exit 1
+            fi
+            GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }} node "$SCRIPT"
             echo "Exit code: $?"
             echo "=== Mirror files ==="
-            ls -la /var/www/updates/*.yml 2>/dev/null || echo "no yml files"
-            head -2 /var/www/updates/latest.yml 2>/dev/null || echo "no latest.yml"
-            head -2 /var/www/updates/latest-mac.yml 2>/dev/null || echo "no latest-mac.yml"
+            head -2 /var/www/updates/latest.yml 2>/dev/null
+            head -2 /var/www/updates/latest-mac.yml 2>/dev/null
