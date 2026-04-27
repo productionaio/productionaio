@@ -53,6 +53,7 @@ jobs:
 
   build-win:
     runs-on: windows-latest
+    needs: [build-mac-arm64]
     steps:
       - uses: actions/checkout@v4
 
