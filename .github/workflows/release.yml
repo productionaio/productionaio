@@ -47,13 +47,21 @@ jobs:
         run: npm install
 
       - name: Build Electron app (mac arm64)
-        run: npx electron-builder --mac --arm64 --publish always
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --mac --arm64 --publish never
+
+      - name: Upload Mac artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-artifacts
+          path: |
+            dist/*.dmg
+            dist/*.dmg.blockmap
+            dist/*.zip
+            dist/*.zip.blockmap
+            dist/latest-mac.yml
 
   build-win:
     runs-on: windows-latest
-    needs: [build-mac-arm64]
     steps:
       - uses: actions/checkout@v4
 
@@ -89,27 +97,55 @@ jobs:
         run: npm install
 
       - name: Build Electron app (Windows x64)
-        run: npx electron-builder --win --x64 --publish always
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --x64 --publish never
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-artifacts
+          path: |
+            dist/*.exe
+            dist/*.exe.blockmap
+            dist/latest.yml
 
   finalize-release:
     needs: [build-mac-arm64, build-win]
     runs-on: ubuntu-latest
     steps:
-      - name: Publish draft release
+      - name: Download Mac artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: mac-artifacts
+          path: release-assets
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: win-artifacts
+          path: release-assets
+
+      - name: List release assets
+        run: ls -lh release-assets/
+
+      - name: Delete any existing drafts for this tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          RELEASE_ID=$(gh api repos/augusteye/productionaio/releases \
-            --jq ".[] | select(.tag_name==\"${{ github.ref_name }}\") | .id" | head -1)
-          if [ -z "$RELEASE_ID" ]; then
-            echo "No release found for tag ${{ github.ref_name }}"; exit 1
-          fi
-          gh api --method PATCH repos/augusteye/productionaio/releases/$RELEASE_ID \
-            -f draft=false \
-            -f name="ProductionAIO ${{ github.ref_name }}" \
-            -f generate_release_notes=true
+          gh api "repos/augusteye/productionaio/releases?per_page=100" \
+            --jq ".[] | select(.tag_name==\"${{ github.ref_name }}\" and .draft==true) | .id" \
+            | while read id; do
+                echo "Deleting draft release $id"
+                gh api -X DELETE "repos/augusteye/productionaio/releases/$id" || true
+              done
+
+      - name: Create and publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create ${{ github.ref_name }} \
+            --title "ProductionAIO ${{ github.ref_name }}" \
+            --generate-notes \
+            release-assets/*
 
   # Trigger immediate sync on VPS update mirror so electron-updater
   # can fetch from updates.productionaio.com right away.
