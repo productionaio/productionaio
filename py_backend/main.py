@@ -1,4 +1,5 @@
 import sys
+import io
 import json
 import os
 import time
@@ -10,6 +11,11 @@ import datetime
 import platform
 import threading
 import tempfile
+
+# Force UTF-8 stdout/stderr on Windows — cp1252 cannot encode emoji
+if sys.platform == "win32":
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
 # Log and exit cleanly on SIGTERM/SIGINT so Electron sees a real exit code
 # instead of `code null`. This helps diagnose unexpected kills.

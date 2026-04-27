@@ -202,7 +202,7 @@ function startPythonBackend() {
                 cwd: pyDistDir,
                 stdio: ['ignore', 'pipe', 'pipe'],
                 windowsHide: true,   // prevent console window flash on Windows
-                env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', PAIO_RESOURCES_PATH: process.resourcesPath }
+                env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1', PAIO_RESOURCES_PATH: process.resourcesPath }
             });
         } catch (spawnError) {
             safeLog(`❌ spawn() failed: ${spawnError.message}`, true);
