@@ -1,0 +1,38 @@
+name: VPS Diagnose 2
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - name: SSH diagnostics 2
+        uses: appleboy/ssh-action@v1
+        with:
+          host: 178.156.243.186
+          username: root
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            echo "=== nginx: app.productionaio.com ==="
+            cat /etc/nginx/sites-enabled/app.productionaio.com
+
+            echo ""
+            echo "=== nginx: updates.productionaio.com ==="
+            cat /etc/nginx/sites-enabled/updates.productionaio.com
+
+            echo ""
+            echo "=== relay index.html ==="
+            cat /opt/productionaio-relay/web-operator/index.html
+
+            echo ""
+            echo "=== /var/www/updates/ latest files ==="
+            ls -lht /var/www/updates/ | grep -E "latest|9\.[0-9]+" | head -20
+
+            echo ""
+            echo "=== relay service status ==="
+            systemctl status productionaio-relay --no-pager -l | head -30
+
+            echo ""
+            echo "=== what port is relay on ==="
+            ss -tlnp | grep node || netstat -tlnp 2>/dev/null | grep node || echo "no node process found"
