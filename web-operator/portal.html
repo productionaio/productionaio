@@ -118,6 +118,7 @@
       color: var(--fg-dim);
       padding-left: 14px;
       border-left: 1px solid var(--line);
+      white-space: nowrap;
     }
 
     .nav-cta {
@@ -339,6 +340,27 @@
       box-shadow: none !important;
     }
 
+    /* Constrain the Clerk embed so its content can't overflow our card on
+       narrow viewports. overflow:hidden is only on the container we own — not
+       on Clerk's internals — so any popovers/menus Clerk renders still work. */
+    #sign-in-mount {
+      max-width: 100%;
+      box-sizing: border-box;
+      overflow: hidden;
+    }
+    #sign-in-mount > *,
+    #sign-in-mount .cl-rootBox,
+    #sign-in-mount .cl-card,
+    #sign-in-mount .cl-cardBox {
+      max-width: 100% !important;
+      box-sizing: border-box !important;
+    }
+    #sign-in-mount .cl-headerSubtitle {
+      white-space: normal !important;
+      word-wrap: break-word !important;
+      overflow-wrap: anywhere !important;
+    }
+
     #loading-spinner {
       font-family: var(--mono);
       font-size: 12px;
@@ -388,6 +410,17 @@
         align-items: flex-start;
         gap: 6px;
       }
+    }
+
+    @media (max-width: 480px) {
+      .nav-inner { padding: 10px 16px; gap: 12px; }
+      .nav-tag { display: none; }
+      main { padding: 24px 12px 56px; }
+      .signed-out-card { padding: 20px 16px; }
+      .signed-out-title { font-size: 19px; }
+      .signed-out-sub { font-size: 13px; margin-bottom: 20px; }
+      .card-body { padding: 18px; }
+      .page-title { font-size: 26px; }
     }
   </style>
 </head>
