@@ -296,20 +296,20 @@ function HomeScreen({
                     <div className="home-projects-header">
                         <div className="home-section-label">Projects</div>
                         <div className="home-projects-actions">
-                            <button className="home-action-btn" onClick={onNewProject} title="New Project">
+                            <button className="home-action-btn" onClick={onNewProject} title="Create a new project from scratch">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                                     <line x1="12" y1="5" x2="12" y2="19" />
                                     <line x1="5" y1="12" x2="19" y2="12" />
                                 </svg>
-                                New
+                                New project
                             </button>
-                            <button className="home-action-btn" onClick={handleImport} title="Import Project">
+                            <button className="home-action-btn" onClick={handleImport} title="Import a project from a file">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                                     <polyline points="7 10 12 15 17 10" />
                                     <line x1="12" y1="15" x2="12" y2="3" />
                                 </svg>
-                                Import
+                                Import file
                             </button>
                         </div>
                     </div>
@@ -369,7 +369,17 @@ function HomeScreen({
                         </div>
                     ) : (
                         <div className="home-empty-projects">
-                            <p>No projects yet. Create one to get started.</p>
+                            <span className="label">No projects yet</span>
+                            <p className="empty-hint">
+                                A project saves your switcher, cameras, mixer, and labels in one place. Create one to load it instantly the next time you open the app.
+                            </p>
+                            <button className="home-action-btn" onClick={onNewProject}>
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <line x1="12" y1="5" x2="12" y2="19" />
+                                    <line x1="5" y1="12" x2="19" y2="12" />
+                                </svg>
+                                Create your first project
+                            </button>
                         </div>
                     )}
                 </div>

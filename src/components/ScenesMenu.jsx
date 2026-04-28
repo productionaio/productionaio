@@ -78,15 +78,22 @@ function ScenesMenu({ onRecall, onStore, storedSceneIds, sceneLoading, sceneName
             {isOpen && (
                 <div className="scenes-menu-dropdown">
                     <div className="scenes-menu-header">
-                        <span className="scenes-menu-title">{storeMode ? 'Store to...' : 'Scenes'}</span>
+                        <span className="scenes-menu-title">{storeMode ? 'Store to slot…' : 'Scenes'}</span>
                         <button
                             className={`scenes-menu-store-toggle ${storeMode ? 'active' : ''}`}
                             onClick={() => setStoreMode(!storeMode)}
-                            title={storeMode ? 'Cancel store' : 'Store current state'}
+                            title={storeMode ? 'Cancel store' : 'Store current camera + switcher state to a slot'}
                         >
-                            {storeMode ? 'Cancel' : 'Store'}
+                            {storeMode ? 'Cancel' : 'Store current'}
                         </button>
                     </div>
+                    {(storedSceneIds?.length ?? 0) === 0 && !storeMode && (
+                        <div className="scenes-menu-empty">
+                            <p className="empty-hint">
+                                Save your camera positions and switcher state together. Press <strong>Store current</strong> to capture a moment, then recall it any time with <kbd>Ctrl</kbd>+1–8.
+                            </p>
+                        </div>
+                    )}
                     <div className="scenes-menu-list">
                         {sceneSlots.map((id) => {
                             const isStored = storedSceneIds?.includes(id);

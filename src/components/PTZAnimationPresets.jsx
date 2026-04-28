@@ -100,9 +100,41 @@ function PTZAnimationPresets({
         return `${(ms / 1000).toFixed(1)}s`;
     };
 
+    const hasAnyPreset = Object.keys(presets).length > 0;
+    const activeSlot = recording?.slot ?? playing?.slot ?? null;
+    const activePreset = activeSlot ? presets[activeSlot] : null;
+    const activeLoopMode = activePreset?.loopMode || 'none';
+    const activeName = activePreset?.label ? `"${activePreset.label}"` : `slot ${activeSlot}`;
+    const statusText = recording
+        ? `Recording ${activeName}…`
+        : playing
+            ? `Playing ${activeName}${activeLoopMode === 'loop' ? ' · loop' : activeLoopMode === 'bounce' ? ' · bounce' : ''}`
+            : hasAnyPreset
+                ? 'Tap a slot to play'
+                : '';
+    const statusClass = recording ? 'recording' : playing ? 'playing' : '';
+    const stopActive = !!recording || !!playing;
+    const handleStop = () => {
+        if (recording) onStopRecording();
+        else if (playing) onStopPlayback();
+    };
+
     return (
         <div className="ptz-animation-presets">
-            <div className="animation-preset-label">Animations</div>
+            <div className="animation-preset-header">
+                <span className="animation-preset-label">Animations</span>
+                <span className={`animation-preset-status ${statusClass}`}>{statusText}</span>
+                <button
+                    type="button"
+                    className={`animation-stop-btn ${stopActive ? 'active' : ''}`}
+                    onClick={handleStop}
+                    disabled={!stopActive}
+                    title={recording ? 'Stop recording' : playing ? 'Stop playback' : 'Nothing to stop'}
+                >
+                    <span className="animation-stop-glyph">■</span>
+                    Stop
+                </button>
+            </div>
             <div className="animation-preset-slots">
                 {[1, 2, 3, 4, 5, 6].map((slotId) => {
                     const preset = presets[slotId];
@@ -187,6 +219,13 @@ function PTZAnimationPresets({
                     );
                 })}
             </div>
+            {!hasAnyPreset && !recording && (
+                <div className="animation-empty-hint">
+                    <p className="empty-hint">
+                        Hold <strong style={{color: 'var(--program)'}}>REC</strong> on a slot, move the camera, then press <strong>Stop</strong> to save the path. Tap the slot to replay it.
+                    </p>
+                </div>
+            )}
         </div>
     );
 }

@@ -2204,20 +2204,35 @@ function App() {
                     {/* ─── PTZ Panel ─── */}
                     {cameras.length > 0 && (
                         <div className="panel panel-ptz">
-                            <div className="panel-header"><span className="panel-accent accent-ptz"></span><span className="panel-title">PTZ</span></div>
+                            <div className="panel-header"><span className="panel-accent accent-ptz"></span><span className="panel-title">Cameras</span></div>
                             <div className="panel-body">
                                 {cameras.length > 1 && (
                                     <div className="ptz-cam-selector">
-                                        {cameras.map((camera) => (
-                                            <button
-                                                key={camera.id}
-                                                className={`ptz-cam-btn ${selectedCamera === camera.id ? 'active' : ''}`}
-                                                onClick={() => setSelectedCamera(camera.id)}
-                                                type="button"
-                                            >
-                                                {camera.id}
-                                            </button>
-                                        ))}
+                                        {cameras.map((camera) => {
+                                            const camStatus = deviceStatus.cameras?.[camera.id]?.status;
+                                            const dotClass = camStatus === 'connected' ? 'ok'
+                                                : camStatus === 'reconnecting' || camStatus === 'connecting' ? 'warn'
+                                                : camStatus === 'disconnected' ? 'error'
+                                                : '';
+                                            const ping = devicePings[camera.id];
+                                            const tipStatus = camStatus === 'connected' ? 'Connected'
+                                                : camStatus === 'reconnecting' || camStatus === 'connecting' ? 'Connecting'
+                                                : camStatus === 'disconnected' ? 'Disconnected'
+                                                : 'No status';
+                                            const tip = ping?.reachable ? `${tipStatus} · ${ping.latency_ms}ms` : tipStatus;
+                                            return (
+                                                <button
+                                                    key={camera.id}
+                                                    className={`ptz-cam-btn ${selectedCamera === camera.id ? 'active' : ''}`}
+                                                    onClick={() => setSelectedCamera(camera.id)}
+                                                    type="button"
+                                                    title={tip}
+                                                >
+                                                    <span className={`ptz-cam-dot ${dotClass}`} />
+                                                    <span className="ptz-cam-name">{camera.id}</span>
+                                                </button>
+                                            );
+                                        })}
                                     </div>
                                 )}
                                 {(() => {
@@ -2343,7 +2358,7 @@ function App() {
                     {/* ─── Mixer Panel ─── */}
                     {connectedChurch?.mixer_ip && (
                         <div className="panel panel-mixer">
-                            <div className="panel-header"><span className="panel-accent accent-mixer"></span><span className="panel-title">Mixer</span></div>
+                            <div className="panel-header"><span className="panel-accent accent-mixer"></span><span className="panel-title">Audio Mixer</span></div>
                             <div className="panel-body">
                                 <MixerControl
                                     mixerState={mixerState}
@@ -2357,12 +2372,29 @@ function App() {
                         </div>
                     )}
 
+                    {/* ─── Empty Workspace State ─── */}
+                    {cameras.length === 0 && !connectedChurch?.atem_ip && !connectedChurch?.mixer_ip && !connectedChurch?.decklink?.enabled && (
+                        <div className="workspace-empty">
+                            <div className="workspace-empty-inner">
+                                <span className="label">No devices configured</span>
+                                <h3>Add a camera, switcher, or mixer to start producing.</h3>
+                                <p className="empty-hint">
+                                    Open <strong>Settings</strong> to add an ATEM switcher, PTZ camera, X32/SQ mixer, or DeckLink capture device. Once you connect one, it will appear here as a control panel.
+                                </p>
+                                <button className="btn-secondary" onClick={() => setIsWorkspaceSettingsOpen(true)}>
+                                    Open Settings
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
                 </div>
                 )}
 
                 {/* ─── Persistent Status Bar ─────────────────────── */}
                 {connectedChurch && (
                     <div className="status-bar-bottom">
+                        <span className="sb-section-label">Devices</span>
                         {Object.entries(deviceStatus.atem || {}).map(([id, s]) => {
                             const ping = devicePings.atem;
                             return (

@@ -1,93 +1,158 @@
-/* Production AIO – Black / Water / Metal
-   Palette:
-   - #050508 (void)     Deep black base
-   - #0a0a0e (surface)  Slightly lifted
-   - #131317 (card)     Card/panel background
-   - #1a1a20 (raised)   Raised elements
-   - #22222a (hover)     Hover state
-   - #0077cc (water)     Primary blue accent
-   - #00aaff (glow)      Light blue glow/highlight
-   - #33bbff (bright)    Bright blue for active states
-   - #c0c8d8 (text)      Cool white text
-   - #606878 (muted)     Muted labels
+/* Production AIO — design system aligned with productionaio.com
+   Flat dark surfaces, hairline borders, no gradients, no glow effects.
+
+   Primary tokens (matched to the website):
+   - --bg #0a0c0f      App background
+   - --bg-1 #0f1216    Card / panel surface
+   - --bg-2 #161a20    Raised / hover surface
+   - --line #232830    Hairline border
+   - --fg #e6e8eb      Foreground text
+   - --fg-muted #8a929c  Secondary text
+   - --fg-dim #5b626c    Tertiary text / inactive labels
+   - --program #c0392b   Program / record / destructive (red)
+   - --preview #2e8b3d   Preview / play / safe (green)
+   - --active  #2563eb   Active / selected / primary (blue)
+
+   Legacy tokens (--water, --card, --raised, --metal, --glow…) are preserved
+   as aliases over the primary tokens so existing rules render correctly
+   without per-file rewrites. New code should reach for the primary tokens.
 */
 
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
 :root {
-  --void: #050508;
-  --surface: #0a0a0e;
-  --card: #131317;
-  --raised: #1a1a20;
-  --hover: #22222a;
+  /* ── Primary tokens (website-aligned) ───────────────────────────── */
+  --bg: #0a0c0f;
+  --bg-1: #0f1216;
+  --bg-2: #161a20;
+  --line: #232830;
+  --line-strong: #2c333d;
+  --fg: #e6e8eb;
+  --fg-muted: #8a929c;
+  --fg-dim: #5b626c;
 
-  --water: #0077cc;
-  --glow: #00aaff;
-  --bright: #33bbff;
-  --water-faint: rgba(0, 170, 255, 0.06);
-  --water-subtle: rgba(0, 170, 255, 0.12);
-  --water-mid: rgba(0, 170, 255, 0.25);
+  --program: #c0392b;
+  --preview: #2e8b3d;
+  --active: #2563eb;
 
-  --text: #c0c8d8;
-  --text-muted: #606878;
-  --text-dim: #3a3e48;
+  /* Translucent variants for borders / fills */
+  --program-soft: rgba(192, 57, 43, 0.14);
+  --program-mid:  rgba(192, 57, 43, 0.40);
+  --preview-soft: rgba(46, 139, 61, 0.14);
+  --preview-mid:  rgba(46, 139, 61, 0.40);
+  --active-soft:  rgba(37, 99, 235, 0.14);
+  --active-mid:   rgba(37, 99, 235, 0.40);
 
-  --metal: linear-gradient(180deg, rgba(255,255,255,0.04) 0%, rgba(255,255,255,0) 100%);
-  --metal-border: rgba(255, 255, 255, 0.06);
-  --metal-border-hover: rgba(255, 255, 255, 0.12);
+  /* Typography */
+  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', ui-monospace, monospace;
 
-  --shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
-  --glow-shadow: 0 0 12px rgba(0, 170, 255, 0.15);
+  /* Spacing grid (8px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
 
-  --radius: 3px;
+  /* ── Legacy aliases (do not remove; many rules still reference them) ── */
+  --void: var(--bg);
+  --surface: var(--bg);
+  --card: var(--bg-1);
+  --raised: var(--bg-2);
+  --hover: var(--bg-2);
+
+  --water: var(--active);
+  --glow: var(--active);
+  --bright: var(--active);
+  --water-faint: var(--active-soft);
+  --water-subtle: var(--active-soft);
+  --water-mid: var(--active-mid);
+  --water-glow: var(--active);
+
+  --text: var(--fg);
+  --text-muted: var(--fg-muted);
+  --text-dim: var(--fg-dim);
+  --text-bright: var(--fg);
+
+  /* Flat surfaces — no gradient overlay, no glow shadow. */
+  --metal: none;
+  --metal-border: var(--line);
+  --metal-border-hover: var(--line-strong);
+
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  --glow-shadow: 0 0 0 0 transparent;
+
+  --radius: 5px;
   --radius-lg: 6px;
 
-  --focus: 0 0 0 1px rgba(0, 170, 255, 0.4);
+  --focus: 0 0 0 1px var(--active-mid);
 
-  /* Status colors */
-  --success: #4ade80;
-  --success-dim: rgba(74, 222, 128, 0.2);
-  --warning: #fbbf24;
-  --warning-dim: rgba(251, 191, 36, 0.2);
-  --error: #f87171;
-  --error-dim: rgba(248, 113, 113, 0.2);
-  --danger: #ef4444;
-  --danger-dim: rgba(239, 68, 68, 0.15);
-  --ok-green: #22c55e;
-  --ok-green-dim: rgba(34, 197, 94, 0.2);
-  --purple: #8b5cf6;
-  --purple-dim: rgba(139, 92, 246, 0.15);
-  --amber: #f59e0b;
+  /* Status colors aligned to program/preview semantics */
+  --success: var(--preview);
+  --success-dim: var(--preview-soft);
+  --warning: #d4a017;
+  --warning-dim: rgba(212, 160, 23, 0.18);
+  --error: var(--program);
+  --error-dim: var(--program-soft);
+  --danger: var(--program);
+  --danger-dim: var(--program-soft);
+  --ok-green: var(--preview);
+  --ok-green-dim: var(--preview-soft);
 
-  /* Surface variants */
-  --surface-deep: #0d0d14;
-  --card-alt: #141420;
-  --header-bg: #111119;
+  /* Purple is removed from the system — alias to --active so any stray
+     reference still resolves, but no element should look purple. */
+  --purple: var(--active);
+  --purple-dim: var(--active-soft);
+  --amber: #d4a017;
+  --amber-dim: rgba(212, 160, 23, 0.18);
+  --indigo: var(--active);
+  --indigo-dim: var(--active-soft);
+  --accent: var(--active);
 
-  /* Border colors */
-  --border-dark: #1a1a2e;
-  --border-medium: #2a2a3e;
-
-  /* Accent colors */
-  --accent: #0088ff;
-  --indigo: #6366f1;
-  --indigo-dim: rgba(99, 102, 241, 0.15);
-
-  /* Text variants */
-  --text-bright: #e0e0e0;
+  /* Surface / border variants */
+  --surface-deep: var(--bg);
+  --card-alt: var(--bg-1);
+  --header-bg: var(--bg-1);
+  --border-dark: var(--line);
+  --border-medium: var(--line-strong);
 
   /* Tally colors (ATEM PGM/PVW) */
-  --tally-pgm: #ff4444;
-  --tally-pvw: #00cc44;
-  --amber-dim: rgba(245, 158, 11, 0.2);
+  --tally-pgm: var(--program);
+  --tally-pvw: var(--preview);
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
 body {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-  background: var(--void);
-  color: var(--text);
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--fg);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'cv11', 'ss03';
+}
+
+/* Monospace utility — uppercase mono labels (matches website .label class). */
+.mono { font-family: var(--font-mono); }
+
+.label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  line-height: 1;
+}
+
+/* Inline help / empty-state hint copy. One short sentence under a header. */
+.empty-hint {
+  font-size: 12px;
+  color: var(--fg-muted);
+  line-height: 1.55;
+  text-wrap: pretty;
+  max-width: 36ch;
 }
 
 /* ────────────────────── App Shell ────────────────────── */
@@ -579,98 +644,191 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .ptz-speed-slider { width: 60px; accent-color: var(--water); }
 .ptz-speed-value { font-size: 9px; color: var(--text-muted); font-family: 'SF Mono', 'Fira Code', monospace; min-width: 24px; }
 
-/* PTZ Animation Presets */
-.ptz-animation-presets { padding: 4px 0; border-top: 1px solid var(--metal-border); margin-top: 4px; }
-.animation-preset-label { font-size: 9px; color: var(--text-dim); font-weight: 700; margin-bottom: 4px; }
-.animation-preset-slots { display: flex; gap: 4px; }
-.animation-slot-group { display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.animation-slot-btn {
-  min-width: 44px; min-height: 44px; padding: 4px 6px;
-  border: 1px solid var(--metal-border);
-  border-radius: var(--radius);
-  background: var(--raised);
-  color: var(--text-muted);
-  font-size: 10px; font-weight: 700;
-  cursor: pointer;
-  transition: all 0.12s;
-  background-image: var(--metal);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+/* ── PTZ Animation Presets ───────────────────────────────────────── */
+.ptz-animation-presets {
+  padding: var(--space-2) 0 0;
+  border-top: 1px solid var(--line);
+  margin-top: var(--space-2);
+  width: 100%;
 }
-.animation-slot-btn:hover { background: var(--hover); border-color: var(--water-mid); color: var(--glow); }
-.animation-slot-btn.has-data {
-  border-color: rgba(80, 220, 120, 0.4);
-  color: #50dc78;
-  background: rgba(80, 220, 120, 0.06);
+/* Header row — section label on the left, status text middle, STOP on the right.
+   STOP is always visible so it's discoverable; it disables when nothing's active. */
+.animation-preset-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
 }
-.animation-slot-btn.playing {
-  border-color: rgba(80, 220, 120, 0.7);
-  color: #50dc78;
-  box-shadow: 0 0 8px rgba(80, 220, 120, 0.25);
-  animation: anim-pulse 1s ease-in-out infinite;
+.animation-preset-label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  flex-shrink: 0;
 }
-.animation-slot-btn.recording-target {
-  border-color: rgba(255, 80, 80, 0.5);
-  color: #ff6666;
-  animation: anim-pulse 1s ease-in-out infinite;
-}
-.animation-slot-btn:disabled { opacity: 0.35; cursor: default; }
-.animation-playing-icon { font-size: 10px; line-height: 1; }
-.animation-controls-row {
-  display: flex; align-items: center; justify-content: center; gap: 2px;
-}
-.animation-rec-btn {
-  width: 22px; height: 22px;
-  border: 1px solid rgba(255, 80, 80, 0.3);
-  border-radius: 50%;
-  background: rgba(255, 80, 80, 0.08);
-  color: #e06060;
+.animation-preset-status {
+  flex: 1;
+  font-family: var(--font-mono);
   font-size: 10px;
-  cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-  transition: all 0.12s;
-  padding: 0;
+  letter-spacing: 0.06em;
+  color: var(--fg-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.animation-rec-btn:hover { color: #ff6666; border-color: rgba(255, 80, 80, 0.6); background: rgba(255, 80, 80, 0.14); }
-.animation-rec-btn.active { color: #ff4444; border-color: rgba(255, 60, 60, 0.8); background: rgba(255, 60, 60, 0.18); animation: anim-pulse 1s ease-in-out infinite; }
-.animation-rec-btn:disabled { opacity: 0.25; cursor: default; }
-.animation-loop-btn {
-  width: 20px; height: 20px;
-  border: 1px solid rgba(80, 180, 255, 0.3);
-  border-radius: 3px;
-  background: rgba(80, 180, 255, 0.08);
-  color: #64aaee;
+.animation-preset-status.recording { color: var(--program); }
+.animation-preset-status.playing   { color: var(--preview); }
+.animation-stop-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+.animation-stop-btn:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+.animation-stop-btn.active {
+  border-color: var(--fg-muted);
+  color: var(--fg);
+  background: var(--bg-2);
+}
+.animation-stop-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.animation-stop-glyph { font-size: 9px; line-height: 1; }
+
+.animation-preset-slots { display: flex; gap: var(--space-1); }
+.animation-slot-group { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-1); flex: 1; }
+
+.animation-slot-btn {
+  min-width: 44px; min-height: 44px; padding: var(--space-1) 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  color: var(--fg-muted);
+  font-size: 11px; font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+}
+.animation-slot-btn:hover:not(:disabled) { border-color: var(--line-strong); color: var(--fg); }
+/* Stored animation — neutral state, distinguished from empty by line-strong border */
+.animation-slot-btn.has-data {
+  border-color: var(--line-strong);
+  color: var(--fg);
+  background: var(--bg-2);
+}
+/* PLAY → green */
+.animation-slot-btn.playing {
+  border-color: var(--preview);
+  color: var(--fg);
+  background: var(--preview-soft);
+}
+/* RECORD target → red */
+.animation-slot-btn.recording-target {
+  border-color: var(--program);
+  color: var(--fg);
+  background: var(--program-soft);
+  animation: anim-pulse 1s ease-in-out infinite;
+}
+.animation-slot-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.animation-playing-icon { font-size: 10px; line-height: 1; color: var(--preview); }
+
+.animation-controls-row {
+  display: flex; align-items: center; justify-content: center; gap: 3px;
+}
+
+/* REC button — square, red, distinct from a circular play indicator. */
+.animation-rec-btn {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  color: var(--program);
   font-size: 11px;
   cursor: pointer;
   display: flex; align-items: center; justify-content: center;
-  transition: all 0.12s;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
   padding: 0;
   line-height: 1;
 }
-/* Bounce button (⇌) gets a purple tint to distinguish it from loop (↻) */
-.animation-bounce-btn {
-  border-color: rgba(160, 100, 255, 0.3);
-  background: rgba(160, 100, 255, 0.08);
-  color: #b07eff;
+.animation-rec-btn:hover:not(:disabled) {
+  border-color: var(--program);
+  background: var(--program-soft);
 }
-.animation-loop-btn:hover:not(:disabled) { color: var(--water-glow); border-color: var(--water-mid); background: rgba(80, 180, 255, 0.14); }
-.animation-bounce-btn:hover:not(:disabled) { color: #c89fff; border-color: rgba(160, 100, 255, 0.6); background: rgba(160, 100, 255, 0.14); }
-.animation-loop-btn.active { color: var(--water-glow); border-color: var(--water-mid); background: rgba(80, 180, 255, 0.18); }
-.animation-bounce-btn.active { color: #c89fff; border-color: rgba(160, 100, 255, 0.8); background: rgba(160, 100, 255, 0.18); }
-.animation-loop-btn:disabled { opacity: 0.25; cursor: default; }
+.animation-rec-btn.active {
+  border-color: var(--program);
+  background: var(--program);
+  color: #fff;
+  animation: anim-pulse 1s ease-in-out infinite;
+}
+.animation-rec-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* Loop / Bounce — neutral; active = blue (active accent). No purple. */
+.animation-loop-btn {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  color: var(--fg-muted);
+  font-size: 11px;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+  padding: 0;
+  line-height: 1;
+}
+.animation-loop-btn:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+.animation-loop-btn.active {
+  border-color: var(--active);
+  color: var(--fg);
+  background: var(--active-soft);
+}
+.animation-loop-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* When a slot is in loop or bounce mode while playing, pulse subtly. */
 .animation-slot-btn.loop-active {
-  border-color: rgba(80, 180, 255, 0.7);
-  color: #64b4ff;
-  box-shadow: 0 0 8px rgba(80, 180, 255, 0.25);
-  animation: anim-loop-pulse 1.5s ease-in-out infinite;
+  border-color: var(--preview);
+  background: var(--preview-soft);
+  color: var(--fg);
+  animation: anim-pulse 1.4s ease-in-out infinite;
+}
+
+/* Empty-state hint inside the animation panel — shows when nothing is recorded. */
+.animation-empty-hint {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+.animation-empty-hint .empty-hint {
+  font-size: 11.5px;
 }
 
 @keyframes anim-pulse {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
-}
-@keyframes anim-loop-pulse {
-  0%, 100% { opacity: 1; box-shadow: 0 0 8px rgba(80, 180, 255, 0.25); }
-  50% { opacity: 0.75; box-shadow: 0 0 14px rgba(80, 180, 255, 0.5); }
+  50% { opacity: 0.55; }
 }
 
 /* PTZ Zoom Controls */
@@ -2808,20 +2966,21 @@ select option { background: var(--void); color: var(--text); }
   text-align: center;
 }
 .home-relay-label {
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--fg-muted);
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  margin-bottom: 8px;
+  letter-spacing: 0.12em;
+  margin-bottom: var(--space-2);
 }
 .home-relay-code {
   font-size: 28px;
-  font-weight: 800;
-  font-family: 'SF Mono', 'Fira Code', monospace;
-  color: var(--water);
+  font-weight: 600;
+  font-family: var(--font-mono);
+  color: var(--active);
   letter-spacing: 0.1em;
-  padding: 8px 0;
+  padding: var(--space-2) 0;
 }
 .home-relay-code.home-relay-connecting {
   color: var(--text-dim);
@@ -2948,12 +3107,13 @@ select option { background: var(--void); color: var(--text); }
   margin-top: 4px;
 }
 .home-section-label {
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--fg-muted);
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  margin-bottom: 8px;
+  letter-spacing: 0.12em;
+  margin-bottom: var(--space-2);
 }
 .home-bridges-list {
   display: flex;
@@ -3103,13 +3263,17 @@ select option { background: var(--void); color: var(--text); }
 .home-empty-projects {
   flex: 1;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   justify-content: center;
-  padding: 40px;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-5);
+  max-width: 460px;
 }
-.home-empty-projects p {
-  color: var(--text-dim);
+.home-empty-projects .empty-hint {
   font-size: 13px;
+  color: var(--fg-muted);
+  line-height: 1.55;
 }
 
 /* ════════════════════════════════════════════════════════════════════
@@ -4305,22 +4469,24 @@ select option { background: var(--void); color: var(--text); }
 }
 
 .panel-accent {
-  width: 3px;
-  height: 14px;
-  border-radius: 2px;
+  width: 2px;
+  height: 12px;
+  border-radius: 1px;
   flex-shrink: 0;
 }
-.accent-ptz { background: var(--water); }
-.accent-multiview { background: var(--amber); }
-.accent-scenes { background: var(--purple); }
-.accent-mixer { background: var(--success); }
+.accent-ptz { background: var(--active); }
+.accent-multiview { background: var(--fg-muted); }
+.accent-scenes { background: var(--active); }
+.accent-mixer { background: var(--preview); }
 
 .panel-title {
-  font-size: 10px;
-  font-weight: 700;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-muted);
+  letter-spacing: 0.12em;
+  color: var(--fg-muted);
+  line-height: 1;
 }
 
 .panel-body {
@@ -4373,31 +4539,50 @@ select option { background: var(--void); color: var(--text); }
 
 .ptz-cam-selector {
   display: flex;
-  gap: 3px;
+  gap: var(--space-1);
   width: 100%;
   flex-wrap: wrap;
 }
 .ptz-cam-btn {
   flex: 1;
-  padding: 5px 8px;
-  background: var(--raised);
-  background-image: var(--metal);
-  border: 1px solid var(--metal-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
   border-radius: var(--radius);
-  color: var(--text-dim);
-  font-size: 9px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
   cursor: pointer;
-  transition: all 0.12s;
-  min-height: 28px;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+  min-height: 32px;
 }
-.ptz-cam-btn:hover { border-color: var(--metal-border-hover); color: var(--text-muted); }
+.ptz-cam-btn:hover { border-color: var(--line-strong); color: var(--fg); }
 .ptz-cam-btn.active {
-  border-color: var(--water);
-  background: var(--water-faint);
-  color: var(--glow);
+  border-color: var(--active);
+  background: var(--active-soft);
+  color: var(--fg);
+}
+/* Camera card status dot — green=connected, red=disconnected, dim=no device */
+.ptz-cam-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fg-dim);
+  flex-shrink: 0;
+}
+.ptz-cam-dot.ok       { background: var(--preview); }
+.ptz-cam-dot.error    { background: var(--program); }
+.ptz-cam-dot.warn     { background: #d4a017; }
+.ptz-cam-name {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 /* PTZ presets & animations — full width inside panel */
@@ -4442,6 +4627,41 @@ select option { background: var(--void); color: var(--text); }
 .panel-mixer .panel-body {
   padding: 4px 6px;
   overflow: auto;
+}
+
+/* Empty workspace — connected but no devices configured. */
+.workspace-empty {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+}
+.workspace-empty-inner {
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-1);
+}
+.workspace-empty-inner h3 {
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+  line-height: 1.3;
+  margin: 0;
+}
+.workspace-empty-inner .empty-hint {
+  max-width: 100%;
+}
+.workspace-empty-inner .btn-secondary {
+  margin-top: var(--space-1);
 }
 
 /* ─── Controls Disabled (Handoff) ─── */
@@ -4709,13 +4929,23 @@ select option { background: var(--void); color: var(--text); }
 .status-bar-bottom {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 4px 10px;
-  background: var(--void);
-  border-top: 1px solid var(--metal-border);
+  gap: var(--space-1);
+  padding: 5px var(--space-3);
+  background: var(--bg);
+  border-top: 1px solid var(--line);
   flex-shrink: 0;
-  min-height: 26px;
+  min-height: 28px;
   overflow: visible;
+}
+.sb-section-label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+  margin-right: var(--space-2);
+  flex-shrink: 0;
 }
 .sb-device {
   display: flex;
@@ -4827,6 +5057,23 @@ select option { background: var(--void); color: var(--text); }
   color: var(--warning);
   background: rgba(251, 191, 36, 0.08);
 }
+.scenes-menu-empty {
+  padding: var(--space-3) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+}
+.scenes-menu-empty .empty-hint kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg);
+  background: var(--bg-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  margin: 0 1px;
+}
+
 .scenes-menu-list {
   padding: 4px;
   max-height: 320px;
