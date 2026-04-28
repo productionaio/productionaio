@@ -7,10 +7,14 @@
  *
  *   GET  /billing-portal/health                — service health + stripe mode
  *   POST /billing-portal/webhook               — Stripe webhook (raw body,
- *                                                signature-verified). Generates a
- *                                                license key on
- *                                                checkout.session.completed and
- *                                                emails it to the customer.
+ *                                                signature-verified). Dispatches:
+ *                                                  · checkout.session.completed →
+ *                                                    issue + email new key
+ *                                                  · invoice.paid (subscription_cycle) →
+ *                                                    annual renewal email (re-uses
+ *                                                    the original key when found)
+ *                                                  · customer.subscription.deleted →
+ *                                                    offboarding email + log
  *   POST /billing-portal/create-portal-session — open Stripe billing portal
  *                                                (auth-gated, currently stubbed)
  *
@@ -66,11 +70,18 @@ try {
     process.exit(1);
 }
 
-try {
-    fs.mkdirSync(ISSUED_DIR, { recursive: true, mode: 0o700 });
-} catch (err) {
-    console.error(`FATAL: could not create ISSUED_DIR=${ISSUED_DIR}: ${err.message}`);
-    process.exit(1);
+// Renewal + cancellation records sit beside issuances under the same parent.
+const STATE_PARENT = path.dirname(ISSUED_DIR);
+const RENEWAL_DIR = path.join(STATE_PARENT, 'renewals');
+const CANCELLED_DIR = path.join(STATE_PARENT, 'cancellations');
+
+for (const dir of [ISSUED_DIR, RENEWAL_DIR, CANCELLED_DIR]) {
+    try {
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    } catch (err) {
+        console.error(`FATAL: could not create ${dir}: ${err.message}`);
+        process.exit(1);
+    }
 }
 
 // ── License key generation ──────────────────────────────────────────────────
@@ -98,23 +109,56 @@ function generateLicenseKey() {
 // We persist the generated key keyed by session.id so retries reuse the same
 // key instead of issuing a new one each time, and so a manual fulfillment
 // fallback has the data even if the email send permanently fails.
-function recordPath(sessionId) {
-    if (!/^cs_[A-Za-z0-9_]+$/.test(sessionId)) {
-        throw new Error(`refusing to use untrusted session id: ${sessionId}`);
+// Stripe IDs we accept as filenames. Restricted alphabet keeps a malformed
+// payload from doing path traversal even though Stripe's signature verification
+// already gates this code path.
+const SAFE_ID_RE = /^[A-Za-z0-9_]+$/;
+
+function recordPathFor(dir, id, prefix) {
+    if (!SAFE_ID_RE.test(id) || (prefix && !id.startsWith(prefix))) {
+        throw new Error(`refusing to use untrusted id for storage: ${id}`);
     }
-    return path.join(ISSUED_DIR, sessionId + '.json');
+    return path.join(dir, id + '.json');
 }
 
-function readRecord(sessionId) {
+function readRecord(dir, id, prefix) {
     try {
-        return JSON.parse(fs.readFileSync(recordPath(sessionId), 'utf8'));
+        return JSON.parse(fs.readFileSync(recordPathFor(dir, id, prefix), 'utf8'));
     } catch (e) {
         return null;
     }
 }
 
-function writeRecord(sessionId, data) {
-    fs.writeFileSync(recordPath(sessionId), JSON.stringify(data, null, 2), { mode: 0o600 });
+function writeRecord(dir, id, prefix, data) {
+    fs.writeFileSync(recordPathFor(dir, id, prefix), JSON.stringify(data, null, 2), { mode: 0o600 });
+}
+
+// Locate a previously-issued license for a returning customer. Stripe customer
+// ID is the strongest match (stable across email changes); customer email is
+// the fallback for older records or edge cases.
+function findIssuanceForCustomer({ customerId, customerEmail }) {
+    let entries;
+    try {
+        entries = fs.readdirSync(ISSUED_DIR);
+    } catch (e) {
+        return null;
+    }
+    let emailMatch = null;
+    for (const name of entries) {
+        if (!name.endsWith('.json')) continue;
+        let rec;
+        try {
+            rec = JSON.parse(fs.readFileSync(path.join(ISSUED_DIR, name), 'utf8'));
+        } catch (e) { continue; }
+        if (customerId && rec.customerId === customerId) {
+            return rec; // strongest match — return immediately
+        }
+        if (!emailMatch && customerEmail && rec.customerEmail
+                && rec.customerEmail.toLowerCase() === customerEmail.toLowerCase()) {
+            emailMatch = rec;
+        }
+    }
+    return emailMatch;
 }
 
 // ── Email sending (Resend) ──────────────────────────────────────────────────
@@ -197,8 +241,7 @@ function renderLicenseEmail(key) {
     return { html, text, subject: 'Your Production AIO license key' };
 }
 
-async function sendLicenseEmail(toEmail, key) {
-    const { html, text, subject } = renderLicenseEmail(key);
+async function sendEmail(toEmail, { subject, html, text }) {
     try {
         const result = await resendSend(EMAIL_FROM, toEmail, subject, html, text);
         return { ok: true, from: EMAIL_FROM, id: result.id };
@@ -212,7 +255,120 @@ async function sendLicenseEmail(toEmail, key) {
     }
 }
 
-// ── Webhook handler ─────────────────────────────────────────────────────────
+// Renewal email — confirms an annual cycle billed and reminds the customer of
+// their key in case they lost the original delivery.
+function renderRenewalEmail(key, nextRenewalDate) {
+    const supportEmail = 'admin@maybeimdreaming.com';
+    const downloadUrl = 'https://productionaio.com/download.html';
+    const dateStr = nextRenewalDate
+        ? nextRenewalDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+        : null;
+    const renewalLine = dateStr
+        ? `Your subscription renewed for another year. The next renewal is ${dateStr}.`
+        : 'Your subscription renewed for another year.';
+
+    const text = [
+        'Hi there,',
+        '',
+        renewalLine,
+        '',
+        'Your license key:',
+        '',
+        '    ' + key,
+        '',
+        'You don\'t need to do anything — your existing install keeps working. Save this email if you ever need to reactivate on a new machine.',
+        '',
+        'Need to download Production AIO again?',
+        downloadUrl,
+        '',
+        'Questions, or want to cancel? Reply to this email or write to ' + supportEmail + '.',
+        '',
+        '— Production AIO',
+    ].join('\n');
+
+    const html = `<!doctype html>
+<html><body style="margin:0;padding:0;background:#f5f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#1a1d22;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f5f6f8;padding:32px 16px;">
+    <tr><td align="center">
+      <table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#ffffff;border:1px solid #e3e6eb;border-radius:8px;">
+        <tr><td style="padding:32px 32px 8px;">
+          <div style="font-family:'JetBrains Mono',ui-monospace,Menlo,monospace;font-size:11px;font-weight:500;letter-spacing:0.12em;text-transform:uppercase;color:#5b626c;">PRODUCTION AIO</div>
+        </td></tr>
+        <tr><td style="padding:8px 32px 0;">
+          <h1 style="margin:0 0 12px;font-size:22px;font-weight:500;letter-spacing:-0.01em;color:#1a1d22;">Your subscription has renewed</h1>
+          <p style="margin:0 0 24px;font-size:14.5px;line-height:1.55;color:#4a525c;">${renewalLine} You don&rsquo;t need to do anything &mdash; your existing install keeps working. Save this email if you ever need to reactivate on a new machine.</p>
+        </td></tr>
+        <tr><td style="padding:0 32px;">
+          <div style="font-size:11px;font-weight:500;letter-spacing:0.1em;text-transform:uppercase;color:#5b626c;margin-bottom:8px;font-family:'JetBrains Mono',ui-monospace,Menlo,monospace;">Your license key</div>
+          <div style="border:1px solid #e3e6eb;border-radius:6px;background:#f9fafb;padding:18px 20px;font-family:'JetBrains Mono',ui-monospace,Menlo,monospace;font-size:15px;font-weight:500;color:#1a1d22;letter-spacing:0.04em;text-align:center;">${key}</div>
+        </td></tr>
+        <tr><td style="padding:24px 32px 8px;">
+          <a href="${downloadUrl}" style="display:inline-block;padding:10px 18px;border:1px solid #e3e6eb;color:#1a1d22;font-size:13.5px;font-weight:500;text-decoration:none;border-radius:5px;">Re-download Production AIO →</a>
+        </td></tr>
+        <tr><td style="padding:24px 32px 32px;border-top:1px solid #e3e6eb;margin-top:24px;">
+          <p style="margin:24px 0 0;font-size:13px;line-height:1.55;color:#5b626c;">Questions, or want to cancel? Reply to this email or write to <a href="mailto:${supportEmail}" style="color:#2563eb;text-decoration:none;">${supportEmail}</a>.</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body></html>`;
+
+    return { html, text, subject: 'Your Production AIO license has renewed' };
+}
+
+// Cancellation / offboarding email. IMPORTANT — license keys do NOT expire in
+// the validator (main.js evaluateLicense returns 'licensed' as long as a valid
+// HMAC tag is on file). The honest framing is: subscription stops billing,
+// updates and support stop on the renewal date, the installed app keeps
+// running. Don't promise the key will stop working — the codebase doesn't
+// enforce that. This matches the pricing.html FAQ ("you keep using the version
+// you had on the day your license expired").
+function renderCancellationEmail(periodEndDate) {
+    const supportEmail = 'admin@maybeimdreaming.com';
+    const dateStr = periodEndDate
+        ? periodEndDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+        : null;
+    const sub = dateStr
+        ? `Your paid period runs through ${dateStr}. After that, you&rsquo;ll keep using the version you have, but stop receiving updates and email support until you renew.`
+        : 'You’ll keep using the version you have, but stop receiving updates and email support until you renew.';
+    const subText = dateStr
+        ? `Your paid period runs through ${dateStr}. After that, you'll keep using the version you have, but stop receiving updates and email support until you renew.`
+        : 'You\'ll keep using the version you have, but stop receiving updates and email support until you renew.';
+
+    const text = [
+        'Hi there,',
+        '',
+        'Your Production AIO subscription has been cancelled.',
+        '',
+        subText,
+        '',
+        'If this was a mistake, reply to this email or write to ' + supportEmail + ' and we\'ll get you reactivated.',
+        '',
+        '— Production AIO',
+    ].join('\n');
+
+    const html = `<!doctype html>
+<html><body style="margin:0;padding:0;background:#f5f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#1a1d22;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f5f6f8;padding:32px 16px;">
+    <tr><td align="center">
+      <table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#ffffff;border:1px solid #e3e6eb;border-radius:8px;">
+        <tr><td style="padding:32px 32px 8px;">
+          <div style="font-family:'JetBrains Mono',ui-monospace,Menlo,monospace;font-size:11px;font-weight:500;letter-spacing:0.12em;text-transform:uppercase;color:#5b626c;">PRODUCTION AIO</div>
+        </td></tr>
+        <tr><td style="padding:8px 32px 24px;">
+          <h1 style="margin:0 0 12px;font-size:22px;font-weight:500;letter-spacing:-0.01em;color:#1a1d22;">Your subscription has been cancelled</h1>
+          <p style="margin:0 0 16px;font-size:14.5px;line-height:1.55;color:#4a525c;">${sub}</p>
+          <p style="margin:0;font-size:14.5px;line-height:1.55;color:#4a525c;">If this was a mistake, reply to this email or write to <a href="mailto:${supportEmail}" style="color:#2563eb;text-decoration:none;">${supportEmail}</a> and we&rsquo;ll get you reactivated.</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body></html>`;
+
+    return { html, text, subject: 'Your Production AIO subscription has been cancelled' };
+}
+
+// ── Webhook dispatcher ──────────────────────────────────────────────────────
 async function handleStripeWebhook(req, res) {
     if (!STRIPE_WEBHOOK_SECRET) {
         console.error('[webhook] STRIPE_WEBHOOK_SECRET not set; rejecting');
@@ -231,24 +387,32 @@ async function handleStripeWebhook(req, res) {
         return res.status(400).send(`invalid signature: ${err.message}`);
     }
 
-    if (event.type !== 'checkout.session.completed') {
-        // Not a fulfillment event — acknowledge so Stripe doesn't retry.
-        return res.status(200).json({ received: true, ignored: event.type });
+    switch (event.type) {
+        case 'checkout.session.completed':
+            return handleCheckoutCompleted(event, res);
+        case 'invoice.paid':
+            return handleInvoicePaid(event, res);
+        case 'customer.subscription.deleted':
+            return handleSubscriptionDeleted(event, res);
+        default:
+            return res.status(200).json({ received: true, ignored: event.type });
     }
+}
 
+// ── checkout.session.completed → first-time issuance + license email ────────
+async function handleCheckoutCompleted(event, res) {
     const session = event.data.object;
     const sessionId = session.id;
     const customerEmail = session.customer_details && session.customer_details.email;
     const customerId = session.customer || null;
 
     if (!customerEmail) {
-        console.error(`[webhook] ${sessionId}: no customer_details.email; cannot deliver license`);
-        // 200 — retrying won't help, this needs manual intervention.
+        console.error(`[checkout] ${sessionId}: no customer_details.email; cannot deliver license`);
         return res.status(200).json({ received: true, error: 'no customer email' });
     }
 
     // Idempotency: reuse the previously-issued key on retries.
-    let record = readRecord(sessionId);
+    let record = readRecord(ISSUED_DIR, sessionId, 'cs_');
     if (!record) {
         record = {
             sessionId,
@@ -260,31 +424,207 @@ async function handleStripeWebhook(req, res) {
             emailSent: false,
             emailAttempts: 0,
         };
-        writeRecord(sessionId, record);
-        console.log(`[webhook] ${sessionId}: issued key for ${customerEmail}`);
+        writeRecord(ISSUED_DIR, sessionId, 'cs_', record);
+        console.log(`[checkout] ${sessionId}: issued key for ${customerEmail}`);
     } else {
-        console.log(`[webhook] ${sessionId}: reusing previously-issued key (retry)`);
+        console.log(`[checkout] ${sessionId}: reusing previously-issued key (retry)`);
     }
 
-    // Try to send the email. If it fails, return 500 so Stripe retries.
     record.emailAttempts += 1;
     record.lastAttemptAt = new Date().toISOString();
     try {
-        const sendResult = await sendLicenseEmail(record.customerEmail, record.licenseKey);
+        const tpl = renderLicenseEmail(record.licenseKey);
+        const sendResult = await sendEmail(record.customerEmail, tpl);
         record.emailSent = true;
         record.emailSentAt = new Date().toISOString();
         record.emailFrom = sendResult.from;
         record.emailId = sendResult.id;
         if (sendResult.fallback) record.emailFallback = true;
-        writeRecord(sessionId, record);
-        console.log(`[webhook] ${sessionId}: emailed ${customerEmail} (resend id=${sendResult.id})`);
+        writeRecord(ISSUED_DIR, sessionId, 'cs_', record);
+        console.log(`[checkout] ${sessionId}: emailed ${customerEmail} (resend id=${sendResult.id})`);
         return res.status(200).json({ received: true, fulfilled: true });
     } catch (err) {
         record.lastError = err.message;
-        writeRecord(sessionId, record);
-        console.error(`[webhook] ${sessionId}: email send failed (attempt ${record.emailAttempts}): ${err.message}`);
-        console.error(`[webhook] MANUAL ACTION may be needed — record at ${recordPath(sessionId)}: customer=${customerEmail} key=${record.licenseKey}`);
-        // 500 lets Stripe retry. Idempotency above ensures no duplicate keys.
+        writeRecord(ISSUED_DIR, sessionId, 'cs_', record);
+        console.error(`[checkout] ${sessionId}: email send failed (attempt ${record.emailAttempts}): ${err.message}`);
+        console.error(`[checkout] MANUAL ACTION may be needed — record at ${recordPathFor(ISSUED_DIR, sessionId, 'cs_')}: customer=${customerEmail} key=${record.licenseKey}`);
+        return res.status(500).json({ received: true, error: 'email send failed', detail: err.message });
+    }
+}
+
+// ── invoice.paid → annual renewal email (skip first cycle) ──────────────────
+async function handleInvoicePaid(event, res) {
+    const invoice = event.data.object;
+
+    // Skip subscription_create (already covered by checkout.session.completed),
+    // subscription_update (proration / plan change — not a renewal), manual,
+    // etc. Only subscription_cycle indicates a recurring annual renewal.
+    if (invoice.billing_reason !== 'subscription_cycle') {
+        return res.status(200).json({ received: true, ignored: `invoice.paid:${invoice.billing_reason}` });
+    }
+
+    const eventId = event.id;
+    const invoiceId = invoice.id;
+
+    // Idempotency: dedupe by event id (Stripe retries deliver the same event.id).
+    if (readRecord(RENEWAL_DIR, eventId, 'evt_')) {
+        console.log(`[renewal] ${eventId}: already processed (retry)`);
+        return res.status(200).json({ received: true, deduped: true });
+    }
+
+    let customerEmail = invoice.customer_email || null;
+    const customerId = invoice.customer || null;
+
+    if (!customerEmail && customerId) {
+        try {
+            const customer = await stripe.customers.retrieve(customerId);
+            if (customer && !customer.deleted) customerEmail = customer.email;
+        } catch (err) {
+            console.error(`[renewal] ${eventId}: stripe.customers.retrieve failed: ${err.message}`);
+        }
+    }
+
+    if (!customerEmail) {
+        console.error(`[renewal] ${eventId}: no email on invoice or customer; cannot send renewal email`);
+        return res.status(200).json({ received: true, error: 'no customer email' });
+    }
+
+    // Find the original key for this customer; generate a fresh one only as a
+    // last resort. Match by customerId first (stable), customerEmail second.
+    let licenseKey;
+    let keySource;
+    const original = findIssuanceForCustomer({ customerId, customerEmail });
+    if (original && original.licenseKey) {
+        licenseKey = original.licenseKey;
+        keySource = `reused:${original.sessionId}`;
+        console.log(`[renewal] ${eventId}: reusing key from ${original.sessionId} for ${customerEmail}`);
+    } else {
+        licenseKey = generateLicenseKey();
+        keySource = `fresh:${invoiceId}`;
+        console.log(`[renewal] ${eventId}: no prior issuance found for ${customerEmail}; generated fresh key`);
+    }
+
+    // The renewal email shows "next renewal" — that's the END of the cycle the
+    // customer just paid for. Stripe ships this on each line item.
+    let nextRenewalDate = null;
+    const line = invoice.lines && invoice.lines.data && invoice.lines.data[0];
+    const periodEndUnix = line && line.period && line.period.end;
+    if (typeof periodEndUnix === 'number') {
+        nextRenewalDate = new Date(periodEndUnix * 1000);
+    }
+
+    const record = {
+        eventId,
+        invoiceId,
+        customerId,
+        customerEmail,
+        licenseKey,
+        note: `renewal:${invoiceId}`,
+        keySource,
+        nextRenewalAt: nextRenewalDate ? nextRenewalDate.toISOString() : null,
+        renewedAt: new Date().toISOString(),
+        emailSent: false,
+        emailAttempts: 0,
+    };
+    writeRecord(RENEWAL_DIR, eventId, 'evt_', record);
+
+    record.emailAttempts += 1;
+    record.lastAttemptAt = new Date().toISOString();
+    try {
+        const tpl = renderRenewalEmail(licenseKey, nextRenewalDate);
+        const sendResult = await sendEmail(customerEmail, tpl);
+        record.emailSent = true;
+        record.emailSentAt = new Date().toISOString();
+        record.emailFrom = sendResult.from;
+        record.emailId = sendResult.id;
+        if (sendResult.fallback) record.emailFallback = true;
+        writeRecord(RENEWAL_DIR, eventId, 'evt_', record);
+        console.log(`[renewal] ${eventId}: emailed ${customerEmail} (resend id=${sendResult.id})`);
+        return res.status(200).json({ received: true, fulfilled: true });
+    } catch (err) {
+        record.lastError = err.message;
+        writeRecord(RENEWAL_DIR, eventId, 'evt_', record);
+        console.error(`[renewal] ${eventId}: email send failed (attempt ${record.emailAttempts}): ${err.message}`);
+        console.error(`[renewal] MANUAL ACTION may be needed — record at ${recordPathFor(RENEWAL_DIR, eventId, 'evt_')}: customer=${customerEmail} key=${licenseKey}`);
+        return res.status(500).json({ received: true, error: 'email send failed', detail: err.message });
+    }
+}
+
+// ── customer.subscription.deleted → offboarding email ──────────────────────
+async function handleSubscriptionDeleted(event, res) {
+    const subscription = event.data.object;
+    const eventId = event.id;
+    const subscriptionId = subscription.id;
+    const customerId = subscription.customer || null;
+
+    // Idempotency.
+    if (readRecord(CANCELLED_DIR, eventId, 'evt_')) {
+        console.log(`[cancel] ${eventId}: already processed (retry)`);
+        return res.status(200).json({ received: true, deduped: true });
+    }
+
+    // Resolve the customer email — the subscription object doesn't carry it.
+    let customerEmail = null;
+    if (customerId) {
+        try {
+            const customer = await stripe.customers.retrieve(customerId);
+            if (customer && !customer.deleted) customerEmail = customer.email;
+        } catch (err) {
+            console.error(`[cancel] ${eventId}: stripe.customers.retrieve failed: ${err.message}`);
+        }
+    }
+    if (!customerEmail) {
+        // Fall back to the most recent issuance record, if any.
+        const original = findIssuanceForCustomer({ customerId, customerEmail: null });
+        if (original && original.customerEmail) customerEmail = original.customerEmail;
+    }
+
+    // current_period_end is the end of the last-paid cycle — i.e. when access
+    // would have ended if Stripe enforced it. Keys don't actually expire in
+    // main.js (see renderCancellationEmail comment), so this date is purely
+    // informational in the email copy.
+    let periodEndDate = null;
+    if (typeof subscription.current_period_end === 'number') {
+        periodEndDate = new Date(subscription.current_period_end * 1000);
+    }
+
+    const record = {
+        eventId,
+        subscriptionId,
+        customerId,
+        customerEmail,
+        canceledAt: new Date().toISOString(),
+        periodEndAt: periodEndDate ? periodEndDate.toISOString() : null,
+        emailSent: false,
+        emailAttempts: 0,
+    };
+    writeRecord(CANCELLED_DIR, eventId, 'evt_', record);
+
+    // Loud journald line so it's discoverable via `journalctl -u paio-payments | grep CANCELLED`.
+    console.log(`[cancel] SUBSCRIPTION CANCELLED: ${customerEmail || '<unknown>'} ${subscriptionId}`);
+
+    if (!customerEmail) {
+        console.error(`[cancel] ${eventId}: no email on customer; offboarding email skipped`);
+        return res.status(200).json({ received: true, error: 'no customer email' });
+    }
+
+    record.emailAttempts += 1;
+    record.lastAttemptAt = new Date().toISOString();
+    try {
+        const tpl = renderCancellationEmail(periodEndDate);
+        const sendResult = await sendEmail(customerEmail, tpl);
+        record.emailSent = true;
+        record.emailSentAt = new Date().toISOString();
+        record.emailFrom = sendResult.from;
+        record.emailId = sendResult.id;
+        if (sendResult.fallback) record.emailFallback = true;
+        writeRecord(CANCELLED_DIR, eventId, 'evt_', record);
+        console.log(`[cancel] ${eventId}: emailed ${customerEmail} (resend id=${sendResult.id})`);
+        return res.status(200).json({ received: true, fulfilled: true });
+    } catch (err) {
+        record.lastError = err.message;
+        writeRecord(CANCELLED_DIR, eventId, 'evt_', record);
+        console.error(`[cancel] ${eventId}: email send failed (attempt ${record.emailAttempts}): ${err.message}`);
         return res.status(500).json({ received: true, error: 'email send failed', detail: err.message });
     }
 }
