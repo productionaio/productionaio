@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, dialog, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -42,6 +42,11 @@ let relayReconnectTimer = null;
 let relayOperatorParams = null; // { relayUrl, token, bridgeId, operatorName, joinCode, persistentId }
 const RELAY_RECONNECT_CAP_MS = 30000;
 const RELAY_RECONNECT_MAX = 10;
+
+// Power-save blocker keeps the OS from sleeping the display while the app is
+// running. Critical during long services where the operator may not interact
+// with the keyboard for many minutes but cameras / ATEM control must stay live.
+let powerSaveBlockerId = null;
 
 // Safe logging function that handles EPIPE errors (module-level so all functions can use it)
 // On Windows, also writes to a log file in userData so crashes are diagnosable without DevTools.
@@ -1314,6 +1319,18 @@ app.whenReady().then(() => {
     // Set the app name (shows in macOS menu bar instead of "Electron")
     app.setName('ProductionAIO');
 
+    // Prevent the system from sleeping the display while the app is open.
+    // Uses Electron's powerSaveBlocker, which wraps caffeinate-style APIs on
+    // macOS and SetThreadExecutionState on Windows. Released on will-quit.
+    try {
+        if (powerSaveBlockerId === null) {
+            powerSaveBlockerId = powerSaveBlocker.start('prevent-display-sleep');
+            console.log(`🔆 Power-save blocker started (id=${powerSaveBlockerId})`);
+        }
+    } catch (err) {
+        console.warn('⚠️  Failed to start power-save blocker:', err?.message || err);
+    }
+
     // Build custom application menu
     const isMac = process.platform === 'darwin';
     const menuTemplate = [
@@ -1640,6 +1657,16 @@ app.on('window-all-closed', () => {
 
 app.on('will-quit', () => {
     console.log('🛑 Shutting down...');
+
+    // Release the power-save blocker so the OS can sleep again after we exit
+    if (powerSaveBlockerId !== null) {
+        try {
+            if (powerSaveBlocker.isStarted(powerSaveBlockerId)) {
+                powerSaveBlocker.stop(powerSaveBlockerId);
+            }
+        } catch (e) { /* best-effort */ }
+        powerSaveBlockerId = null;
+    }
 
     // Stop health check
     if (connectionHealthCheckInterval) {

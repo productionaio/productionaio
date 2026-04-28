@@ -84,11 +84,13 @@ function App() {
     const [mixerState, setMixerState] = React.useState(null); // { channels, dcas, buses, main, mix_bus, connected }
 
     // ─── PTZ Animation Presets ──────────────────────────────────────────
+    // All animation state is keyed by cameraId so recording and playback are
+    // fully independent per camera (cam2 can record while cam1 plays, etc.).
     const [animationPresets, setAnimationPresets] = React.useState({}); // { [cameraId]: { [slot]: { label, duration, keyframes } } }
-    const [animRecording, setAnimRecording] = React.useState(null);    // { slot, cameraId, startTime, keyframes: [] } | null
-    const [animPlaying, setAnimPlaying] = React.useState(null);        // { slot, cameraId } | null
-    const animPlaybackTimers = React.useRef([]);                       // active setTimeout IDs for playback
-    const animLoopActive = React.useRef(null);                         // { slot, cameraId } when looping, null otherwise
+    const [animRecording, setAnimRecording] = React.useState({});      // { [cameraId]: { slot, startTime, keyframes, startPresetId } }
+    const [animPlaying, setAnimPlaying] = React.useState({});          // { [cameraId]: { slot } }
+    const animPlaybackTimers = React.useRef({});                       // { [cameraId]: number[] } active setTimeout IDs
+    const animLoopActive = React.useRef({});                           // { [cameraId]: { slot } } when looping
     const manualUpdateCheck = React.useRef(false);                     // suppress IPC toasts during manual check
     const appMountedRef = React.useRef(true);                          // guard against unmounted state updates
 
@@ -447,40 +449,62 @@ function App() {
     };
 
     // ─── PTZ Animation Recording & Playback ───────────────────────────
-    const handleAnimStartRecording = (slotId) => {
-        if (!selectedCamera || animPlaying) return;
-        // Store the camera's current position to a hidden VISCA preset (101-106)
-        // so playback can return to the exact starting position
-        const startPresetId = 100 + slotId;
-        handlePTZStorePreset(selectedCamera, startPresetId);
-        setAnimRecording({
-            slot: slotId,
-            cameraId: selectedCamera,
-            startTime: Date.now(),
-            keyframes: [],
-            startPresetId,
+    // All handlers below are scoped to a specific cameraId so recording and
+    // playback are fully independent per camera. cameraId defaults to the
+    // currently selected camera when callers don't specify one.
+    const ANIM_SETTLE_MS = 2000; // Time for camera to reach start position before playing
+
+    const _clearCameraTimers = (cameraId) => {
+        const timers = animPlaybackTimers.current[cameraId];
+        if (timers && timers.length) timers.forEach(t => clearTimeout(t));
+        animPlaybackTimers.current[cameraId] = [];
+    };
+
+    const _clearCameraPlaying = (cameraId) => {
+        setAnimPlaying(prev => {
+            if (!prev[cameraId]) return prev;
+            const next = { ...prev };
+            delete next[cameraId];
+            return next;
         });
     };
 
-    const handleAnimStopRecording = () => {
-        if (!animRecording) return;
-        const { slot, cameraId, startTime, keyframes, startPresetId } = animRecording;
-        // Add a final stop command
+    const handleAnimStartRecording = (slotId, cameraId) => {
+        const cam = cameraId || selectedCamera;
+        if (!cam) return;
+        // Don't allow recording on a camera that's already recording or playing.
+        // Other cameras are unaffected.
+        if (animRecording[cam] || animPlaying[cam]) return;
+        // Store the camera's current position to a hidden VISCA preset (101-106)
+        // so playback can return to the exact starting position.
+        const startPresetId = 100 + slotId;
+        handlePTZStorePreset(cam, startPresetId);
+        setAnimRecording(prev => ({
+            ...prev,
+            [cam]: { slot: slotId, startTime: Date.now(), keyframes: [], startPresetId },
+        }));
+    };
+
+    const handleAnimStopRecording = (cameraId) => {
+        const cam = cameraId || selectedCamera;
+        if (!cam) return;
+        const rec = animRecording[cam];
+        if (!rec) return;
+        const { slot, startTime, keyframes, startPresetId } = rec;
         const duration = Date.now() - startTime;
         const finalKeyframes = [
             ...keyframes,
             { t: duration, cmd: { direction: 'stop' } },
         ];
         setAnimationPresets(prev => {
-            const camPresets = prev[cameraId] || {};
+            const camPresets = prev[cam] || {};
             const updated = {
                 ...prev,
-                [cameraId]: {
+                [cam]: {
                     ...camPresets,
                     [slot]: { label: camPresets[slot]?.label || null, duration, keyframes: finalKeyframes, startPresetId },
                 },
             };
-            // Persist
             if (connectedChurch) {
                 const profile = { ...connectedChurch, animation_presets: updated };
                 setConnectedChurch(profile);
@@ -488,94 +512,115 @@ function App() {
             }
             return updated;
         });
-        // Send stop to camera
-        handlePTZStop(animRecording.cameraId);
-        setAnimRecording(null);
+        handlePTZStop(cam);
+        setAnimRecording(prev => {
+            if (!prev[cam]) return prev;
+            const next = { ...prev };
+            delete next[cam];
+            return next;
+        });
     };
 
-    const ANIM_SETTLE_MS = 2000; // Time for camera to reach start position before playing
-
-    const handleAnimPlay = (slotId) => {
-        if (!selectedCamera || animRecording) return;
-        const camPresets = animationPresets[selectedCamera];
+    const handleAnimPlay = (slotId, cameraId) => {
+        const cam = cameraId || selectedCamera;
+        if (!cam) return;
+        // Don't play on a camera that's currently recording. Other cameras can
+        // play independently.
+        if (animRecording[cam]) return;
+        const camPresets = animationPresets[cam];
         const preset = camPresets?.[slotId];
         if (!preset?.keyframes?.length) return;
 
-        // Snapshot mutable values at call time — these are referenced inside async
-        // setTimeout chains, so capturing here avoids stale closure issues.
-        const cameraId = selectedCamera;
+        // Defensive: clear any stale timers for this camera before starting.
+        // Without this, a re-entrant play (e.g. user clicks while a settle
+        // timer from a previous play is still pending) would leak timers
+        // that later clobber animPlaybackTimers.current and cause playback
+        // to stall after reaching the start position.
+        _clearCameraTimers(cam);
+
+        // Snapshot mutable values — these are referenced inside async setTimeout
+        // chains, so capturing here avoids stale closure issues.
         const loopMode = preset.loopMode || 'none';
         const startPresetId = preset.startPresetId || (100 + slotId);
+        const keyframesSnapshot = preset.keyframes;
+        const durationSnapshot = preset.duration;
 
-        setAnimPlaying({ slot: slotId, cameraId });
-        animLoopActive.current = loopMode !== 'none' ? { slot: slotId, cameraId } : null;
+        setAnimPlaying(prev => ({ ...prev, [cam]: { slot: slotId } }));
+        animLoopActive.current[cam] = loopMode !== 'none' ? { slot: slotId } : null;
 
-        handlePTZRecallPreset(cameraId, startPresetId);
+        handlePTZRecallPreset(cam, startPresetId);
 
-        // Schedule a pass of keyframes; replaces animPlaybackTimers.current each call.
         const schedulePass = (keyframes, duration, onComplete) => {
             const timers = keyframes.map(kf =>
-                setTimeout(() => { if (kf.cmd) handlePTZMove(cameraId, kf.cmd); }, kf.t)
+                setTimeout(() => { if (kf.cmd) handlePTZMove(cam, kf.cmd); }, kf.t)
             );
-            animPlaybackTimers.current = [...timers, setTimeout(onComplete, duration + 100)];
+            animPlaybackTimers.current[cam] = [...timers, setTimeout(onComplete, duration + 100)];
         };
 
         const onForwardDone = () => {
-            if (!animLoopActive.current || animLoopActive.current.slot !== slotId) {
-                setAnimPlaying(null);
+            const loopState = animLoopActive.current[cam];
+            if (!loopState || loopState.slot !== slotId) {
+                animPlaybackTimers.current[cam] = [];
+                _clearCameraPlaying(cam);
                 return;
             }
             if (loopMode === 'loop') {
-                // Return to start position, then replay forward pass
-                handlePTZRecallPreset(cameraId, startPresetId);
-                animPlaybackTimers.current = [setTimeout(() => {
-                    if (!animLoopActive.current) { setAnimPlaying(null); return; }
-                    schedulePass(preset.keyframes, preset.duration, onForwardDone);
+                handlePTZRecallPreset(cam, startPresetId);
+                animPlaybackTimers.current[cam] = [setTimeout(() => {
+                    if (!animLoopActive.current[cam]) { _clearCameraPlaying(cam); return; }
+                    schedulePass(keyframesSnapshot, durationSnapshot, onForwardDone);
                 }, ANIM_SETTLE_MS)];
             } else if (loopMode === 'bounce') {
-                const bounceKf = _buildBounceKeyframes(preset.keyframes);
-                // Use the actual bounce duration (sum of movement segments, may differ
-                // from preset.duration which includes stops) so onBounceDone fires promptly.
+                const bounceKf = _buildBounceKeyframes(keyframesSnapshot);
+                // Use the actual bounce duration (sum of movement segments, may
+                // differ from preset.duration which includes stops) so
+                // onBounceDone fires promptly.
                 const bounceDuration = bounceKf.length > 1 ? bounceKf[bounceKf.length - 1].t : 0;
                 schedulePass(bounceKf, bounceDuration, onBounceDone);
             } else {
-                setAnimPlaying(null);
+                animPlaybackTimers.current[cam] = [];
+                _clearCameraPlaying(cam);
             }
         };
 
         const onBounceDone = () => {
-            if (!animLoopActive.current || animLoopActive.current.slot !== slotId) {
-                setAnimPlaying(null);
+            const loopState = animLoopActive.current[cam];
+            if (!loopState || loopState.slot !== slotId) {
+                animPlaybackTimers.current[cam] = [];
+                _clearCameraPlaying(cam);
                 return;
             }
-            // After reverse pass, play forward again immediately (no settle needed — camera is there)
-            schedulePass(preset.keyframes, preset.duration, onForwardDone);
+            // After reverse pass, play forward again immediately (no settle
+            // needed — camera is at start).
+            schedulePass(keyframesSnapshot, durationSnapshot, onForwardDone);
         };
 
-        animPlaybackTimers.current = [setTimeout(() => {
-            schedulePass(preset.keyframes, preset.duration, onForwardDone);
+        animPlaybackTimers.current[cam] = [setTimeout(() => {
+            schedulePass(keyframesSnapshot, durationSnapshot, onForwardDone);
         }, ANIM_SETTLE_MS)];
     };
 
-    const handleAnimStopPlayback = () => {
-        animPlaybackTimers.current.forEach(t => clearTimeout(t));
-        animPlaybackTimers.current = [];
-        animLoopActive.current = null;
-        if (animPlaying) {
-            handlePTZStop(animPlaying.cameraId);
+    const handleAnimStopPlayback = (cameraId) => {
+        const cam = cameraId || selectedCamera;
+        if (!cam) return;
+        _clearCameraTimers(cam);
+        animLoopActive.current[cam] = null;
+        if (animPlaying[cam]) {
+            handlePTZStop(cam);
         }
-        setAnimPlaying(null);
+        _clearCameraPlaying(cam);
     };
 
-    const handleAnimSetLoopMode = (slotId, mode) => {
-        if (!selectedCamera) return;
+    const handleAnimSetLoopMode = (slotId, mode, cameraId) => {
+        const cam = cameraId || selectedCamera;
+        if (!cam) return;
         setAnimationPresets(prev => {
-            const camPresets = prev[selectedCamera] || {};
+            const camPresets = prev[cam] || {};
             const slot = camPresets[slotId];
             if (!slot) return prev;
             const updated = {
                 ...prev,
-                [selectedCamera]: { ...camPresets, [slotId]: { ...slot, loopMode: mode } },
+                [cam]: { ...camPresets, [slotId]: { ...slot, loopMode: mode } },
             };
             if (connectedChurch) {
                 const profile = { ...connectedChurch, animation_presets: updated };
@@ -586,10 +631,11 @@ function App() {
         });
     };
 
-    const handleAnimPresetsChange = (newPresets) => {
-        if (!selectedCamera) return;
+    const handleAnimPresetsChange = (newPresets, cameraId) => {
+        const cam = cameraId || selectedCamera;
+        if (!cam) return;
         setAnimationPresets(prev => {
-            const updated = { ...prev, [selectedCamera]: newPresets };
+            const updated = { ...prev, [cam]: newPresets };
             if (connectedChurch) {
                 const profile = { ...connectedChurch, animation_presets: updated };
                 setConnectedChurch(profile);
@@ -601,31 +647,40 @@ function App() {
 
     // Intercept PTZ moves for animation recording
     const handlePTZMoveWithRecording = (cameraId, moveData) => {
-        // Record the command if we're recording for this camera
-        if (animRecording && animRecording.cameraId === cameraId) {
-            const t = Date.now() - animRecording.startTime;
-            setAnimRecording(prev => ({
-                ...prev,
-                keyframes: [...prev.keyframes, { t, cmd: { ...moveData } }],
-            }));
+        const rec = animRecording[cameraId];
+        if (rec) {
+            const t = Date.now() - rec.startTime;
+            setAnimRecording(prev => {
+                const r = prev[cameraId];
+                if (!r) return prev;
+                return {
+                    ...prev,
+                    [cameraId]: { ...r, keyframes: [...r.keyframes, { t, cmd: { ...moveData } }] },
+                };
+            });
         }
-        // If user manually moves during playback — cancel playback
-        if (animPlaying && animPlaying.cameraId === cameraId) {
-            handleAnimStopPlayback();
+        // If user manually moves during playback on this camera — cancel its playback
+        if (animPlaying[cameraId]) {
+            handleAnimStopPlayback(cameraId);
         }
         handlePTZMove(cameraId, moveData);
     };
 
     const handlePTZStopWithRecording = (cameraId) => {
-        if (animRecording && animRecording.cameraId === cameraId) {
-            const t = Date.now() - animRecording.startTime;
-            setAnimRecording(prev => ({
-                ...prev,
-                keyframes: [...prev.keyframes, { t, cmd: { direction: 'stop' } }],
-            }));
+        const rec = animRecording[cameraId];
+        if (rec) {
+            const t = Date.now() - rec.startTime;
+            setAnimRecording(prev => {
+                const r = prev[cameraId];
+                if (!r) return prev;
+                return {
+                    ...prev,
+                    [cameraId]: { ...r, keyframes: [...r.keyframes, { t, cmd: { direction: 'stop' } }] },
+                };
+            });
         }
-        if (animPlaying && animPlaying.cameraId === cameraId) {
-            handleAnimStopPlayback();
+        if (animPlaying[cameraId]) {
+            handleAnimStopPlayback(cameraId);
         }
         handlePTZStop(cameraId);
     };
@@ -766,9 +821,11 @@ function App() {
     React.useEffect(() => {
         return () => {
             appMountedRef.current = false;
-            animPlaybackTimers.current.forEach(t => clearTimeout(t));
-            animPlaybackTimers.current = [];
-            animLoopActive.current = null;
+            Object.values(animPlaybackTimers.current).forEach(timers => {
+                (timers || []).forEach(t => clearTimeout(t));
+            });
+            animPlaybackTimers.current = {};
+            animLoopActive.current = {};
         };
     }, []);
 
@@ -2199,14 +2256,14 @@ function App() {
                                             <PTZAnimationPresets
                                                 cameraId={cam.id}
                                                 animationPresets={animationPresets[cam.id] || {}}
-                                                onPresetsChange={handleAnimPresetsChange}
-                                                recording={animRecording && animRecording.cameraId === cam.id ? animRecording : null}
-                                                onStartRecording={handleAnimStartRecording}
-                                                onStopRecording={handleAnimStopRecording}
-                                                playing={animPlaying && animPlaying.cameraId === cam.id ? animPlaying : null}
-                                                onPlay={handleAnimPlay}
-                                                onStopPlayback={handleAnimStopPlayback}
-                                                onLoopModeChange={handleAnimSetLoopMode}
+                                                onPresetsChange={(newPresets) => handleAnimPresetsChange(newPresets, cam.id)}
+                                                recording={animRecording[cam.id] || null}
+                                                onStartRecording={(slotId) => handleAnimStartRecording(slotId, cam.id)}
+                                                onStopRecording={() => handleAnimStopRecording(cam.id)}
+                                                playing={animPlaying[cam.id] || null}
+                                                onPlay={(slotId) => handleAnimPlay(slotId, cam.id)}
+                                                onStopPlayback={() => handleAnimStopPlayback(cam.id)}
+                                                onLoopModeChange={(slotId, mode) => handleAnimSetLoopMode(slotId, mode, cam.id)}
                                             />
                                         </>
                                     );
