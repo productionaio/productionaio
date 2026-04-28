@@ -3,165 +3,264 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ProductionAIO — Sign In</title>
-  <!--
-    CLERK SETUP NOTE:
-    Add https://app.productionaio.com to allowed redirect URLs in the Clerk dashboard:
-    Dashboard → Configure → Paths → Redirect URLs
-  -->
+  <title>Production AIO — Operator Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Geist:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #050508;
-      color: #e0e0e0;
+    :root {
+      --bg:       #0a0c0f;
+      --bg-1:     #0f1216;
+      --bg-2:     #161a20;
+      --line:     #232830;
+      --fg:       #e6e8eb;
+      --fg-muted: #8a929c;
+      --fg-dim:   #5b626c;
+      --active:   #2563eb;
+      --sans:     'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+      --mono:     'JetBrains Mono', ui-monospace, Menlo, monospace;
+    }
+
+    html, body {
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image: radial-gradient(circle, rgba(255,255,255,0.018) 1px, transparent 1px);
+      background-size: 24px 24px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    #portal {
+      position: relative;
+      z-index: 1;
       min-height: 100vh;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 40px 20px;
+      padding: 48px 24px;
     }
 
-    #portal { text-align: center; max-width: 520px; width: 100%; }
-
-    .logo {
-      width: 80px;
-      height: 80px;
-      margin: 0 auto 28px;
-      border-radius: 22px;
-      background: linear-gradient(135deg, #0077cc, #8b5cf6);
+    .brand {
       display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 8px 32px rgba(139, 92, 246, 0.25);
-    }
-
-    .logo svg { color: #fff; }
-
-    h1 {
-      font-size: 2.6rem;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      margin-bottom: 12px;
-      background: linear-gradient(135deg, #00aaff, #8b5cf6);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-    }
-
-    .tagline {
-      font-size: 1.05rem;
-      color: #888;
-      margin-bottom: 36px;
-    }
-
-    #welcome-msg {
-      font-size: 1rem;
-      color: #aaa;
-      margin-bottom: 28px;
-    }
-
-    .open-btn {
-      display: inline-flex;
       align-items: center;
       gap: 10px;
-      padding: 14px 32px;
-      background: linear-gradient(135deg, #0077cc, #8b5cf6);
-      color: #fff;
-      font-size: 1rem;
-      font-weight: 600;
-      border: none;
-      border-radius: 12px;
+      margin-bottom: 40px;
       text-decoration: none;
-      cursor: pointer;
-      box-shadow: 0 4px 20px rgba(139, 92, 246, 0.3);
-      transition: opacity 0.15s, transform 0.15s;
-      margin-bottom: 20px;
+      color: var(--fg);
     }
 
-    .open-btn:hover { opacity: 0.9; transform: translateY(-1px); }
-    .open-btn:active { transform: translateY(0); }
-    .open-btn svg { flex-shrink: 0; }
+    .brand-mark {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2.5px;
+      width: 20px;
+      height: 20px;
+    }
 
-    .sign-out-btn {
-      display: inline-block;
-      padding: 8px 20px;
-      background: transparent;
-      color: #666;
-      font-size: 0.875rem;
-      border: 1px solid rgba(255, 255, 255, 0.1);
+    .brand-mark span {
+      background: var(--fg);
+      border-radius: 1px;
+      display: block;
+    }
+
+    .brand-name {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .portal-card {
+      width: 100%;
+      max-width: 400px;
+      border: 1px solid var(--line);
       border-radius: 8px;
-      cursor: pointer;
-      transition: color 0.15s, border-color 0.15s;
+      background: var(--bg-1);
+      overflow: hidden;
     }
 
-    .sign-out-btn:hover { color: #aaa; border-color: rgba(255, 255, 255, 0.2); }
-
-    /* Clerk's SignIn component renders inside here; dark overrides */
-    #sign-in-mount {
-      margin-top: 8px;
+    .portal-card-header {
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--line);
+      background: var(--bg-2);
       display: flex;
-      justify-content: center;
+      align-items: center;
+      justify-content: space-between;
     }
 
-    #sign-in-mount .cl-card {
-      background: #0a0a0e !important;
-      border: 1px solid rgba(255,255,255,0.08) !important;
-      border-radius: 14px !important;
-      box-shadow: 0 8px 40px rgba(0,0,0,0.5) !important;
+    .portal-card-label {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--fg-muted);
+    }
+
+    .portal-card-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--active);
+      box-shadow: 0 0 6px var(--active);
+    }
+
+    .portal-card-body {
+      padding: 32px 28px;
     }
 
     #loading-spinner {
-      color: #555;
-      font-size: 0.9rem;
-      padding: 40px 0;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--fg-dim);
+      letter-spacing: 0.06em;
+      text-align: center;
+      padding: 24px 0;
     }
 
-    .footer {
-      margin-top: 56px;
-      color: #333;
-      font-size: 0.75rem;
-      letter-spacing: 0.05em;
+    #signed-out-view { display: none; }
+    #signed-in-view { display: none; }
+
+    .portal-title {
+      font-size: 22px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      margin-bottom: 8px;
+      color: var(--fg);
+    }
+
+    .portal-sub {
+      font-size: 13.5px;
+      color: var(--fg-muted);
+      margin-bottom: 28px;
+      line-height: 1.6;
+    }
+
+    #sign-in-mount {
+      /* Clerk mounts here */
+    }
+
+    #sign-in-mount .cl-card {
+      background: var(--bg-1) !important;
+      border: 1px solid var(--line) !important;
+      border-radius: 6px !important;
+      box-shadow: none !important;
+    }
+
+    #welcome-msg {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+      margin-bottom: 24px;
+    }
+
+    .open-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 11px 20px;
+      background: var(--active);
+      color: #fff;
+      font-family: var(--sans);
+      font-size: 14px;
+      font-weight: 500;
+      border: none;
+      border-radius: 5px;
+      text-decoration: none;
+      cursor: pointer;
+      transition: opacity 0.15s;
+      margin-bottom: 12px;
+    }
+
+    .open-btn:hover { opacity: 0.88; }
+
+    .sign-out-btn {
+      display: block;
+      width: 100%;
+      padding: 9px 20px;
+      background: transparent;
+      color: var(--fg-dim);
+      font-family: var(--sans);
+      font-size: 13px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      cursor: pointer;
+      transition: color 0.15s, border-color 0.15s;
+      text-align: center;
+    }
+
+    .sign-out-btn:hover { color: var(--fg-muted); border-color: #2e343d; }
+
+    .portal-footer {
+      margin-top: 32px;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      color: var(--fg-dim);
+      text-transform: uppercase;
     }
   </style>
 </head>
 <body>
   <div id="portal">
-    <div class="logo">
-      <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-           stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="10"/>
-        <polygon points="10,8 16,12 10,16" fill="currentColor" stroke="none"/>
-      </svg>
+    <a href="https://productionaio.com" class="brand">
+      <span class="brand-mark">
+        <span></span><span></span><span></span><span></span>
+      </span>
+      <span class="brand-name">Production&nbsp;AIO</span>
+    </a>
+
+    <div class="portal-card">
+      <div class="portal-card-header">
+        <span class="portal-card-label">Operator Portal</span>
+        <span class="portal-card-dot"></span>
+      </div>
+      <div class="portal-card-body">
+        <div id="loading-spinner">Initializing...</div>
+
+        <!-- Signed-out state -->
+        <div id="signed-out-view">
+          <h1 class="portal-title">Sign in to continue.</h1>
+          <p class="portal-sub">Access your operator console and manage remote sessions.</p>
+          <div id="sign-in-mount"></div>
+        </div>
+
+        <!-- Signed-in state -->
+        <div id="signed-in-view">
+          <p id="welcome-msg"></p>
+          <a class="open-btn" href="/operator/">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="3" width="20" height="14" rx="2"/>
+              <path d="M8 21h8M12 17v4"/>
+            </svg>
+            Open Operator Console
+          </a>
+          <button class="sign-out-btn" id="sign-out-btn">Sign Out</button>
+        </div>
+      </div>
     </div>
-    <h1>ProductionAIO</h1>
 
-    <div id="loading-spinner">Loading...</div>
-
-    <!-- Signed-out state -->
-    <div id="signed-out-view" style="display:none">
-      <p class="tagline">Sign in to access your operator console.</p>
-      <div id="sign-in-mount"></div>
-    </div>
-
-    <!-- Signed-in state -->
-    <div id="signed-in-view" style="display:none">
-      <p id="welcome-msg"></p>
-      <a class="open-btn" href="/operator/">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="2" y="3" width="20" height="14" rx="2"/>
-          <path d="M8 21h8M12 17v4"/>
-        </svg>
-        Open Operator
-      </a>
-      <br>
-      <button class="sign-out-btn" id="sign-out-btn">Sign Out</button>
-    </div>
-
-    <p class="footer">PRODUCTIONAIO &nbsp;&bull;&nbsp; OPERATOR PORTAL</p>
+    <p class="portal-footer">PRODUCTIONAIO &nbsp;&bull;&nbsp; OPERATOR PORTAL</p>
   </div>
 
   <script>
@@ -209,12 +308,11 @@
     function showSignedOut(clerk) {
       document.getElementById('signed-in-view').style.display = 'none';
       document.getElementById('signed-out-view').style.display = 'block';
-
       clerk.mountSignIn(document.getElementById('sign-in-mount'));
     }
 
     initClerk().catch(err => {
-      document.getElementById('loading-spinner').textContent = 'Failed to load authentication. Please refresh.';
+      document.getElementById('loading-spinner').textContent = 'Failed to load. Please refresh.';
       console.error('Clerk init failed:', err);
     });
   </script>
