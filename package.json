@@ -1,6 +1,6 @@
 {
   "name": "productionaio",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "description": "Production AIO - Universal Remote Console for Church Production",
   "main": "main.js",
   "repository": {
@@ -67,7 +67,7 @@
         "zip"
       ],
       "icon": "build/icon.icns",
-      "artifactName": "${productName}-${version}-Mac-${arch}.${ext}",
+      "artifactName": "Production-AIO-${version}-Mac-${arch}.${ext}",
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
@@ -91,7 +91,7 @@
         }
       ],
       "icon": "build/icon.ico",
-      "artifactName": "${productName}-${version}-Windows-${arch}.${ext}",
+      "artifactName": "Production-AIO-${version}-Windows-${arch}.${ext}",
       "extraResources": [
         {
           "from": "build/bin/go2rtc.exe",
@@ -106,7 +106,7 @@
       "createStartMenuShortcut": true
     },
     "dmg": {
-      "artifactName": "${productName}-${version}-Mac-${arch}.${ext}"
+      "artifactName": "Production-AIO-${version}-Mac-${arch}.${ext}"
     },
     "publish": [
       {
