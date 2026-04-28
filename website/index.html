@@ -87,8 +87,8 @@
         <div className="container">
           <div className="hero-stats">
             <div className="hero-stat">
-              <div className="hero-stat-num">$0</div>
-              <div className="hero-stat-label">App — always free</div>
+              <div className="hero-stat-num">$199</div>
+              <div className="hero-stat-label">Per year to license</div>
             </div>
             <div className="hero-stat">
               <div className="hero-stat-num">12+</div>
@@ -113,19 +113,19 @@
       const paths = [
         {
           n: '01',
-          tag: 'DIY',
+          tag: 'LICENSE',
           accent: 'var(--fg-muted)',
-          title: 'Download the app.',
-          sub: 'Free forever.',
-          desc: 'Run your own operator on your own hardware. ATEM switchers, PTZ cameras, audio, overlays — all from one console. Bring your own relay (a Pi works fine).',
-          cta: 'Download free',
+          title: 'License the app.',
+          sub: '$199 / year.',
+          desc: 'Download Production AIO and run your own booth. Control PTZ cameras, your ATEM switcher, scenes, and more — all from one console. macOS and Windows.',
+          cta: 'Download and try free',
           href: '/download.html',
           primary: false,
-          meta: 'macOS · Windows · self-hosted relay'
+          meta: 'macOS · Windows · $199/year to license'
         },
         {
           n: '02',
-          tag: 'MANAGED',
+          tag: 'OPERATOR',
           accent: 'var(--preview)',
           title: 'Hire a remote operator.',
           sub: 'Per event or monthly.',
@@ -140,12 +140,12 @@
           tag: 'TURNKEY',
           accent: 'var(--active)',
           title: 'Get the hardware kit.',
-          sub: 'Ship it. Plug it in. Done.',
-          desc: 'A Mac Mini with a Decklink capture card, pre-configured and ready to rack. We install the relay, wire up your devices, and hand you back a working booth.',
+          sub: 'We install. You walk away.',
+          desc: 'A Mac Mini with a Decklink capture card, pre-configured and installed on-site. We wire up your devices, save your scenes, and hand you back a working booth.',
           cta: 'Contact us',
           href: 'mailto:hello@productionaio.com',
           primary: false,
-          meta: 'Includes setup & onboarding · contact for pricing'
+          meta: 'Includes on-site setup & onboarding · contact for pricing'
         }
       ];
       return (
@@ -155,7 +155,7 @@
               <div className="section-eyebrow"><span className="label">01 — HOW YOU USE IT</span></div>
               <h2>Three ways in.<br/>One console.</h2>
               <p className="section-sub">
-                Use the app yourself, hire someone who already knows it, or get everything pre-built and shipped to your door. Start anywhere — upgrade when you're ready.
+                License the app and run your own booth, hire an operator to run it for you, or get everything pre-configured and installed on-site. Start anywhere — upgrade when you're ready.
               </p>
             </div>
 
@@ -208,7 +208,7 @@
               <div className="section-eyebrow"><span className="label">02 — REMOTE OPERATIONS</span></div>
               <h2 style={{margin: '8px 0 20px'}}>Your booth, run by a pro. Remotely.</h2>
               <p style={{color: 'var(--fg-muted)', fontSize: 16, lineHeight: 1.7, margin: '0 0 28px', textWrap: 'pretty'}}>
-                We connect to your relay before the service starts. Our operator sees every camera, every input, every audio channel — and runs the show from their own console while you do everything else.
+                We connect to your booth before the service starts. Our operator sees every camera, every input, every audio channel — and runs the show from their own console while you focus on everything else.
               </p>
               <p style={{color: 'var(--fg-muted)', fontSize: 16, lineHeight: 1.7, margin: '0 0 36px', textWrap: 'pretty'}}>
                 No travel. No day-of setup surprises. The same operator learns your gear, your preferences, and your rundowns over time.
@@ -433,7 +433,7 @@
                 Pick your starting point.
               </h2>
               <p style={{margin: 0, color: 'var(--fg-muted)', fontSize: 16, lineHeight: 1.65}}>
-                The app is free to download and always will be. Operator services and hardware kits are available when you're ready to scale.
+                Try the app free. License it for $199/year when you're ready. Add an operator or hardware kit when you want to scale.
               </p>
             </div>
             <div style={{
@@ -441,9 +441,9 @@
             }}>
               {[
                 {
-                  label: 'Free app',
-                  desc: 'Download and run your own operator. macOS and Windows.',
-                  cta: 'Download free',
+                  label: 'App license — $199/yr',
+                  desc: 'Download, try it free, and license when you\'re ready. macOS and Windows.',
+                  cta: 'Download and try free',
                   href: '/download.html',
                   primary: false
                 },
@@ -456,7 +456,7 @@
                 },
                 {
                   label: 'Hardware kit',
-                  desc: 'Mac Mini + Decklink, pre-configured, shipped to you.',
+                  desc: 'Mac Mini + Decklink, pre-configured and installed on-site by us.',
                   cta: 'Email us',
                   href: 'mailto:hello@productionaio.com',
                   primary: false
