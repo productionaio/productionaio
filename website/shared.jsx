@@ -82,7 +82,7 @@ const Footer = () => {
             <h4>Contact</h4>
             <ul>
               <li><a href="https://calendly.com/admin-maybeimdreaming/productionaio-discovery-call">Book a call</a></li>
-              <li><a href="mailto:hello@productionaio.com">Email us</a></li>
+              <li><a href="mailto:admin@maybeimdreaming.com">Email us</a></li>
             </ul>
           </div>
         </div>
@@ -98,7 +98,7 @@ const Footer = () => {
           fontFamily: 'var(--mono)', fontSize: 11,
           color: 'var(--fg-dim)', letterSpacing: '0.04em'
         }}>
-          Powered by Maybe I&rsquo;m Dreaming
+          Powered by Maybe Im Dreaming
         </div>
       </div>
     </footer>
