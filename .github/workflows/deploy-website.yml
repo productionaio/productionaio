@@ -28,6 +28,7 @@ jobs:
           SITE_ROOT="$APP_ROOT/public"
 
           echo "Deploying to $SITE_ROOT..."
+          scp website/styles.css    "$VPS:$SITE_ROOT/styles.css"
           scp website/shared.jsx    "$VPS:$SITE_ROOT/shared.jsx"
           scp website/console.jsx   "$VPS:$SITE_ROOT/console.jsx"
           scp website/download.html "$VPS:$SITE_ROOT/download.html"
