@@ -66,7 +66,7 @@ function ProductionConsole() {
   };
 
   return (
-    <div className="console" style={{overflow: 'visible'}}>
+    <div className="console" style={{overflow: 'auto'}}>
       {/* macOS title bar */}
       <div className="console-titlebar">
         <div className="console-traffic"><span/><span/><span/></div>

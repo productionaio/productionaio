@@ -499,10 +499,23 @@ button { font-family: inherit; cursor: pointer; }
    Marketing pages here use inline `gridTemplateColumns: 'repeat(N, 1fr)'`
    instead of named grid classes, so we target the inline style attribute. */
 @media (max-width: 900px) {
+  /* Force the container to 100% of the viewport at narrower widths so
+     children can't push the layout past the body and trigger horizontal
+     scroll/clip. Without this, the 1280px max-width can be honored on
+     iOS when a fixed-width child (e.g. the console mockup) forces its
+     parent to its intrinsic width. */
+  .container {
+    max-width: 100%;
+    padding: 0 20px;
+    box-sizing: border-box;
+  }
+
   [style*="grid-template-columns: repeat("],
   [style*="grid-template-columns: 1fr 1fr"] {
     grid-template-columns: 1fr !important;
   }
+
+  .console { max-width: 100%; overflow-x: auto; }
 }
 
 @media (max-width: 768px) {
@@ -520,6 +533,15 @@ button { font-family: inherit; cursor: pointer; }
 }
 
 @media (max-width: 640px) {
+  /* Belt + suspenders on the container: explicit width, narrower padding. */
+  .container {
+    max-width: 100%;
+    width: 100%;
+    padding-left: 16px;
+    padding-right: 16px;
+    box-sizing: border-box;
+  }
+
   /* Brand: keep the 4-square mark, shrink the wordmark so the row fits. */
   .brand { font-size: 11px; gap: 8px; }
   .brand-mark { width: 18px; height: 18px; }
@@ -536,8 +558,10 @@ button { font-family: inherit; cursor: pointer; }
   .hero-sub { font-size: 15.5px; }
   .hero-ctas .btn { width: 100%; justify-content: center; }
 
-  /* Hide the console mockup entirely on phones. */
-  .console { display: none; }
+  /* Hide the console mockup entirely on phones. !important to win against
+     the inline `style="overflow: …"` on .console (different property, but
+     belt-and-suspenders against any selector quirks on iOS Safari). */
+  .console { display: none !important; }
 
   /* Footer collapses to a single column. */
   .footer-grid { grid-template-columns: 1fr; gap: 32px; }
