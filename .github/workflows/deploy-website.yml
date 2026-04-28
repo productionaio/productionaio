@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'website/**'
+      - 'web-operator/**'
   workflow_dispatch:
 
 jobs:
@@ -30,6 +31,9 @@ jobs:
           scp website/download.html "$VPS:$SITE_ROOT/download.html"
           scp website/hardware.html "$VPS:$SITE_ROOT/hardware.html"
           scp website/index.html    "$VPS:$SITE_ROOT/index.html"
+          scp website/pricing.html  "$VPS:$SITE_ROOT/pricing.html"
+          scp website/features.html "$VPS:$SITE_ROOT/features.html"
+          scp website/docs.html     "$VPS:$SITE_ROOT/docs.html"
 
           echo "✅ Website deployed to $SITE_ROOT"
 

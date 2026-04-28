@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Pricing — Production AIO</title>
+  <meta name="description" content="One license. $199/year. Full app access, all integrations, macOS and Windows. Try free for 30 days.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" crossorigin="anonymous"></script>
+
+  <script type="text/babel" src="/shared.jsx"></script>
+
+  <script type="text/babel">
+    const Check = () => (
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor"
+           strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" style={{flexShrink: 0}}>
+        <path d="M2.5 7.5L5.5 10.5L11.5 4"/>
+      </svg>
+    );
+
+    // ── LICENSE TIER ─────────────────────────────────────────────────────
+    const LicenseTier = () => {
+      const included = [
+        'Full app access — all features unlocked',
+        'All integrations: ATEM, OBS, PTZOptics, NDI, ProPresenter, Companion, Stream Deck, OSC, X32',
+        'macOS (Apple Silicon) + Windows (x64) builds',
+        'Updates for one year',
+        'Email support — direct line, not a ticket queue',
+        'Use on your own hardware, on your own network',
+        'Unlimited scenes, presets, and PTZ animations'
+      ];
+      return (
+        <section className="section">
+          <div className="container">
+            <div className="section-head">
+              <div className="section-eyebrow"><span className="label">01 — APP LICENSE</span></div>
+              <h2>One tier. One price.<br/>Everything included.</h2>
+              <p className="section-sub">
+                No feature gates, no per-seat pricing, no enterprise upsell. License Production AIO once a year and run it on every machine in your booth.
+              </p>
+            </div>
+
+            <div style={{
+              maxWidth: 720, margin: '0 auto',
+              border: '1px solid var(--line-strong)', borderRadius: 8,
+              background: 'var(--bg-1)', overflow: 'hidden'
+            }}>
+              <div style={{
+                padding: '14px 24px', borderBottom: '1px solid var(--line)',
+                background: 'var(--bg-2)', display: 'flex',
+                alignItems: 'center', justifyContent: 'space-between'
+              }}>
+                <span className="label">PRODUCTION AIO LICENSE</span>
+                <span className="pill"><span className="pill-dot"/>Available now</span>
+              </div>
+
+              <div style={{padding: '40px 40px 32px'}}>
+                <div style={{display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 8}}>
+                  <span style={{
+                    fontSize: 56, fontWeight: 500,
+                    letterSpacing: '-0.03em', lineHeight: 1
+                  }}>$199</span>
+                  <span style={{color: 'var(--fg-muted)', fontSize: 16}}>/ year</span>
+                </div>
+                <p style={{
+                  color: 'var(--fg-muted)', fontSize: 15, lineHeight: 1.6,
+                  margin: '0 0 28px', maxWidth: '52ch'
+                }}>
+                  One annual license unlocks the full Production AIO console. Renews each year — cancel any time, keep using the version you have.
+                </p>
+
+                <div style={{
+                  display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12,
+                  paddingTop: 24, borderTop: '1px solid var(--line)', marginBottom: 28
+                }}>
+                  {included.map((item, i) => (
+                    <div key={i} style={{
+                      display: 'flex', alignItems: 'flex-start', gap: 10,
+                      fontSize: 13.5, color: 'var(--fg)', lineHeight: 1.5
+                    }}>
+                      <span style={{color: 'var(--preview)', marginTop: 3}}><Check/></span>
+                      <span>{item}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div style={{display: 'flex', gap: 10, flexWrap: 'wrap'}}>
+                  <a href="/download.html" className="btn btn-primary btn-lg" style={{flex: '1 1 auto', justifyContent: 'center', minWidth: 240}}>
+                    Download free and try for 30 days
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
+                      <path d="M2 6h6m0 0L5 3m3 3L5 9"/>
+                    </svg>
+                  </a>
+                  <a href="mailto:hello@productionaio.com?subject=Production%20AIO%20License%20-%20Questions" className="btn btn-lg" style={{justifyContent: 'center'}}>
+                    Email sales
+                  </a>
+                </div>
+                <div className="label-dim" style={{marginTop: 16, fontSize: 10}}>
+                  30-day trial · No credit card required · Cancel any time
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      );
+    };
+
+    // ── ADD-ONS ──────────────────────────────────────────────────────────
+    const AddOns = () => {
+      const addons = [
+        {
+          tag: 'OPERATOR',
+          title: 'Add a remote operator.',
+          desc: 'A trained operator connects to your booth before the service starts. They run cameras, switching, and audio while you focus on the room. Available per event or as a monthly package.',
+          cta: 'Contact us for pricing',
+          href: 'mailto:hello@productionaio.com?subject=Remote%20Operator%20Pricing',
+          meta: 'Per-event · monthly packages · same operator each week'
+        },
+        {
+          tag: 'HARDWARE KIT',
+          title: 'Pre-configured Mac Mini install.',
+          desc: 'A Mac Mini with a Decklink capture card, Thunderbolt enclosure, and Production AIO pre-installed. We wire your devices on-site, save your scenes, and hand back a working booth.',
+          cta: 'Contact us for pricing',
+          href: 'mailto:hello@productionaio.com?subject=Hardware%20Kit%20Pricing',
+          meta: 'Includes on-site setup · 1 year support · works with any subscription tier'
+        }
+      ];
+      return (
+        <section className="section section-divider">
+          <div className="container">
+            <div className="section-head">
+              <div className="section-eyebrow"><span className="label">02 — ADD-ONS</span></div>
+              <h2>Need help running it?<br/>Or pre-configured hardware?</h2>
+              <p className="section-sub">
+                The license covers the app. If you want someone to run the booth for you, or a Mac Mini installed on-site, those are quoted separately.
+              </p>
+            </div>
+
+            <div style={{display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 16}}>
+              {addons.map((a, i) => (
+                <div key={i} style={{
+                  border: '1px solid var(--line)', borderRadius: 8,
+                  background: 'var(--bg-1)', padding: 32,
+                  display: 'flex', flexDirection: 'column'
+                }}>
+                  <span className="label" style={{color: 'var(--fg-muted)', marginBottom: 16}}>{a.tag}</span>
+                  <h3 style={{
+                    fontSize: 22, fontWeight: 500, letterSpacing: '-0.02em',
+                    margin: '0 0 14px', lineHeight: 1.15, textWrap: 'balance'
+                  }}>{a.title}</h3>
+                  <p style={{
+                    color: 'var(--fg-muted)', fontSize: 14, lineHeight: 1.65,
+                    margin: '0 0 24px', flex: 1
+                  }}>{a.desc}</p>
+                  <a href={a.href} className="btn btn-lg" style={{justifyContent: 'center', marginBottom: 10}}>
+                    {a.cta}
+                  </a>
+                  <div className="label-dim" style={{textAlign: 'center', fontSize: 10}}>{a.meta}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      );
+    };
+
+    // ── FAQ ──────────────────────────────────────────────────────────────
+    const FAQ = () => {
+      const items = [
+        {
+          q: 'Is there a free trial?',
+          a: 'Yes — download the app and use it for 30 days, no credit card required. License activates when you upgrade.'
+        },
+        {
+          q: 'Per-seat or per-machine?',
+          a: 'One license, used on the machines you run your booth from. We don\'t count seats — if you\'re a small team and use the app on a primary machine and a backup, that\'s fine.'
+        },
+        {
+          q: 'What happens if I don\'t renew?',
+          a: 'You keep using the version you had on the day your license expired. You stop receiving updates and email support until you renew.'
+        },
+        {
+          q: 'Do you offer non-profit or church discounts?',
+          a: 'The $199/yr price is already aimed at small productions and ministries. If a church or school can\'t fit it in the budget, email us and we\'ll talk.'
+        },
+        {
+          q: 'How does payment work?',
+          a: 'Stripe checkout is being wired up. For now, email hello@productionaio.com to get an invoice and your license key.'
+        },
+        {
+          q: 'Does the license include the remote operator?',
+          a: 'No — the license covers the app. Remote operator services and the hardware kit are quoted separately.'
+        }
+      ];
+      return (
+        <section className="section section-divider">
+          <div className="container">
+            <div className="section-head">
+              <div className="section-eyebrow"><span className="label">03 — FAQ</span></div>
+              <h2>Common questions.</h2>
+            </div>
+
+            <div style={{
+              maxWidth: 760, margin: '0 auto',
+              border: '1px solid var(--line)', borderRadius: 8,
+              background: 'var(--bg-1)', overflow: 'hidden'
+            }}>
+              {items.map((item, i, arr) => (
+                <div key={i} style={{
+                  padding: '24px 28px',
+                  borderBottom: i < arr.length - 1 ? '1px solid var(--line)' : 'none'
+                }}>
+                  <h3 style={{
+                    fontSize: 15, fontWeight: 500, margin: '0 0 8px',
+                    letterSpacing: '-0.01em'
+                  }}>{item.q}</h3>
+                  <p style={{
+                    color: 'var(--fg-muted)', fontSize: 14, lineHeight: 1.65,
+                    margin: 0, textWrap: 'pretty'
+                  }}>{item.a}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      );
+    };
+
+    // ── FINAL CTA ────────────────────────────────────────────────────────
+    const FinalCTA = () => (
+      <section className="section section-divider">
+        <div className="container">
+          <div style={{
+            border: '1px solid var(--line)', borderRadius: 8,
+            background: 'var(--bg-1)', padding: '56px 48px',
+            textAlign: 'center'
+          }}>
+            <span className="label-dim" style={{display: 'block', marginBottom: 14}}>READY?</span>
+            <h2 style={{
+              margin: '0 0 12px', fontSize: 36, fontWeight: 500,
+              letterSpacing: '-0.025em', lineHeight: 1.1
+            }}>
+              Try Production AIO free.
+            </h2>
+            <p style={{
+              margin: '0 auto 28px', color: 'var(--fg-muted)', fontSize: 15,
+              lineHeight: 1.6, maxWidth: '52ch'
+            }}>
+              Download the app, run your first service, see if it earns the $199.
+            </p>
+            <div style={{display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap'}}>
+              <a href="/download.html" className="btn btn-primary btn-lg">Download free for 30 days</a>
+              <a href="mailto:hello@productionaio.com" className="btn btn-lg">Email us</a>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+
+    const App = () => (
+      <>
+        <Nav current="pricing"/>
+        <PageHero
+          eyebrow="PRICING"
+          title="Simple pricing. One license."
+          sub="$199 a year for the full app. Add a remote operator or the hardware kit when you want to scale — those are quoted separately."
+        />
+        <LicenseTier/>
+        <AddOns/>
+        <FAQ/>
+        <FinalCTA/>
+        <Footer/>
+      </>
+    );
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>

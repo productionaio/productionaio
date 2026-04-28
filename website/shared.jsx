@@ -14,7 +14,7 @@ const Nav = ({ current = 'home' }) => (
         <a href="/docs.html" className={current === 'docs' ? 'active' : ''}>Docs</a>
       </div>
       <div className="nav-cta">
-        <a href="https://accounts.productionaio.com/sign-in" className="btn btn-ghost" style={{height: 28, fontSize: 12.5}}>
+        <a href="https://app.productionaio.com" className="btn btn-ghost" style={{height: 28, fontSize: 12.5}}>
           Sign in
         </a>
         <a href="/download.html" className="btn btn-primary" style={{height: 28, fontSize: 12.5}}>
@@ -66,16 +66,16 @@ const Footer = () => {
             <ul>
               <li><a href="/docs.html">Documentation</a></li>
               <li><a href="/docs.html#getting-started">Quick Start</a></li>
-              <li><a href="/docs.html#relay">Relay setup</a></li>
-              <li><a href="/docs.html#api">API reference</a></li>
+              <li><a href="/docs.html#integrations">Integrations</a></li>
+              <li><a href="/docs.html#troubleshooting">Troubleshooting</a></li>
             </ul>
           </div>
           <div className="footer-col">
             <h4>Account</h4>
             <ul>
-              <li><a href="https://accounts.productionaio.com/sign-in">Sign in</a></li>
-              <li><a href="https://accounts.productionaio.com/sign-up">Sign up</a></li>
-              <li><a href="https://app.productionaio.com">Operator Portal</a></li>
+              <li><a href="https://app.productionaio.com">My Account</a></li>
+              <li><a href="https://app.productionaio.com">Sign in</a></li>
+              <li><a href="/download.html">Download</a></li>
             </ul>
           </div>
           <div className="footer-col">

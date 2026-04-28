@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Production AIO — Operator Portal</title>
+  <title>My Account — Production AIO</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Geist:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -11,16 +11,20 @@
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
     :root {
-      --bg:       #0a0c0f;
-      --bg-1:     #0f1216;
-      --bg-2:     #161a20;
-      --line:     #232830;
-      --fg:       #e6e8eb;
-      --fg-muted: #8a929c;
-      --fg-dim:   #5b626c;
-      --active:   #2563eb;
-      --sans:     'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
-      --mono:     'JetBrains Mono', ui-monospace, Menlo, monospace;
+      --bg:           #0a0c0f;
+      --bg-1:         #0f1216;
+      --bg-2:         #161a20;
+      --line:         #232830;
+      --line-strong:  #2e343d;
+      --fg:           #e6e8eb;
+      --fg-muted:     #8a929c;
+      --fg-dim:       #5b626c;
+      --active:       #2563eb;
+      --preview:      #6dd17f;
+      --warn:         #f5bf4f;
+      --danger:       #ed6a5e;
+      --sans:         'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+      --mono:         'JetBrains Mono', ui-monospace, Menlo, monospace;
     }
 
     html, body {
@@ -43,23 +47,43 @@
       z-index: 0;
     }
 
-    #portal {
+    a { color: inherit; text-decoration: none; }
+
+    .label, .label-dim {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .label { color: var(--fg-muted); }
+    .label-dim { color: var(--fg-dim); }
+
+    .mono { font-family: var(--mono); }
+
+    /* ── NAV ────────────────────────────────────────────────────────────── */
+    .nav {
       position: relative;
-      z-index: 1;
-      min-height: 100vh;
+      z-index: 2;
+      border-bottom: 1px solid var(--line);
+      background: rgba(10,12,15,0.85);
+      backdrop-filter: blur(8px);
+    }
+
+    .nav-inner {
       display: flex;
-      flex-direction: column;
       align-items: center;
-      justify-content: center;
-      padding: 48px 24px;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 14px 32px;
+      max-width: 1200px;
+      margin: 0 auto;
     }
 
     .brand {
       display: flex;
       align-items: center;
       gap: 10px;
-      margin-bottom: 40px;
-      text-decoration: none;
       color: var(--fg);
     }
 
@@ -67,8 +91,8 @@
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 2.5px;
-      width: 20px;
-      height: 20px;
+      width: 18px;
+      height: 18px;
     }
 
     .brand-mark span {
@@ -85,43 +109,234 @@
       text-transform: uppercase;
     }
 
-    .portal-card {
-      width: 100%;
-      max-width: 400px;
+    .nav-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+      padding-left: 14px;
+      border-left: 1px solid var(--line);
+    }
+
+    .nav-cta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* ── LAYOUT ─────────────────────────────────────────────────────────── */
+    main {
+      position: relative;
+      z-index: 1;
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 56px 32px 80px;
+    }
+
+    .page-head { margin-bottom: 40px; }
+
+    .page-eyebrow {
+      margin-bottom: 12px;
+    }
+
+    .page-title {
+      font-size: clamp(28px, 4vw, 40px);
+      font-weight: 500;
+      letter-spacing: -0.025em;
+      line-height: 1.1;
+      margin-bottom: 12px;
+    }
+
+    .page-sub {
+      font-size: 15px;
+      color: var(--fg-muted);
+      max-width: 56ch;
+    }
+
+    /* ── CARDS ──────────────────────────────────────────────────────────── */
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--bg-1);
+      overflow: hidden;
+      margin-bottom: 20px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--line);
+      background: var(--bg-2);
+    }
+
+    .card-body { padding: 28px; }
+
+    .card-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .card-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .card-row:first-child { padding-top: 0; }
+
+    .row-label {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+    }
+
+    .row-value {
+      font-size: 14px;
+      color: var(--fg);
+    }
+    .row-value.mono {
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+
+    /* ── STATUS PILL ────────────────────────────────────────────────────── */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--fg-muted);
+      background: var(--bg-2);
+    }
+    .pill-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--fg-dim);
+    }
+    .pill.trial .pill-dot { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
+    .pill.active .pill-dot { background: var(--preview); box-shadow: 0 0 6px var(--preview); }
+    .pill.expired .pill-dot { background: var(--danger); }
+
+    /* ── BUTTONS ────────────────────────────────────────────────────────── */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 9px 16px;
+      height: 36px;
+      background: transparent;
+      color: var(--fg);
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      cursor: pointer;
+      text-decoration: none;
+      transition: border-color 0.15s, background 0.15s, color 0.15s;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--line-strong); background: var(--bg-2); }
+
+    .btn-primary {
+      background: var(--active);
+      border-color: var(--active);
+      color: #fff;
+    }
+    .btn-primary:hover { opacity: 0.9; background: var(--active); border-color: var(--active); }
+
+    .btn-ghost {
+      border-color: transparent;
+    }
+    .btn-ghost:hover { border-color: var(--line); }
+
+    .btn-danger {
+      color: var(--danger);
+      border-color: var(--line);
+    }
+    .btn-danger:hover { border-color: var(--danger); background: rgba(237,106,94,0.06); }
+
+    .btn-lg {
+      height: 40px;
+      padding: 10px 18px;
+      font-size: 13.5px;
+    }
+
+    /* ── EMPTY STATE ────────────────────────────────────────────────────── */
+    .empty-state {
+      padding: 24px;
+      border: 1px dashed var(--line);
+      border-radius: 6px;
+      text-align: center;
+      color: var(--fg-muted);
+      font-size: 13.5px;
+    }
+
+    .empty-state strong {
+      display: block;
+      color: var(--fg);
+      font-weight: 500;
+      margin-bottom: 4px;
+      font-size: 14px;
+    }
+
+    /* ── DANGER ZONE ────────────────────────────────────────────────────── */
+    .danger-zone .card-header {
+      color: var(--danger);
+    }
+
+    /* ── SIGNED-OUT (CLERK) ─────────────────────────────────────────────── */
+    .signed-out-wrap {
+      max-width: 420px;
+      margin: 0 auto;
+      padding: 64px 24px;
+    }
+
+    .signed-out-card {
       border: 1px solid var(--line);
       border-radius: 8px;
       background: var(--bg-1);
       overflow: hidden;
     }
 
-    .portal-card-header {
-      padding: 12px 20px;
-      border-bottom: 1px solid var(--line);
-      background: var(--bg-2);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .portal-card-label {
-      font-family: var(--mono);
-      font-size: 10px;
-      font-weight: 500;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: var(--fg-muted);
-    }
-
-    .portal-card-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--active);
-      box-shadow: 0 0 6px var(--active);
-    }
-
-    .portal-card-body {
+    .signed-out-card-body {
       padding: 32px 28px;
+    }
+
+    .signed-out-title {
+      font-size: 22px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      margin-bottom: 8px;
+    }
+
+    .signed-out-sub {
+      font-size: 13.5px;
+      color: var(--fg-muted);
+      margin-bottom: 28px;
+      line-height: 1.6;
+    }
+
+    #sign-in-mount .cl-card,
+    #sign-in-mount .cl-rootBox,
+    #sign-in-mount .cl-cardBox {
+      background: transparent !important;
+      border: none !important;
+      box-shadow: none !important;
     }
 
     #loading-spinner {
@@ -133,138 +348,229 @@
       padding: 24px 0;
     }
 
-    #signed-out-view { display: none; }
-    #signed-in-view { display: none; }
+    #signed-out-view, #signed-in-view { display: none; }
 
-    .portal-title {
-      font-size: 22px;
-      font-weight: 500;
-      letter-spacing: -0.02em;
-      margin-bottom: 8px;
-      color: var(--fg);
-    }
-
-    .portal-sub {
-      font-size: 13.5px;
-      color: var(--fg-muted);
-      margin-bottom: 28px;
-      line-height: 1.6;
-    }
-
-    #sign-in-mount {
-      /* Clerk mounts here */
-    }
-
-    #sign-in-mount .cl-card {
-      background: var(--bg-1) !important;
-      border: 1px solid var(--line) !important;
-      border-radius: 6px !important;
-      box-shadow: none !important;
-    }
-
-    #welcome-msg {
+    .small-link {
       font-family: var(--mono);
       font-size: 11px;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
       color: var(--fg-dim);
-      margin-bottom: 24px;
+      transition: color 0.15s;
     }
+    .small-link:hover { color: var(--fg-muted); }
 
-    .open-btn {
+    /* ── HELPERS ────────────────────────────────────────────────────────── */
+    .stack > * + * { margin-top: 12px; }
+
+    .price-line {
       display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      width: 100%;
-      padding: 11px 20px;
-      background: var(--active);
-      color: #fff;
-      font-family: var(--sans);
-      font-size: 14px;
+      align-items: baseline;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .price-amt {
+      font-size: 28px;
       font-weight: 500;
-      border: none;
-      border-radius: 5px;
-      text-decoration: none;
-      cursor: pointer;
-      transition: opacity 0.15s;
-      margin-bottom: 12px;
+      letter-spacing: -0.02em;
     }
-
-    .open-btn:hover { opacity: 0.88; }
-
-    .sign-out-btn {
-      display: block;
-      width: 100%;
-      padding: 9px 20px;
-      background: transparent;
-      color: var(--fg-dim);
-      font-family: var(--sans);
+    .price-per {
       font-size: 13px;
-      border: 1px solid var(--line);
-      border-radius: 5px;
-      cursor: pointer;
-      transition: color 0.15s, border-color 0.15s;
-      text-align: center;
+      color: var(--fg-muted);
     }
 
-    .sign-out-btn:hover { color: var(--fg-muted); border-color: #2e343d; }
-
-    .portal-footer {
-      margin-top: 32px;
-      font-family: var(--mono);
-      font-size: 10px;
-      letter-spacing: 0.1em;
-      color: var(--fg-dim);
-      text-transform: uppercase;
+    @media (max-width: 640px) {
+      .nav-inner { padding: 12px 20px; }
+      main { padding: 40px 20px 64px; }
+      .card-body { padding: 22px; }
+      .card-row {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+      }
     }
   </style>
 </head>
 <body>
-  <div id="portal">
-    <a href="https://productionaio.com" class="brand">
-      <span class="brand-mark">
-        <span></span><span></span><span></span><span></span>
-      </span>
-      <span class="brand-name">Production&nbsp;AIO</span>
-    </a>
-
-    <div class="portal-card">
-      <div class="portal-card-header">
-        <span class="portal-card-label">Operator Portal</span>
-        <span class="portal-card-dot"></span>
+  <nav class="nav">
+    <div class="nav-inner">
+      <a href="https://productionaio.com" class="brand">
+        <span class="brand-mark"><span></span><span></span><span></span><span></span></span>
+        <span class="brand-name">Production&nbsp;AIO</span>
+        <span class="nav-tag">My Account</span>
+      </a>
+      <div class="nav-cta">
+        <a href="https://productionaio.com" class="btn btn-ghost">Back to site</a>
       </div>
-      <div class="portal-card-body">
-        <div id="loading-spinner">Initializing...</div>
+    </div>
+  </nav>
 
-        <!-- Signed-out state -->
-        <div id="signed-out-view">
-          <h1 class="portal-title">Sign in to continue.</h1>
-          <p class="portal-sub">Access your operator console and manage remote sessions.</p>
-          <div id="sign-in-mount"></div>
-        </div>
+  <main>
+    <div id="loading-spinner">Initializing…</div>
 
-        <!-- Signed-in state -->
-        <div id="signed-in-view">
-          <p id="welcome-msg"></p>
-          <a class="open-btn" href="/operator/">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="3" width="20" height="14" rx="2"/>
-              <path d="M8 21h8M12 17v4"/>
-            </svg>
-            Open Operator Console
-          </a>
-          <button class="sign-out-btn" id="sign-out-btn">Sign Out</button>
+    <!-- Signed-out: full-page Clerk sign-in -->
+    <div id="signed-out-view">
+      <div class="signed-out-wrap">
+        <div class="signed-out-card">
+          <div class="card-header">
+            <span class="label">Account · Sign in</span>
+            <span class="pill"><span class="pill-dot"></span>Auth</span>
+          </div>
+          <div class="signed-out-card-body">
+            <h1 class="signed-out-title">Sign in to your account.</h1>
+            <p class="signed-out-sub">Manage your license, subscription, and download access.</p>
+            <div id="sign-in-mount"></div>
+          </div>
         </div>
       </div>
     </div>
 
-    <p class="portal-footer">PRODUCTIONAIO &nbsp;&bull;&nbsp; OPERATOR PORTAL</p>
-  </div>
+    <!-- Signed-in: account dashboard -->
+    <div id="signed-in-view">
+      <div class="page-head">
+        <div class="page-eyebrow"><span class="label" id="account-email">ACCOUNT</span></div>
+        <h1 class="page-title">My Account</h1>
+        <p class="page-sub">License status, subscription, and account controls. Manage everything for your Production AIO install in one place.</p>
+      </div>
+
+      <!-- LICENSE -->
+      <section class="card">
+        <div class="card-header">
+          <span class="label">01 — License</span>
+          <span class="pill trial" id="license-pill"><span class="pill-dot"></span><span id="license-pill-text">Trial</span></span>
+        </div>
+        <div class="card-body">
+          <div class="card-row">
+            <span class="row-label">Status</span>
+            <span class="row-value" id="license-status">Trial — 28 days remaining</span>
+          </div>
+          <div class="card-row">
+            <span class="row-label">License key</span>
+            <span class="row-value mono" id="license-key">PAIO-XXXX-XXXX-XXXX-XXXX</span>
+          </div>
+          <div class="card-row">
+            <span class="row-label">Plan</span>
+            <span class="row-value">Free trial</span>
+          </div>
+          <div class="card-row">
+            <span class="row-label">Renews / expires</span>
+            <span class="row-value" id="license-expires">—</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- SUBSCRIPTION -->
+      <section class="card">
+        <div class="card-header">
+          <span class="label">02 — Subscription</span>
+          <span class="label-dim">Annual license</span>
+        </div>
+        <div class="card-body">
+          <div id="subscription-empty">
+            <div class="price-line">
+              <span class="price-amt">$199</span>
+              <span class="price-per">/ year — Production AIO License</span>
+            </div>
+            <p style="color: var(--fg-muted); font-size: 13.5px; line-height: 1.6; margin-bottom: 20px; max-width: 56ch;">
+              Full app access, all integrations, macOS &amp; Windows, updates for one year, and email support. Your trial converts to a paid license once activated.
+            </p>
+            <div class="empty-state" style="margin-bottom: 20px; text-align: left;">
+              <strong>No active subscription</strong>
+              You're on a free trial. Upgrade to keep using Production AIO after your trial ends.
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <a href="mailto:hello@productionaio.com?subject=Upgrade%20to%20Annual%20License" class="btn btn-primary btn-lg">
+                Upgrade to Annual License — $199/yr
+              </a>
+              <a href="https://productionaio.com/pricing.html" class="btn btn-lg">See pricing</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- OPERATOR CONSOLE -->
+      <section class="card">
+        <div class="card-header">
+          <span class="label">03 — Operator Console</span>
+          <span class="label-dim">Web access</span>
+        </div>
+        <div class="card-body">
+          <p style="color: var(--fg-muted); font-size: 13.5px; line-height: 1.6; margin-bottom: 16px;">
+            Open the web-based operator console to run a remote session.
+          </p>
+          <a class="btn btn-lg" href="/operator/">
+            Open Operator Console →
+          </a>
+        </div>
+      </section>
+
+      <!-- DANGER ZONE -->
+      <section class="card danger-zone">
+        <div class="card-header">
+          <span class="label" style="color: var(--danger);">Danger zone</span>
+        </div>
+        <div class="card-body">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+            <div>
+              <div style="font-size: 14px; font-weight: 500; margin-bottom: 4px;">Sign out of this device</div>
+              <div style="color: var(--fg-muted); font-size: 13px;">You'll need to sign in again to access your account.</div>
+            </div>
+            <button class="btn btn-danger btn-lg" id="sign-out-btn">Sign Out</button>
+          </div>
+        </div>
+      </section>
+
+      <div style="margin-top: 28px; text-align: center;">
+        <a href="mailto:hello@productionaio.com" class="small-link">Need help? hello@productionaio.com</a>
+      </div>
+    </div>
+  </main>
 
   <script>
     const PUBLISHABLE_KEY = 'pk_test_c291bmQtdHVya2V5LTIxLmNsZXJrLmFjY291bnRzLmRldiQ';
+
+    function maskLicenseKey(key) {
+      if (!key) return 'PAIO-XXXX-XXXX-XXXX-XXXX';
+      const trimmed = key.replace(/\s+/g, '');
+      if (trimmed.length < 8) return 'PAIO-XXXX-XXXX-XXXX-XXXX';
+      const last4 = trimmed.slice(-4).toUpperCase();
+      return `PAIO-XXXX-XXXX-XXXX-${last4}`;
+    }
+
+    function loadLicenseInfo() {
+      const stored = (() => {
+        try { return JSON.parse(localStorage.getItem('paio.license') || 'null'); }
+        catch { return null; }
+      })();
+
+      if (stored && stored.status === 'active') {
+        document.getElementById('license-pill').className = 'pill active';
+        document.getElementById('license-pill-text').textContent = 'Active';
+        document.getElementById('license-status').textContent = 'Active license';
+        document.getElementById('license-key').textContent = maskLicenseKey(stored.key);
+        document.getElementById('license-expires').textContent = stored.expiresAt || '—';
+        return;
+      }
+
+      if (stored && stored.status === 'expired') {
+        document.getElementById('license-pill').className = 'pill expired';
+        document.getElementById('license-pill-text').textContent = 'Expired';
+        document.getElementById('license-status').textContent = 'License expired — renew to continue';
+        document.getElementById('license-key').textContent = maskLicenseKey(stored.key);
+        document.getElementById('license-expires').textContent = stored.expiresAt || '—';
+        return;
+      }
+
+      // Default: trial placeholder
+      const trialDays = (stored && typeof stored.trialDaysRemaining === 'number')
+        ? stored.trialDaysRemaining : 28;
+      document.getElementById('license-pill').className = 'pill trial';
+      document.getElementById('license-pill-text').textContent = 'Trial';
+      document.getElementById('license-status').textContent = `Trial — ${trialDays} days remaining`;
+      document.getElementById('license-key').textContent = 'PAIO-XXXX-XXXX-XXXX-TRIAL';
+      const expires = new Date(Date.now() + trialDays * 86400 * 1000);
+      document.getElementById('license-expires').textContent = expires.toISOString().slice(0, 10);
+    }
 
     async function initClerk() {
       const script = document.createElement('script');
@@ -293,11 +599,12 @@
       document.getElementById('signed-in-view').style.display = 'block';
 
       const user = clerk.user;
-      const org = clerk.organization;
-      const name = user.firstName || user.emailAddresses[0]?.emailAddress || 'there';
-      const orgName = org?.name;
-      const msg = orgName ? `Welcome, ${name} — ${orgName}` : `Welcome, ${name}`;
-      document.getElementById('welcome-msg').textContent = msg;
+      const email = user.emailAddresses[0]?.emailAddress;
+      if (email) {
+        document.getElementById('account-email').textContent = `ACCOUNT · ${email}`;
+      }
+
+      loadLicenseInfo();
 
       document.getElementById('sign-out-btn').addEventListener('click', async () => {
         await clerk.signOut();
@@ -308,7 +615,21 @@
     function showSignedOut(clerk) {
       document.getElementById('signed-in-view').style.display = 'none';
       document.getElementById('signed-out-view').style.display = 'block';
-      clerk.mountSignIn(document.getElementById('sign-in-mount'));
+      clerk.mountSignIn(document.getElementById('sign-in-mount'), {
+        appearance: {
+          variables: {
+            colorPrimary: '#2563eb',
+            colorBackground: '#0f1216',
+            colorText: '#e6e8eb',
+            colorTextSecondary: '#8a929c',
+            colorInputBackground: '#161a20',
+            colorInputText: '#e6e8eb',
+            colorNeutral: '#232830',
+            borderRadius: '5px',
+            fontFamily: 'Geist, -apple-system, BlinkMacSystemFont, sans-serif'
+          }
+        }
+      });
     }
 
     initClerk().catch(err => {
