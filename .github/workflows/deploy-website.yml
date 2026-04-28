@@ -28,6 +28,7 @@ jobs:
 
           echo "Deploying to $SITE_ROOT..."
           scp website/shared.jsx    "$VPS:$SITE_ROOT/shared.jsx"
+          scp website/console.jsx   "$VPS:$SITE_ROOT/console.jsx"
           scp website/download.html "$VPS:$SITE_ROOT/download.html"
           scp website/hardware.html "$VPS:$SITE_ROOT/hardware.html"
           scp website/index.html    "$VPS:$SITE_ROOT/index.html"

@@ -93,6 +93,13 @@ const Footer = () => {
             {version && <span className="status-dot ok">{version} STABLE</span>}
           </div>
         </div>
+        <div style={{
+          paddingTop: 24, textAlign: 'center',
+          fontFamily: 'var(--mono)', fontSize: 11,
+          color: 'var(--fg-dim)', letterSpacing: '0.04em'
+        }}>
+          Powered by Maybe I&rsquo;m Dreaming
+        </div>
       </div>
     </footer>
   );

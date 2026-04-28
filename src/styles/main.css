@@ -2951,20 +2951,32 @@ select option { background: var(--void); color: var(--text); }
   gap: 16px;
 }
 .loading-logo {
-  color: var(--glow);
   animation: loadingPulse 2s ease-in-out infinite;
 }
+.loading-logo .brand-mark {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  width: 32px;
+  height: 32px;
+}
+.loading-logo .brand-mark span { display: block; border-radius: 1px; }
+.loading-logo .brand-mark span:nth-child(1) { background: #2563eb; }
+.loading-logo .brand-mark span:nth-child(2) { background: #dc2626; }
+.loading-logo .brand-mark span:nth-child(3) { background: #16a34a; }
+.loading-logo .brand-mark span:nth-child(4) { background: #2563eb; }
 @keyframes loadingPulse {
-  0%, 100% { opacity: 0.6; transform: scale(1); }
-  50% { opacity: 1; transform: scale(1.05); }
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
 }
 .loading-screen h2 {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text-muted);
+  font-family: "Geist", system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
   margin: 0;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
 }
 .loading-spinner {
   width: 24px;

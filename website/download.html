@@ -94,8 +94,8 @@
           <Nav current="download"/>
           <PageHero
             eyebrow={`DOWNLOAD${version ? ' · ' + version : ''}`}
-            title="Grab the console. Set up the relay."
-            sub="Download the console for your laptop. Then run a one-liner on your relay box (Pi, NUC, or VPS) and you're connected. Whole setup is under five minutes."/>
+            title="Grab the console."
+            sub="Download Production AIO for your laptop and start running your booth. Setup is under a minute."/>
           <section className="section">
             <div className="container">
               <div className="label" style={{marginBottom: 14}}>01 — INSTALL THE CONSOLE</div>
@@ -155,40 +155,7 @@
                 ))}
               </div>
 
-              <div className="label" style={{marginBottom: 14}}>02 — SET UP THE RELAY</div>
-              <div style={{
-                border: '1px solid var(--line)', borderRadius: 6,
-                background: '#0a0c0f',
-                overflow: 'hidden', marginBottom: 56
-              }}>
-                <div style={{
-                  display: 'flex', alignItems: 'center', gap: 8,
-                  padding: '10px 14px',
-                  borderBottom: '1px solid var(--line)',
-                  background: 'var(--bg-1)'
-                }}>
-                  <span style={{width: 9, height: 9, borderRadius: '50%', background: '#ed6a5e'}}/>
-                  <span style={{width: 9, height: 9, borderRadius: '50%', background: '#f5bf4f'}}/>
-                  <span style={{width: 9, height: 9, borderRadius: '50%', background: '#61c554'}}/>
-                  <span className="label-dim" style={{marginLeft: 12}}>relay-host : ~</span>
-                </div>
-                <pre style={{
-                  margin: 0, padding: '20px 24px',
-                  fontFamily: 'var(--mono)', fontSize: 13,
-                  color: 'var(--fg)', lineHeight: 1.7,
-                  whiteSpace: 'pre-wrap'
-                }}>
-<span style={{color: 'var(--fg-dim)'}}># pi · debian · ubuntu · macOS</span>{'\n'}
-<span style={{color: 'var(--preview)'}}>$</span> curl -sSL get.productionaio.com/relay | bash{'\n\n'}
-<span style={{color: 'var(--fg-muted)'}}>›</span> downloading productionaio-relay...{'\n'}
-<span style={{color: 'var(--fg-muted)'}}>›</span> installing systemd unit...{'\n'}
-<span style={{color: 'var(--fg-muted)'}}>›</span> generating pairing token: <span style={{color: '#8aaaff'}}>GNP8-PRY4</span>{'\n'}
-<span style={{color: 'var(--fg-muted)'}}>›</span> relay listening on <span style={{color: 'var(--fg)'}}>:8081</span>{'\n\n'}
-<span style={{color: '#6dd17f'}}>✓ Ready. Open the console and paste the token.</span>
-                </pre>
-              </div>
-
-              <div className="label" style={{marginBottom: 14}}>03 — REQUIREMENTS</div>
+              <div className="label" style={{marginBottom: 14}}>02 — REQUIREMENTS</div>
               <div style={{
                 display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 0,
                 border: '1px solid var(--line)', borderRadius: 6,
@@ -196,14 +163,11 @@
               }}>
                 {[
                   ['CONSOLE', 'macOS 11+ (arm64) · Windows 10+ (x64)'],
-                  ['RELAY', 'Raspberry Pi 4 · any x86_64 Linux · macOS · 256 MB RAM'],
-                  ['NETWORK', 'Console & relay on same LAN OR relay on a reachable VPS'],
                   ['STORAGE', '~120 MB for the binary, ~50 MB per scene library']
                 ].map(([k, v], i) => (
                   <div key={i} style={{
                     padding: '20px 24px',
-                    borderRight: i % 2 === 0 ? '1px solid var(--line)' : 'none',
-                    borderBottom: i < 2 ? '1px solid var(--line)' : 'none'
+                    borderRight: i % 2 === 0 ? '1px solid var(--line)' : 'none'
                   }}>
                     <div className="label-dim" style={{marginBottom: 8}}>{k}</div>
                     <div style={{fontSize: 14, color: 'var(--fg)'}}>{v}</div>

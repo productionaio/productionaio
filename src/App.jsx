@@ -1996,12 +1996,9 @@ function App() {
             {currentView === VIEW.LOADING && (
                 <div className="loading-screen">
                     <div className="loading-logo">
-                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                            <circle cx="12" cy="12" r="10" />
-                            <polygon points="10,8 16,12 10,16" fill="currentColor" stroke="none" />
-                        </svg>
+                        <span className="brand-mark"><span/><span/><span/><span/></span>
                     </div>
-                    <h2>ProductionAIO</h2>
+                    <h2>Production AIO</h2>
                     <div className="loading-progress-container">
                         <div className="loading-progress-bar" style={{ width: `${loadingProgress}%` }}></div>
                     </div>
