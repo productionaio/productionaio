@@ -427,6 +427,18 @@
 
     <!-- Signed-in: account dashboard -->
     <div id="signed-in-view">
+      <!-- Stripe checkout success banner — shown when ?activated=1 redirect lands here -->
+      <div id="subscription-activated-banner"
+           style="display: none; margin-bottom: 28px; padding: 14px 18px;
+                  background: rgba(109, 209, 127, 0.08);
+                  border: 1px solid rgba(109, 209, 127, 0.4);
+                  border-radius: 8px;
+                  color: var(--preview);
+                  font-size: 14px; line-height: 1.5;">
+        <strong style="font-weight: 600;">&#10003; Subscription activated</strong>
+        &mdash; we&rsquo;ll email your license key shortly. If you don&rsquo;t see it within one business day, contact <a href="mailto:support@productionaio.com" style="color: var(--preview); text-decoration: underline;">support@productionaio.com</a>.
+      </div>
+
       <div class="page-head">
         <div class="page-eyebrow"><span class="label" id="account-email">ACCOUNT</span></div>
         <h1 class="page-title">My Account</h1>
@@ -478,11 +490,19 @@
               <strong>No active subscription</strong>
               You're on a free trial. Upgrade to keep using Production AIO after your trial ends.
             </div>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <a href="mailto:admin@maybeimdreaming.com?subject=Upgrade%20to%20Annual%20License" class="btn btn-primary btn-lg">
-                Upgrade to Annual License — $199/yr
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+              <a id="stripe-subscribe-btn"
+                 href="https://buy.stripe.com/3cIbJ2gBjeu3d0t5MbfEk01"
+                 target="_blank"
+                 rel="noopener noreferrer"
+                 class="btn btn-primary btn-lg">
+                Subscribe — $199 / year
               </a>
               <a href="https://productionaio.com/pricing.html" class="btn btn-lg">See pricing</a>
+              <a href="mailto:support@productionaio.com?subject=Manage%20subscription"
+                 style="margin-left: auto; color: var(--fg-muted); font-size: 13px; text-decoration: none;">
+                Manage billing / cancel &rarr;
+              </a>
             </div>
           </div>
         </div>
@@ -527,7 +547,7 @@
   </main>
 
   <script>
-    const PUBLISHABLE_KEY = 'pk_test_c291bmQtdHVya2V5LTIxLmNsZXJrLmFjY291bnRzLmRldiQ';
+    const PUBLISHABLE_KEY = 'pk_live_Y2xlcmsucHJvZHVjdGlvbmFpby5jb20k';
 
     function maskLicenseKey(key) {
       if (!key) return 'PAIO-XXXX-XXXX-XXXX-XXXX';
@@ -572,18 +592,33 @@
       document.getElementById('license-expires').textContent = expires.toISOString().slice(0, 10);
     }
 
+    // Derive the Clerk frontend API host from the publishable key so the script
+    // is served from the correct instance origin. clerk-js v5+ rejects loading
+    // from a generic CDN — it must come from <your-instance>.clerk.accounts.dev.
+    function clerkFrontendApiHost(pk) {
+      const encoded = pk.replace(/^pk_(test|live)_/, '');
+      // Publishable key payload is base64(host + "$")
+      return atob(encoded).replace(/\$$/, '');
+    }
+
     async function initClerk() {
+      const host = clerkFrontendApiHost(PUBLISHABLE_KEY);
       const script = document.createElement('script');
-      script.src = 'https://cdn.jsdelivr.net/npm/@clerk/clerk-js@latest/dist/clerk.browser.js';
+      script.src = `https://${host}/npm/@clerk/clerk-js@5/dist/clerk.browser.js`;
+      script.setAttribute('data-clerk-publishable-key', PUBLISHABLE_KEY);
+      script.setAttribute('crossorigin', 'anonymous');
+      script.async = true;
       document.head.appendChild(script);
 
       await new Promise((resolve, reject) => {
         script.onload = resolve;
-        script.onerror = reject;
+        script.onerror = () => reject(new Error('Failed to load Clerk SDK'));
       });
 
-      const clerk = new window.Clerk(PUBLISHABLE_KEY);
-      await clerk.load();
+      // The script with data-clerk-publishable-key auto-instantiates window.Clerk.
+      // We just call .load() on it — no `new Clerk(...)` constructor in v5.
+      await window.Clerk.load();
+      const clerk = window.Clerk;
 
       document.getElementById('loading-spinner').style.display = 'none';
 
@@ -602,6 +637,17 @@
       const email = user.emailAddresses[0]?.emailAddress;
       if (email) {
         document.getElementById('account-email').textContent = `ACCOUNT · ${email}`;
+      }
+
+      // Stripe redirect-back: show success banner if ?activated=1 is present.
+      // Strip the query param so a refresh doesn't keep showing the banner.
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('activated') === '1') {
+        document.getElementById('subscription-activated-banner').style.display = 'block';
+        params.delete('activated');
+        const cleanQuery = params.toString();
+        const cleanUrl = window.location.pathname + (cleanQuery ? '?' + cleanQuery : '') + window.location.hash;
+        window.history.replaceState({}, '', cleanUrl);
       }
 
       loadLicenseInfo();
