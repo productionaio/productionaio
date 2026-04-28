@@ -24,7 +24,8 @@ jobs:
       - name: Deploy website files
         run: |
           VPS="root@178.156.243.186"
-          SITE_ROOT="/opt/productionaio-web/public"
+          APP_ROOT="/opt/productionaio-web"
+          SITE_ROOT="$APP_ROOT/public"
 
           echo "Deploying to $SITE_ROOT..."
           scp website/shared.jsx    "$VPS:$SITE_ROOT/shared.jsx"
@@ -35,6 +36,10 @@ jobs:
           scp website/pricing.html  "$VPS:$SITE_ROOT/pricing.html"
           scp website/features.html "$VPS:$SITE_ROOT/features.html"
           scp website/docs.html     "$VPS:$SITE_ROOT/docs.html"
+
+          echo "Deploying server.js to $APP_ROOT..."
+          scp website/server.js     "$VPS:$APP_ROOT/server.js"
+          ssh "$VPS" "systemctl restart productionaio-web && sleep 2 && systemctl is-active productionaio-web"
 
           echo "✅ Website deployed to $SITE_ROOT"
 
