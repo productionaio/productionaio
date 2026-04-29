@@ -17,6 +17,17 @@
 - Mirror sync script: `relay/update-mirror.js` (systemd timer every 5 min + triggered on release)
 - CI/CD: GitHub Actions (`.github/workflows/release.yml` builds Mac arm64 + Windows x64)
 
+## Website Repo
+
+The productionaio.com website lives in a **separate private repo**: `augusteye/productionaio-website`
+
+- Edit website files there, not in the main app repo
+- Push to main → auto-deploys to VPS via GitHub Actions (deploy.yml)
+- Deploy key: `github-actions-productionaio-website` (Ed25519, added to VPS authorized_keys)
+- VPS_SSH_KEY secret is set in the productionaio-website repo settings
+- Website files on VPS: /opt/productionaio-web/public/
+- Website Express server: /opt/productionaio-web/server.js
+
 ## Build Commands
 
 ```bash

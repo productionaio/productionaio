@@ -139,6 +139,27 @@ ssh root@178.156.243.186 "journalctl -u paio-update-mirror.service --since '1 ho
 
 ---
 
+## Website Deployment
+
+The website (productionaio.com) is managed in a separate repo: augusteye/productionaio-website
+
+**To make website changes:**
+1. Clone or pull augusteye/productionaio-website
+2. Edit files in public/ (HTML, CSS, JS) or server.js
+3. Commit and push to main
+4. GitHub Actions deploy.yml runs automatically and rsync's files to the VPS
+5. Verify: curl -sI https://productionaio.com/ should return 200
+
+**Manual deploy (if CI is down):**
+ssh root@178.156.243.186
+cd /opt/productionaio-web
+# copy files manually, then:
+systemctl restart productionaio-web
+
+**DO NOT** edit website files on the VPS directly — changes will be overwritten on next deploy.
+
+---
+
 ## Release Automation Playbook (for AI agents)
 
 This section captures hard-won lessons from past sessions. Future agents working on
