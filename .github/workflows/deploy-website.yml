@@ -1,10 +1,14 @@
-name: Deploy Website
+name: Deploy web-operator
+
+# Website deploys (productionaio.com) moved to augusteye/productionaio-website.
+# This workflow is now scoped to the web-operator portal only, which lives
+# at /opt/productionaio-relay/web-operator on the VPS — a separate path
+# served by the relay, not the main website.
 
 on:
   push:
     branches: [main]
     paths:
-      - 'website/**'
       - 'web-operator/**'
   workflow_dispatch:
 
@@ -21,38 +25,14 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -H 178.156.243.186 >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Deploy website files
-        run: |
-          VPS="root@178.156.243.186"
-          APP_ROOT="/opt/productionaio-web"
-          SITE_ROOT="$APP_ROOT/public"
-
-          echo "Deploying to $SITE_ROOT..."
-          scp website/styles.css    "$VPS:$SITE_ROOT/styles.css"
-          scp website/shared.jsx    "$VPS:$SITE_ROOT/shared.jsx"
-          scp website/console.jsx   "$VPS:$SITE_ROOT/console.jsx"
-          scp website/download.html "$VPS:$SITE_ROOT/download.html"
-          scp website/hardware.html "$VPS:$SITE_ROOT/hardware.html"
-          scp website/index.html    "$VPS:$SITE_ROOT/index.html"
-          scp website/pricing.html  "$VPS:$SITE_ROOT/pricing.html"
-          scp website/features.html "$VPS:$SITE_ROOT/features.html"
-          scp website/docs.html     "$VPS:$SITE_ROOT/docs.html"
-
-          echo "Deploying server.js to $APP_ROOT..."
-          scp website/server.js     "$VPS:$APP_ROOT/server.js"
-          ssh "$VPS" "systemctl restart productionaio-web && sleep 2 && systemctl is-active productionaio-web"
-
-          echo "✅ Website deployed to $SITE_ROOT"
-
-      - name: Restore web-operator files (if accidentally overwritten)
+      - name: Deploy web-operator portal files
         run: |
           VPS="root@178.156.243.186"
           WO_DIR="/opt/productionaio-relay/web-operator"
 
-          echo "Restoring web-operator portal files..."
           scp web-operator/index.html  "$VPS:$WO_DIR/index.html"
           scp web-operator/portal.html "$VPS:$WO_DIR/portal.html"
           scp web-operator/style.css   "$VPS:$WO_DIR/style.css"
           scp web-operator/app.js      "$VPS:$WO_DIR/app.js"
 
-          echo "✅ web-operator restored"
+          echo "✅ web-operator deployed to $WO_DIR"
