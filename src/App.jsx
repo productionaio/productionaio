@@ -83,6 +83,12 @@ function App() {
     const [updateAvailable, setUpdateAvailable] = React.useState(null); // { version }
     const [mixerState, setMixerState] = React.useState(null); // { channels, dcas, buses, main, mix_bus, connected }
 
+    // ─── AI Production (Phase 5a) ───────────────────────────────────────
+    const [aiProdConfig, setAiProdConfig] = React.useState(null);     // { enabled, mic_camera_map, ... }
+    const [aiProdState, setAiProdState] = React.useState(null);       // { active_channels, primary_speaker, ... }
+    const [aiMeterLevels, setAiMeterLevels] = React.useState({});     // { ch1: 0.42, ... }
+    const [showAiMappingModal, setShowAiMappingModal] = React.useState(false);
+
     // ─── PTZ Animation Presets ──────────────────────────────────────────
     // All animation state is keyed by cameraId so recording and playback are
     // fully independent per camera (cam2 can record while cam1 plays, etc.).
@@ -195,6 +201,14 @@ function App() {
         handleCommand('LOAD_SCENES', { project_name: churchData.name || '' }).then(resp => {
             if (resp?.status === 'ok' && Array.isArray(resp.scenes)) {
                 setStoredSceneIds(resp.scenes.map(s => s.id));
+            }
+        }).catch(() => {});
+
+        // Seed AI production state from backend (configure() was called server-side)
+        handleCommand('GET_AI_PRODUCTION_STATE', {}).then(resp => {
+            if (resp?.status === 'ok') {
+                if (resp.config) setAiProdConfig(resp.config);
+                if (resp.state) setAiProdState(resp.state);
             }
         }).catch(() => {});
 
@@ -1127,6 +1141,34 @@ function App() {
             }));
         };
 
+        // AI Production events arrive on a single channel — discriminate by inner type.
+        const handleAiProductionEvent = (event, msg) => {
+            if (!msg || typeof msg !== 'object') return;
+            const inner = msg.data || {};
+            if (msg.type === 'AI_PRODUCTION_CONFIG') {
+                setAiProdConfig(inner);
+            } else if (msg.type === 'AI_PRODUCTION_STATE') {
+                setAiProdState(inner);
+            } else if (msg.type === 'SPEAKER_CHANGE') {
+                setAiProdState(prev => ({
+                    ...(prev || {}),
+                    primary_speaker: inner.primary_speaker,
+                    active_channels: inner.active_channels || [],
+                }));
+            }
+            // AI_PRODUCTION_SWITCH is informational; the resulting ATEM/PTZ state
+            // will arrive through the existing channels.
+        };
+
+        // Throttle meter updates to ~10fps in the UI — avoid React thrash at 20Hz.
+        let _meterLastTs = 0;
+        const handleMeterUpdate = (event, data) => {
+            const now = Date.now();
+            if (now - _meterLastTs < 100) return;
+            _meterLastTs = now;
+            if (data && data.levels) setAiMeterLevels(data.levels);
+        };
+
         if (ipcRenderer) {
             ipcRenderer.on('device-status-update-all', handleDeviceStatusAll);
             ipcRenderer.on('menu-action', handleMenuAction);
@@ -1149,6 +1191,8 @@ function App() {
             ipcRenderer.on('relay-reconnecting', handleRelayReconnecting);
             ipcRenderer.on('relay-reconnected', handleRelayReconnected);
             ipcRenderer.on('atem-status', handleAtemStatus);
+            ipcRenderer.on('ai-production-event', handleAiProductionEvent);
+            ipcRenderer.on('meter-update', handleMeterUpdate);
         }
 
         return () => {
@@ -1174,6 +1218,8 @@ function App() {
                 ipcRenderer.removeListener('relay-reconnecting', handleRelayReconnecting);
                 ipcRenderer.removeListener('relay-reconnected', handleRelayReconnected);
                 ipcRenderer.removeListener('atem-status', handleAtemStatus);
+                ipcRenderer.removeListener('ai-production-event', handleAiProductionEvent);
+                ipcRenderer.removeListener('meter-update', handleMeterUpdate);
             }
         };
     }, []);
@@ -1470,6 +1516,53 @@ function App() {
             ptzKeysHeld.current.clear();
         };
     }, [isModalOpen, connectedChurch, selectedCamera]);
+
+    // ─── AI Production handlers ─────────────────────────────────────────
+    const handleAiToggleEnabled = async (enabled) => {
+        const resp = await handleCommand('SET_AI_PRODUCTION_ENABLED', {
+            enabled,
+            project_name: connectedChurch?.name || '',
+        });
+        if (resp?.status === 'ok') {
+            if (resp.config) setAiProdConfig(resp.config);
+            if (resp.state) setAiProdState(resp.state);
+            // Mirror the change into the local profile cache so a reconnect picks it up.
+            if (connectedChurch) {
+                const merged = {
+                    ...(connectedChurch.ai_production || {}),
+                    ...(resp.config || {}),
+                };
+                setConnectedChurch(prev => prev ? { ...prev, ai_production: merged } : prev);
+            }
+        }
+    };
+
+    const _saveAiConfig = async (patch) => {
+        const merged = { ...(aiProdConfig || {}), ...patch };
+        const resp = await handleCommand('SET_AI_PRODUCTION_CONFIG', {
+            config: merged,
+            project_name: connectedChurch?.name || '',
+        });
+        if (resp?.status === 'ok' && resp.config) {
+            setAiProdConfig(resp.config);
+            if (connectedChurch) {
+                setConnectedChurch(prev => prev ? { ...prev, ai_production: resp.config } : prev);
+            }
+        }
+    };
+
+    const handleAiSetMode = (mode) => _saveAiConfig({ cut_mode: mode });
+    const handleAiSetHoldTime = (ms) => _saveAiConfig({ hold_time_ms: ms });
+
+    const handleAiOverride = async (durationS) => {
+        const resp = await handleCommand('AI_PRODUCTION_OVERRIDE', { duration_s: durationS });
+        if (resp?.status === 'ok' && resp.state) setAiProdState(resp.state);
+    };
+
+    const handleAiSaveMapping = async (patch) => {
+        await _saveAiConfig(patch);
+        setShowAiMappingModal(false);
+    };
 
     // Start relay bridge and poll for join code — registers this machine
     // with bridge.productionaio.com so remote operators can connect.
@@ -2387,6 +2480,36 @@ function App() {
                         </div>
                     )}
 
+                    {/* ─── AI Production Panel (Phase 5a) ─── */}
+                    {connectedChurch?.mixer_ip && (cameras.length > 0 || connectedChurch?.atem_ip) && (
+                        <div className="panel panel-ai-production">
+                            <div className="panel-header">
+                                <span className="panel-accent accent-ai-production"></span>
+                                <span className="panel-title">AI Production</span>
+                            </div>
+                            <div className="panel-body">
+                                <AIProductionPanel
+                                    config={aiProdConfig}
+                                    state={aiProdState}
+                                    meterLevels={aiMeterLevels}
+                                    cameras={cameras}
+                                    channelNames={
+                                        mixerState?.channels
+                                            ? Object.fromEntries(
+                                                Object.entries(mixerState.channels).map(([k, v]) => [k, v?.name])
+                                            )
+                                            : (connectedChurch?.channel_names || {})
+                                    }
+                                    onToggleEnabled={handleAiToggleEnabled}
+                                    onSetMode={handleAiSetMode}
+                                    onSetHoldTime={handleAiSetHoldTime}
+                                    onOverride={handleAiOverride}
+                                    onOpenConfig={() => setShowAiMappingModal(true)}
+                                />
+                            </div>
+                        </div>
+                    )}
+
                     {/* ─── Empty Workspace State ─── */}
                     {cameras.length === 0 && !connectedChurch?.atem_ip && !connectedChurch?.mixer_ip && !connectedChurch?.decklink?.enabled && (
                         <div className="workspace-empty">
@@ -2627,6 +2750,23 @@ function App() {
                     onComplete={connectedChurch?._relay ? handleRemoteWizardComplete : handleWizardComplete}
                     onCancel={() => setShowWizard(false)}
                     isRemote={!!connectedChurch?._relay}
+                />
+            )}
+
+            {showAiMappingModal && (
+                <MicCameraMappingModal
+                    config={aiProdConfig}
+                    cameras={cameras}
+                    channelNames={
+                        mixerState?.channels
+                            ? Object.fromEntries(
+                                Object.entries(mixerState.channels).map(([k, v]) => [k, v?.name])
+                            )
+                            : (connectedChurch?.channel_names || {})
+                    }
+                    atemInputCount={connectedChurch?.atem_inputs || 8}
+                    onSave={handleAiSaveMapping}
+                    onClose={() => setShowAiMappingModal(false)}
                 />
             )}
         </div>

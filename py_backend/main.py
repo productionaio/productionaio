@@ -123,6 +123,7 @@ try:
     from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
     from modules.x32_client import connect_x32, disconnect_x32, set_fader as x32_set_fader, set_mute as x32_set_mute, get_state as x32_get_state, get_status as x32_get_status, set_broadcast_callback as x32_set_broadcast_callback
     from modules.stream_output import start_stream as stream_start, stop_stream as stream_stop, stop_all as stream_stop_all, get_status as stream_get_status
+    from modules import ai_engine
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -162,6 +163,21 @@ print(f"📡 Listening on tcp://127.0.0.1:{_zmq_port}", flush=True)
 # Module-level bind IP for hardware connections (set by CONNECT_CHURCH from device_interface)
 _device_bind_ip = None
 
+# Track the currently connected ATEM id so ai_engine knows where to dispatch cuts.
+_active_atem_id = None
+
+
+def _current_atem_id():
+    return _active_atem_id
+
+
+# Wire ai_engine to backend command paths once at module load.
+ai_engine.initialize(
+    send_atem_fn=send_atem_command,
+    recall_ptz_fn=recall_preset,
+    atem_id_supplier_fn=_current_atem_id,
+)
+
 
 def _is_valid_ip(ip):
     """Return True if ip is a real address worth connecting to."""
@@ -176,6 +192,7 @@ def dispatch_command(cmd_type, data):
 
     Used by both the ZMQ loop and the REST API server.
     """
+    global _active_atem_id
     response = {"status": "ok"}
 
     if cmd_type == 'PTZ_MOVE':
@@ -262,6 +279,9 @@ def dispatch_command(cmd_type, data):
         else:
             print(f"  ⏭️  ATEM IP blank or invalid — skipping ATEM connection")
 
+        # Track the active ATEM id so ai_engine can dispatch cuts to the right switcher.
+        _active_atem_id = atem_id if atem_success else None
+
         # Audio mixer (X32/M32)
         mixer_ip = (data.get('mixer_ip') or '').strip()
         mixer_connected = False
@@ -303,6 +323,15 @@ def dispatch_command(cmd_type, data):
         update_state("cameras", visca_successes)
         update_state("atem", {"id": atem_id, "ip": atem_ip, "connected": atem_success})
         publish_event("CONNECTED", {"church": church_name})
+
+        # Configure AI production engine from profile (no-op when disabled).
+        try:
+            ai_cfg = data.get('ai_production') or {}
+            ai_engine.configure(ai_cfg)
+            if ai_cfg.get('enabled'):
+                ai_engine.start()
+        except Exception as e:
+            print(f"  ⚠️ AI engine init failed: {e}")
 
         # Auto-save last connected profile + ensure profile exists in config
         try:
@@ -385,6 +414,10 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'DISCONNECT_CHURCH':
         print("🔌 Disconnecting from church...")
+        try:
+            ai_engine.stop()
+        except Exception:
+            pass
         disconnect_visca()
         disconnect_atem()
         try:
@@ -394,6 +427,7 @@ def dispatch_command(cmd_type, data):
         stop_decklink()
         stream_stop_all()
         stop_stream_server()
+        _active_atem_id = None
         response["message"] = "Disconnected"
         update_state("connected", False)
         update_state("church_name", None)
@@ -1037,6 +1071,87 @@ def dispatch_command(cmd_type, data):
             from modules.x32_client import set_source as x32_set_source
             x32_set_source(data.get('channel', 1), data.get('source', 0))
             response["message"] = "Source set"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    # ── AI Production (Phase 5a) ─────────────────────────────────
+    elif cmd_type == 'GET_AI_PRODUCTION_CONFIG':
+        try:
+            response["config"] = ai_engine.get_config()
+            response["message"] = "AI production config"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'SET_AI_PRODUCTION_CONFIG':
+        try:
+            new_cfg = data.get('config') or {}
+            project_name = data.get('project_name') or ''
+            ai_engine.configure(new_cfg)
+
+            # Persist into the profile so it survives reconnects.
+            if project_name:
+                cfg_file = _read_config()
+                churches = cfg_file.get('churches', [])
+                proj_idx = next(
+                    (i for i, c in enumerate(churches) if c.get('name') == project_name),
+                    None,
+                )
+                if proj_idx is not None:
+                    churches[proj_idx]['ai_production'] = ai_engine.get_config()
+                    cfg_file['churches'] = churches
+                    _write_config(cfg_file)
+
+            # Reflect the enabled flag on the live engine.
+            if ai_engine.get_config().get('enabled'):
+                ai_engine.start()
+            else:
+                ai_engine.stop()
+
+            response["config"] = ai_engine.get_config()
+            response["message"] = "AI production config updated"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'SET_AI_PRODUCTION_ENABLED':
+        try:
+            enabled = bool(data.get('enabled', False))
+            project_name = data.get('project_name') or ''
+            ai_engine.set_enabled(enabled)
+
+            if project_name:
+                cfg_file = _read_config()
+                churches = cfg_file.get('churches', [])
+                proj_idx = next(
+                    (i for i, c in enumerate(churches) if c.get('name') == project_name),
+                    None,
+                )
+                if proj_idx is not None:
+                    section = churches[proj_idx].get('ai_production') or {}
+                    section['enabled'] = enabled
+                    churches[proj_idx]['ai_production'] = section
+                    cfg_file['churches'] = churches
+                    _write_config(cfg_file)
+
+            response["config"] = ai_engine.get_config()
+            response["state"] = ai_engine.get_state()
+            response["message"] = f"AI production {'enabled' if enabled else 'disabled'}"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'GET_AI_PRODUCTION_STATE':
+        try:
+            response["state"] = ai_engine.get_state()
+            response["config"] = ai_engine.get_config()
+            response["message"] = "AI production state"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'AI_PRODUCTION_OVERRIDE':
+        try:
+            duration_s = float(data.get('duration_s', 30.0))
+            ai_engine.override(duration_s)
+            response["state"] = ai_engine.get_state()
+            response["message"] = f"AI production paused for {int(duration_s)}s"
         except Exception as e:
             response = {"status": "error", "message": str(e)}
 

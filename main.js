@@ -573,6 +573,13 @@ async function setupMeterSubscription() {
                                 mainWindow.webContents.send('relay-bridge-status', data.data);
                             } else if (data.type === 'ATEM_STATUS') {
                                 mainWindow.webContents.send('atem-status', data.data);
+                            } else if (data.type === 'AI_PRODUCTION_STATE'
+                                    || data.type === 'AI_PRODUCTION_CONFIG'
+                                    || data.type === 'SPEAKER_CHANGE'
+                                    || data.type === 'AI_PRODUCTION_SWITCH') {
+                                mainWindow.webContents.send('ai-production-event', data);
+                            } else if (data.type === 'METER_UPDATE') {
+                                mainWindow.webContents.send('meter-update', data.data);
                             }
                         }
                     } catch (error) {

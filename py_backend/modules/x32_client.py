@@ -64,6 +64,21 @@ def _publish(event_type, data):
         except Exception:
             pass
 
+
+def publish_zmq(event_type, data):
+    """Publish an event via the shared ZMQ PUB socket on port 5556.
+
+    Exposed so other backend modules (e.g. ai_engine) can publish events
+    on the same bus that main.js already subscribes to.
+    """
+    if _zmq_pub is None:
+        return
+    try:
+        msg = json.dumps({"type": event_type, "data": data})
+        _zmq_pub.send_string(msg, flags=1)
+    except Exception:
+        pass
+
 # ── OSC message building/parsing (minimal, no pythonosc needed) ──
 
 def _build_osc_message(address, *args):
@@ -361,7 +376,7 @@ def _meter_loop():
             if _socket and _connected and not _sim:
                 _send_osc('/meters/1')
             # Sim mode: generate fake meter levels based on fader position
-            elif _sim and _connected and _broadcast_callback:
+            elif _sim and _connected:
                 _now = time.time()
                 if _now - _meter_last_broadcast >= 0.066:
                     _meter_last_broadcast = _now
@@ -372,10 +387,20 @@ def _meter_loop():
                             )), 3)
                             for i in range(1, 33)
                         }
-                    try:
-                        _broadcast_callback('METER_UPDATE', {'levels': levels})
-                    except Exception:
-                        pass
+                    # Always publish to ZMQ so ai_engine sees sim meters
+                    if _zmq_pub:
+                        try:
+                            _zmq_pub.send_string(
+                                json.dumps({"type": "METER_UPDATE", "data": {"levels": levels}}),
+                                flags=1,
+                            )
+                        except Exception:
+                            pass
+                    if _broadcast_callback:
+                        try:
+                            _broadcast_callback('METER_UPDATE', {'levels': levels})
+                        except Exception:
+                            pass
         except Exception:
             pass
         time.sleep(0.05)  # 20Hz poll rate
@@ -635,15 +660,27 @@ def _handle_osc_update(address, args):
                     # X32 meters are 0–1 linear level floats
                     val = struct.unpack_from('>f', blob, 4 + i * 4)[0]
                     levels[f'ch{i + 1}'] = round(max(0.0, min(1.0, val)), 3)
-                if levels and _broadcast_callback:
-                    global _meter_last_broadcast
-                    now = time.time()
-                    if now - _meter_last_broadcast >= 0.066:  # ~15fps max to relay
-                        _meter_last_broadcast = now
+                if levels:
+                    # In-process subscribers (ai_engine) need full-rate meter data.
+                    # ZMQ PUB drops on overflow, so we don't need to throttle here.
+                    if _zmq_pub:
                         try:
-                            _broadcast_callback('METER_UPDATE', {'levels': levels})
+                            _zmq_pub.send_string(
+                                json.dumps({"type": "METER_UPDATE", "data": {"levels": levels}}),
+                                flags=1,
+                            )
                         except Exception:
                             pass
+                    # WebSocket relay path is bandwidth-sensitive — throttle to ~15fps.
+                    if _broadcast_callback:
+                        global _meter_last_broadcast
+                        now = time.time()
+                        if now - _meter_last_broadcast >= 0.066:
+                            _meter_last_broadcast = now
+                            try:
+                                _broadcast_callback('METER_UPDATE', {'levels': levels})
+                            except Exception:
+                                pass
 
 
 # ── Initial sync ──────────────────────────────────────────────────
