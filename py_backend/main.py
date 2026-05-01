@@ -114,7 +114,7 @@ except ImportError as e:
     sys.exit(1)
 
 try:
-    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status, send_visca_focus_command
+    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status, send_visca_focus_command, send_visca_tracking_command
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status, get_atem_labels, set_atem_notify_fn
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.stream_server import start_stream_server, stop_stream_server, add_stream, ensure_streams_registered, is_running as stream_server_running
@@ -227,11 +227,19 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'PTZ_FOCUS':
         camera_id = data.get('camera_id', 'default')
-        mode = data.get('mode')              # 'auto' | None
+        mode = data.get('mode')              # 'auto' | 'manual_lock' | 'one_push' | None
         direction = data.get('direction')    # 'near' | 'far' | 'stop' | None
         speed = data.get('speed', 4)
         success = send_visca_focus_command(camera_id, mode=mode, direction=direction, speed=speed)
         response["message"] = f"PTZ focus {mode or direction}"
+        response["success"] = success
+
+    elif cmd_type == 'PTZ_TRACKING':
+        camera_id = data.get('camera_id', 'default')
+        enabled = bool(data.get('enabled', False))
+        print(f"🎯 PTZ Tracking: Camera {camera_id} -> {'ON' if enabled else 'OFF'}")
+        success = send_visca_tracking_command(camera_id, enabled)
+        response["message"] = f"PTZ tracking {'on' if enabled else 'off'}"
         response["success"] = success
 
     elif cmd_type == 'CONNECT_CHURCH':

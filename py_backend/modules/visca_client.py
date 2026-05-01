@@ -48,6 +48,12 @@ class ViscaSimulator:
     def manual_focus(self, speed):
         print(f"  🔍 VISCA [SIM]: Camera {self.camera_id} manual focus speed={speed}")
 
+    def send_raw(self, cmd_bytes):
+        print(f"  📹 VISCA [SIM]: Camera {self.camera_id} raw cmd {' '.join(f'{b:02X}' for b in cmd_bytes)}")
+
+    def set_tracking(self, enabled):
+        print(f"  🎯 VISCA [SIM]: Camera {self.camera_id} tracking -> {'ON' if enabled else 'OFF'}")
+
     def close_connection(self):
         pass
 
@@ -188,15 +194,40 @@ def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed
                     print(f"  ⚠️  VISCA: Camera {camera_id} removed due to connection error", flush=True)
         return False
 
+def send_raw_visca(camera_id, cmd_bytes):
+    """Send raw VISCA bytes to a camera or simulator."""
+    global _visca_clients
+    if camera_id not in _visca_clients:
+        print(f"  ⚠️  VISCA: Camera {camera_id} not connected. Raw cmd (simulated)")
+        return False
+    client = _visca_clients[camera_id]
+    if isinstance(client, ViscaSimulator):
+        client.send_raw(cmd_bytes)
+        return True
+    try:
+        # visca_over_ip Camera exposes the underlying socket as .conn
+        conn = getattr(client, 'conn', None)
+        if conn is not None:
+            raw_sock = getattr(conn, 'socket', conn)
+            raw_sock.send(cmd_bytes)
+            print(f"  📹 VISCA: Camera {camera_id} raw {' '.join(f'{b:02X}' for b in cmd_bytes)}")
+            return True
+        print(f"  ⚠️  VISCA: No socket found for camera {camera_id}")
+        return False
+    except Exception as e:
+        print(f"  ❌ VISCA raw send error for {camera_id}: {e}")
+        return False
+
+
 def send_visca_focus_command(camera_id, mode=None, direction=None, speed=4):
     """
-    Drive PTZ focus. Three usage shapes from the UI:
-      - mode='auto'                -> set autofocus on
-      - direction in {near, far}   -> manual focus at given speed (1..7)
-      - direction='stop'           -> halt manual focus drive
-
-    The visca_over_ip Camera maps near as positive speed, far as negative
-    (per visca_over_ip 0.5.1 docs). Speed is clamped to 1-7.
+    Drive PTZ focus. Supported modes/directions:
+      - mode='auto'        -> AF on (81 01 04 38 02 FF)
+      - mode='manual_lock' -> AF off / manual lock (81 01 04 38 03 FF)
+      - mode='one_push'    -> AF one-push trigger (81 01 04 18 01 FF)
+      - direction='near'   -> manual focus near at speed (1..7)
+      - direction='far'    -> manual focus far at speed (1..7)
+      - direction='stop'   -> halt manual focus drive
     """
     global _visca_clients
     if camera_id not in _visca_clients:
@@ -207,8 +238,30 @@ def send_visca_focus_command(camera_id, mode=None, direction=None, speed=4):
         client = _visca_clients[camera_id]
 
         if mode == 'auto':
-            client.set_focus_mode('auto')
-            print(f"  🔍 VISCA: Camera {camera_id} focus AUTO")
+            # AF on: 81 01 04 38 02 FF
+            if isinstance(client, ViscaSimulator):
+                client.set_focus_mode('auto')
+            else:
+                send_raw_visca(camera_id, bytes([0x81, 0x01, 0x04, 0x38, 0x02, 0xFF]))
+            print(f"  🔍 VISCA: Camera {camera_id} focus AF ON")
+            return True
+
+        if mode == 'manual_lock':
+            # Manual lock: 81 01 04 38 03 FF
+            if isinstance(client, ViscaSimulator):
+                client.set_focus_mode('manual')
+            else:
+                send_raw_visca(camera_id, bytes([0x81, 0x01, 0x04, 0x38, 0x03, 0xFF]))
+            print(f"  🔍 VISCA: Camera {camera_id} focus MANUAL LOCK")
+            return True
+
+        if mode == 'one_push':
+            # AF one-push trigger: 81 01 04 18 01 FF
+            if isinstance(client, ViscaSimulator):
+                client.set_focus_mode('one_push')
+            else:
+                send_raw_visca(camera_id, bytes([0x81, 0x01, 0x04, 0x18, 0x01, 0xFF]))
+            print(f"  🔍 VISCA: Camera {camera_id} focus ONE-PUSH AF")
             return True
 
         if direction == 'stop':
@@ -236,6 +289,28 @@ def send_visca_focus_command(camera_id, mode=None, direction=None, speed=4):
         return False
     except Exception as e:
         print(f"  ❌ VISCA Focus Error for {camera_id}: {e}")
+        return False
+
+
+def send_visca_tracking_command(camera_id, enabled):
+    """
+    Send PTZ auto-tracking on/off command.
+    Uses PTZOptics common pattern: 81 01 04 3F 01 [01=on / 00=off] FF
+    Cameras that don't support this command will silently ignore it.
+    """
+    global _visca_clients
+    if camera_id not in _visca_clients:
+        print(f"  ⚠️  VISCA: Camera {camera_id} not connected. TRACKING (simulated)")
+        return False
+    client = _visca_clients[camera_id]
+    if isinstance(client, ViscaSimulator):
+        client.set_tracking(enabled)
+        return True
+    try:
+        cmd = bytes([0x81, 0x01, 0x04, 0x3F, 0x01, 0x01 if enabled else 0x00, 0xFF])
+        return send_raw_visca(camera_id, cmd)
+    except Exception as e:
+        print(f"  ❌ VISCA Tracking Error for {camera_id}: {e}")
         return False
 
 

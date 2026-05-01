@@ -153,7 +153,8 @@ function V1PTZCard({
     onAnimRename,
 }) {
     const [tab, setTab] = React.useState('still'); // 'still' | 'anim'
-    const [focusActive, setFocusActive] = React.useState(null); // 'near' | 'far' | null
+    const [afMode, setAfMode] = React.useState('auto'); // 'auto' | 'one_push' | 'manual'
+    const [trackingEnabled, setTrackingEnabled] = React.useState(false);
     // Slot index that was just right-clicked; toggled on for 600ms so the
     // .recording border-pulse class lights up briefly. Without this the
     // store action is silent and feels broken.
@@ -171,20 +172,32 @@ function V1PTZCard({
     const camDotClass = camStatus === 'connected' ? '' : (camStatus === 'reconnecting' || camStatus === 'connecting') ? 'warn' : 'lost';
     const camIp = cam?.ip || '';
 
-    const sendFocus = (dir) => {
+    const selectAfMode = (mode) => {
         if (!cam) return;
-        if (dir === 'auto') {
+        setAfMode(mode);
+        if (mode === 'auto') {
             onSendCommand('PTZ_FOCUS', { camera_id: cam.id, mode: 'auto' });
-            setFocusActive(null);
-            return;
+        } else if (mode === 'one_push') {
+            onSendCommand('PTZ_FOCUS', { camera_id: cam.id, mode: 'one_push' });
+        } else if (mode === 'manual') {
+            onSendCommand('PTZ_FOCUS', { camera_id: cam.id, mode: 'manual_lock' });
         }
-        const next = focusActive === dir ? null : dir;
-        setFocusActive(next);
-        if (next) {
-            onSendCommand('PTZ_FOCUS', { camera_id: cam.id, direction: dir });
-        } else {
+    };
+
+    const sendFocusDir = (dir, releasing) => {
+        if (!cam || afMode !== 'manual') return;
+        if (releasing) {
             onSendCommand('PTZ_FOCUS', { camera_id: cam.id, direction: 'stop' });
+        } else {
+            onSendCommand('PTZ_FOCUS', { camera_id: cam.id, direction: dir });
         }
+    };
+
+    const toggleTracking = () => {
+        if (!cam) return;
+        const next = !trackingEnabled;
+        setTrackingEnabled(next);
+        onSendCommand('PTZ_TRACKING', { camera_id: cam.id, enabled: next });
     };
 
     const presetSlots = Array.from({ length: 10 }, (_, i) => i + 1);
@@ -262,23 +275,53 @@ function V1PTZCard({
             </div>
 
             <div className="focus-row">
+                <div className="af-mode-pick">
+                    {[['auto', 'AF'], ['one_push', '1-Push'], ['manual', 'MF']].map(([m, label]) => (
+                        <button
+                            key={m}
+                            className={`focus-btn${afMode === m ? ' active' : ''}`}
+                            onClick={() => selectAfMode(m)}
+                            type="button"
+                        >{label}</button>
+                    ))}
+                </div>
+                <div className="focus-drive-row" style={{ display: 'flex', gap: 4, marginTop: 4, opacity: afMode === 'manual' ? 1 : 0.35, pointerEvents: afMode === 'manual' ? 'auto' : 'none' }}>
+                    <button
+                        className="focus-btn"
+                        onMouseDown={() => sendFocusDir('near', false)}
+                        onMouseUp={() => sendFocusDir('near', true)}
+                        onMouseLeave={() => sendFocusDir('near', true)}
+                        type="button"
+                        style={{ flex: 1 }}
+                    >NEAR</button>
+                    <button
+                        className="focus-btn"
+                        onMouseDown={() => sendFocusDir('far', false)}
+                        onMouseUp={() => sendFocusDir('far', true)}
+                        onMouseLeave={() => sendFocusDir('far', true)}
+                        type="button"
+                        style={{ flex: 1 }}
+                    >FAR</button>
+                </div>
+            </div>
+            <div className="tracking-row" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
                 <button
-                    className={`focus-btn${focusActive === 'near' ? ' active' : ''}`}
-                    onMouseDown={() => sendFocus('near')}
-                    onMouseUp={() => focusActive === 'near' && sendFocus('near')}
+                    className={`focus-btn${trackingEnabled ? ' active' : ''}`}
+                    onClick={toggleTracking}
                     type="button"
-                >FOCUS NEAR</button>
-                <button
-                    className="focus-btn"
-                    onClick={() => sendFocus('auto')}
-                    type="button"
-                >AUTO</button>
-                <button
-                    className={`focus-btn${focusActive === 'far' ? ' active' : ''}`}
-                    onMouseDown={() => sendFocus('far')}
-                    onMouseUp={() => focusActive === 'far' && sendFocus('far')}
-                    type="button"
-                >FOCUS FAR</button>
+                    title="Toggle onboard auto-tracking (PTZOptics / BirdDog / Lumens)"
+                    style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
+                >
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="6" cy="6" r="2" />
+                        <circle cx="6" cy="6" r="4.5" />
+                        <line x1="6" y1="1" x2="6" y2="0" />
+                        <line x1="6" y1="11" x2="6" y2="12" />
+                        <line x1="1" y1="6" x2="0" y2="6" />
+                        <line x1="11" y1="6" x2="12" y2="6" />
+                    </svg>
+                    <span>Auto-track</span>
+                </button>
             </div>
 
             <div className="preset-area">
@@ -490,11 +533,8 @@ function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemCo
                     <input
                         type="range" min="1" max="250" step="1"
                         value={fadeFrames}
-                        onChange={(e) => {
-                            const frames = parseInt(e.target.value, 10);
-                            setFadeFrames(frames);
-                            onCommand({ command: 'SET_TRANSITION_DURATION', me: 0, duration: frames });
-                        }}
+                        onChange={(e) => setFadeFrames(parseInt(e.target.value, 10))}
+                        onPointerUp={(e) => onCommand({ command: 'SET_TRANSITION_DURATION', me: 0, duration: parseInt(e.target.value, 10) })}
                     />
                     <span className="fade-readout">{fadeFrames}f · {fadeSeconds}s</span>
                 </div>
@@ -971,6 +1011,10 @@ function V1Shell({
     // AI mapping — optional. When provided, render a brain icon that opens
     // the mic↔camera mapping modal in App.jsx.
     onOpenAiMapping,
+    // AI production panel — optional. When handlers are provided, render an
+    // AI pill button with enable/mode/hold-time popover.
+    aiEnabled, aiMode, aiHoldTime,
+    onAiToggleEnabled, onAiSetMode, onAiSetHoldTime,
     children,
 }) {
     const operators = connectedOperators?.length || 0;
@@ -985,6 +1029,17 @@ function V1Shell({
         document.addEventListener('mousedown', onDocClick);
         return () => document.removeEventListener('mousedown', onDocClick);
     }, [scenesOpen]);
+
+    const [aiPanelOpen, setAiPanelOpen] = React.useState(false);
+    const aiPanelRef = React.useRef(null);
+    React.useEffect(() => {
+        if (!aiPanelOpen) return;
+        const onDocClick = (e) => {
+            if (aiPanelRef.current && !aiPanelRef.current.contains(e.target)) setAiPanelOpen(false);
+        };
+        document.addEventListener('mousedown', onDocClick);
+        return () => document.removeEventListener('mousedown', onDocClick);
+    }, [aiPanelOpen]);
 
     // Aggregate device statuses for status bar
     const atemEntries = Object.entries(deviceStatus.atem || {});
@@ -1123,6 +1178,64 @@ function V1Shell({
                                 <line x1="7" y1="2.5" x2="7" y2="11" />
                             </svg>
                         </button>
+                    )}
+                    {onAiToggleEnabled && (
+                        <div className="v1-scenes-wrap" ref={aiPanelRef} style={{ position: 'relative' }}>
+                            <button
+                                className={`v1-icon-btn${aiPanelOpen ? ' active' : ''}`}
+                                onClick={() => setAiPanelOpen(v => !v)}
+                                title="AI Production — enable / configure"
+                                type="button"
+                                style={{ display: 'flex', alignItems: 'center', gap: 3, padding: '0 7px', fontSize: 11, fontWeight: 600, letterSpacing: '0.04em' }}
+                            >
+                                <svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke={aiEnabled ? 'var(--green, #4ade80)' : 'currentColor'} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                                    <circle cx="5.5" cy="5.5" r="3" />
+                                    <line x1="5.5" y1="1" x2="5.5" y2="0" />
+                                    <line x1="5.5" y1="10" x2="5.5" y2="11" />
+                                    <line x1="1" y1="5.5" x2="0" y2="5.5" />
+                                    <line x1="10" y1="5.5" x2="11" y2="5.5" />
+                                </svg>
+                                <span style={{ color: aiEnabled ? 'var(--green, #4ade80)' : 'inherit' }}>AI</span>
+                            </button>
+                            {aiPanelOpen && (
+                                <div className="v1-scenes-pop" style={{ minWidth: 180, right: 0, left: 'auto' }}>
+                                    <div className="v1-scenes-pop-head">AI PRODUCTION</div>
+                                    <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                            <span style={{ fontSize: 11, color: 'var(--fg-dim)' }}>Enabled</span>
+                                            <button
+                                                onClick={() => onAiToggleEnabled(!aiEnabled)}
+                                                type="button"
+                                                style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 4, background: aiEnabled ? 'var(--green, #4ade80)' : 'var(--surface-2, #333)', color: aiEnabled ? '#000' : 'var(--fg)', border: 'none', cursor: 'pointer' }}
+                                            >{aiEnabled ? 'ON' : 'OFF'}</button>
+                                        </div>
+                                        <div>
+                                            <div style={{ fontSize: 10, color: 'var(--fg-dim)', marginBottom: 4 }}>MODE</div>
+                                            <div style={{ display: 'flex', gap: 3 }}>
+                                                {['auto', 'assist', 'override'].map((m) => (
+                                                    <button
+                                                        key={m}
+                                                        onClick={() => onAiSetMode(m)}
+                                                        type="button"
+                                                        style={{ flex: 1, fontSize: 10, fontWeight: 600, padding: '3px 0', borderRadius: 4, background: aiMode === m ? 'var(--accent, #3b82f6)' : 'var(--surface-2, #333)', color: aiMode === m ? '#fff' : 'var(--fg-dim)', border: 'none', cursor: 'pointer', textTransform: 'uppercase' }}
+                                                    >{m}</button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                                            <span style={{ fontSize: 11, color: 'var(--fg-dim)' }}>Hold</span>
+                                            <input
+                                                type="number" min="100" max="5000" step="100"
+                                                value={aiHoldTime ?? 2000}
+                                                onChange={(e) => onAiSetHoldTime(parseInt(e.target.value, 10))}
+                                                style={{ width: 70, fontSize: 11, textAlign: 'right', background: 'var(--surface-2, #333)', border: '1px solid var(--line)', borderRadius: 4, color: 'var(--fg)', padding: '2px 4px' }}
+                                            />
+                                            <span style={{ fontSize: 10, color: 'var(--fg-dim)' }}>ms</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
                     )}
                     <div style={{ width: 1, height: 18, background: 'var(--line)', margin: '0 4px' }} />
                     {onSettings && (

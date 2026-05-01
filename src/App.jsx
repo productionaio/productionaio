@@ -126,7 +126,6 @@ function App() {
     const machineIdRef = React.useRef(null);
     const [streamOutputs, setStreamOutputs] = React.useState({}); // { stream_id: { active, dest, uptime } }
     const [activeSdiTab, setActiveSdiTab] = React.useState(0); // Index into active DeckLink inputs
-    const [theaterMode, setTheaterMode] = React.useState(false);
 
     // Connection health states
     const [relayBridgeReconnecting, setRelayBridgeReconnecting] = React.useState(false);
@@ -2204,6 +2203,12 @@ function App() {
                             ? () => setShowAiMappingModal(true)
                             : null
                     }
+                    aiEnabled={!!aiProdConfig?.enabled}
+                    aiMode={aiProdConfig?.cut_mode || 'auto'}
+                    aiHoldTime={aiProdConfig?.hold_time_ms ?? 2000}
+                    onAiToggleEnabled={connectedChurch && !connectedChurch._relay ? handleAiToggleEnabled : undefined}
+                    onAiSetMode={connectedChurch && !connectedChurch._relay ? handleAiSetMode : undefined}
+                    onAiSetHoldTime={connectedChurch && !connectedChurch._relay ? handleAiSetHoldTime : undefined}
                 >
                     {/* ─── Remote Project Picker (operator, no project loaded) ─── */}
                     {connectedChurch?._relay && !connectedChurch.atem_ip && cameras.length === 0 && !connectedChurch.mixer_ip && !showWizard ? (
