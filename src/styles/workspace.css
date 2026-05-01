@@ -230,24 +230,38 @@
 .preset-btn.recording { border-color: var(--program); color: #f3a299; }
 
 .preset-anim-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; flex: 1; min-height: 0; }
-.preset-anim-row { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px 0 6px; background: var(--card-2); border: 1px solid var(--line); border-radius: 3px; color: var(--fg); cursor: pointer; font-family: var(--mono-v1); }
+.preset-anim-row { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 8px; background: var(--card-2); border: 1px solid var(--line); border-radius: 3px; color: var(--fg); cursor: pointer; font-family: var(--mono-v1); }
 .preset-anim-row:hover { background: var(--card-3); }
 .preset-anim-row.active { background: var(--active-bg); border-color: var(--active); color: #8aaaff; }
 .preset-anim-row.recording { background: var(--program-bg); border-color: var(--program); color: #f3a299; }
 .preset-anim-row.empty { opacity: 0.55; }
+/* Active-indicator dot — small circle on the far left of each preset row */
+.preset-anim-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--line-strong);
+    flex-shrink: 0; align-self: center;
+    transition: background 0.15s;
+}
+.preset-anim-dot.active { background: var(--active); box-shadow: 0 0 4px rgba(37,99,235,0.55); }
 .preset-anim-n { font-size: 11px; font-weight: 600; min-width: 14px; }
-.preset-anim-name { flex: 1; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preset-anim-name { flex: 1; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; }
 .preset-anim-dur { display: inline-flex; align-items: center; gap: 3px; font-size: 9px; letter-spacing: 0.04em; color: var(--fg-dim); }
 .preset-anim-icon { font-size: 11px; line-height: 0; }
+/* Inline rename input — replaces the name span when editing */
+.preset-rename-input {
+    flex: 1; font-family: var(--mono-v1); font-size: 10.5px;
+    background: transparent; border: none;
+    border-bottom: 1px solid var(--active);
+    color: var(--fg); outline: none; padding: 0 2px; min-width: 0;
+}
 .anim-mode-pick { display: inline-flex; gap: 1px; background: transparent; padding: 0; }
 .anim-mode-pick button { width: 20px; height: 20px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: 2px; color: var(--fg-dim); font-family: var(--mono-v1); font-size: 11px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .anim-mode-pick button:hover { color: var(--fg); background: var(--card-3); }
 .anim-mode-pick button.active { color: #8aaaff; background: var(--active-bg); border-color: #2a4276; }
 
-/* Mixer Card — center bottom (column 2, row 2). Tighter strip metrics so 16
- * strips remain legible inside the 280px row; horizontal scroll is the
- * fallback when the column is narrow. */
-.mixer-card { grid-column: 2; grid-row: 2; }
+/* Mixer Card — spans center + right bottom (columns 2–3, row 2) so it fills
+ * the full bottom width now that ATEM only occupies the top-right cell. */
+.mixer-card { grid-column: 2 / 4; grid-row: 2; }
 .mixer-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid var(--line); background: #11141a; gap: 8px; flex: 0 0 auto; }
 .mixer-pages { display: flex; gap: 3px; flex-wrap: wrap; }
 .mixer-page-tab { height: 20px; padding: 0 7px; background: transparent; border: 1px solid transparent; border-radius: 3px; color: var(--fg-dim); cursor: pointer; font-family: var(--mono-v1); font-size: 9.5px; letter-spacing: 0.08em; font-weight: 600; }
@@ -275,9 +289,9 @@
 .strip-db { font-family: var(--mono-v1); font-size: 8px; color: var(--fg-dim); text-align: center; margin-top: 1px; }
 .strip.master { background: var(--card-2); border-left: 1px solid var(--line-strong); border-right: none; margin-left: 4px; padding: 0 5px; }
 
-/* ATEM Card — right column, full height. Gains the vertical room previously
- * held by the mixer; that headroom is what fits the FADE TIME row. */
-.atem-card { grid-column: 3; grid-row: 1 / 3; }
+/* ATEM Card — top-right cell only (column 3, row 1). Mixer now occupies the
+ * full bottom row so ATEM no longer needs to span both rows. */
+.atem-card { grid-column: 3; grid-row: 1; }
 .atem-fade-row { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .atem-fade-row .fade-readout { font-family: var(--mono-v1); font-size: 10px; color: var(--fg-muted); min-width: 78px; text-align: right; letter-spacing: 0.04em; }
 .atem-fade-row input[type="range"] { flex: 1; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: var(--card-3); outline: none; }

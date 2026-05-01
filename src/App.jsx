@@ -274,6 +274,19 @@ function App() {
         }
     };
 
+    // Unified preset rename handler: dispatches to still-preset label update
+    // or animation-preset label update depending on `type`, then persists.
+    const handleRenamePreset = (type, slotId, newLabel) => {
+        if (type === 'still') {
+            const updated = { ...(presetLabels || {}) };
+            if (newLabel) updated[slotId] = newLabel;
+            else delete updated[slotId];
+            handlePresetLabelsChange(updated);
+        } else if (type === 'anim') {
+            handleAnimRename(slotId, newLabel, selectedCamera);
+        }
+    };
+
     const handlePtzSpeedChange = (speed) => {
         setPtzSpeed(speed);
         if (connectedChurch) {
@@ -2300,6 +2313,7 @@ function App() {
                                     onPTZRecallPreset={handlePTZRecallPreset}
                                     onPTZStorePreset={handlePTZStorePreset}
                                     onPresetLabelsChange={connectedChurch && !connectedChurch._relay ? handlePresetLabelsChange : null}
+                                    onRenamePreset={connectedChurch && !connectedChurch._relay ? handleRenamePreset : null}
                                     onAnimRename={connectedChurch && !connectedChurch._relay ? handleAnimRename : null}
                                     animationPresets={animationPresets}
                                     animRecording={animRecording}
