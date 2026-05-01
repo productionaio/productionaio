@@ -61,6 +61,7 @@ function App() {
     const [status, setStatus] = React.useState('Ready');
     const [isModalOpen, setIsModalOpen] = React.useState(false);
     const [isWorkspaceSettingsOpen, setIsWorkspaceSettingsOpen] = React.useState(false);
+    const [showGlobalSettings, setShowGlobalSettings] = React.useState(false);
     const [connectedChurch, setConnectedChurch] = React.useState(null);
     const [cameras, setCameras] = React.useState([]);
     const [selectedCamera, setSelectedCamera] = React.useState(null);
@@ -924,11 +925,10 @@ function App() {
         const handleMenuAction = (event, action) => {
             switch (action) {
                 case 'settings':
-                    if (connectedChurch && currentView === VIEW.CONTROL) {
-                        setIsWorkspaceSettingsOpen(true);
-                    } else {
-                        setIsModalOpen(true);
-                    }
+                    setShowGlobalSettings(true);
+                    break;
+                case 'project-settings':
+                    setIsModalOpen(true);
                     break;
                 case 'new-project':
                     setIsModalOpen(true);
@@ -1457,14 +1457,10 @@ function App() {
     // Keyboard Shortcuts
     React.useEffect(() => {
         const handleKeyDown = (e) => {
-            // Cmd/Ctrl+, : Open Settings
+            // Cmd/Ctrl+, : Open Global Settings
             if ((e.metaKey || e.ctrlKey) && e.key === ',') {
                 e.preventDefault();
-                if (connectedChurch && currentView === VIEW.CONTROL) {
-                    setIsWorkspaceSettingsOpen(prev => !prev);
-                } else if (!isModalOpen) {
-                    setIsModalOpen(true);
-                }
+                setShowGlobalSettings(prev => !prev);
             }
             
             // Cmd/Ctrl+D: Disconnect
@@ -2469,10 +2465,38 @@ function App() {
                 onResetAll={handleResetAll}
                 onGoHome={() => { handleDisconnect(); }}
             />
+            {/* Global Settings Modal — accessible from menu bar Settings item, always available */}
+            <GlobalSettingsModal
+                isOpen={showGlobalSettings}
+                onClose={() => setShowGlobalSettings(false)}
+                connectedChurch={connectedChurch}
+                bridgeStatus={bridgeStatus}
+                licenseStatus={licenseStatus}
+                appVersion={(() => { try { return require('../package.json').version; } catch (e) { return ''; } })()}
+                onCheckUpdates={() => {
+                    manualUpdateCheck.current = true;
+                    toast.info('Checking...', 'Looking for updates');
+                    return ipcRenderer.invoke('check-for-updates').then(result => {
+                        if (result.status === 'update-available') {
+                            setUpdateAvailable({ version: result.version });
+                            toast.success('Update Available', `v${result.version} is ready to download`);
+                        } else if (result.status === 'up-to-date') {
+                            toast.info('Up to Date', `v${result.currentVersion} is the latest version`);
+                        } else {
+                            toast.info('Up to Date', 'You\'re running the latest version');
+                        }
+                    }).catch(() => {
+                        toast.error('Update Check Failed', 'Could not reach update server');
+                    }).finally(() => {
+                        manualUpdateCheck.current = false;
+                    });
+                }}
+                onOpenProjectSettings={() => setIsModalOpen(true)}
+            />
             {/* Gamepad Controller — always mounted when in control view */}
             {currentView === VIEW.CONTROL && connectedChurch && (
                 <GamepadController
-                    enabled={!isModalOpen && !isWorkspaceSettingsOpen && !showWizard}
+                    enabled={!isModalOpen && !isWorkspaceSettingsOpen && !showWizard && !showGlobalSettings}
                     atemInputCount={connectedChurch?.atem_ip ? 8 : 0}
                     currentPreview={atemState?.mes?.['0']?.preview}
                     currentME={gamepadME}
