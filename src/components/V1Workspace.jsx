@@ -146,9 +146,11 @@ function V1PTZCard({
     onSendCommand,
     presetLabels, lastRecalledPreset,
     onPTZRecallPreset, onPTZStorePreset,
+    onPresetLabelsChange,
     animationPresets, animRecording, animPlaying,
     onAnimStartRecording, onAnimStopRecording,
     onAnimPlay, onAnimStopPlayback, onAnimSetLoopMode,
+    onAnimRename,
 }) {
     const [tab, setTab] = React.useState('still'); // 'still' | 'anim'
     const [focusActive, setFocusActive] = React.useState(null); // 'near' | 'far' | null
@@ -298,14 +300,33 @@ function V1PTZCard({
                                 <button
                                     key={n}
                                     className={`preset-btn${label ? ' saved' : ''}${isActive ? ' active' : ''}${isFlashing ? ' recording' : ''}`}
-                                    onClick={() => cam && onPTZRecallPreset(cam.id, n)}
+                                    onClick={(e) => {
+                                        if (!cam) return;
+                                        // Shift-click to rename (visible only when onPresetLabelsChange is wired).
+                                        if (e.shiftKey && onPresetLabelsChange) {
+                                            const next = window.prompt(
+                                                `Name for preset ${n}`,
+                                                label || ''
+                                            );
+                                            if (next === null) return; // user cancelled
+                                            const trimmed = next.trim();
+                                            const updated = { ...(presetLabels || {}) };
+                                            if (trimmed) updated[n] = trimmed;
+                                            else delete updated[n];
+                                            onPresetLabelsChange(updated);
+                                            return;
+                                        }
+                                        onPTZRecallPreset(cam.id, n);
+                                    }}
                                     onContextMenu={(e) => {
                                         e.preventDefault();
                                         if (!cam) return;
                                         onPTZStorePreset(cam.id, n);
                                         triggerStoreFlash(n);
                                     }}
-                                    title={label ? `${label} (right-click to overwrite)` : `Empty (right-click to store)`}
+                                    title={label
+                                        ? `${label} — click recall · right-click overwrite${onPresetLabelsChange ? ' · shift-click rename' : ''}`
+                                        : `Empty — right-click to store${onPresetLabelsChange ? ' · shift-click to name' : ''}`}
                                     type="button"
                                 >
                                     <span className="preset-btn-n">{n}</span>
@@ -328,7 +349,13 @@ function V1PTZCard({
                                 <div
                                     key={slot}
                                     className={`preset-anim-row${isPlay ? ' active' : ''}${isRec ? ' recording' : ''}${!preset && !isRec ? ' empty' : ''}`}
-                                    onClick={() => {
+                                    onClick={(e) => {
+                                        if (e.shiftKey && preset && onAnimRename && cam) {
+                                            const next = window.prompt(`Name for animation ${slot}`, preset.label || '');
+                                            if (next === null) return;
+                                            onAnimRename(slot, next.trim() || null, cam.id);
+                                            return;
+                                        }
                                         if (isRec) { onAnimStopRecording(cam.id); return; }
                                         if (isPlay) { onAnimStopPlayback(cam.id); return; }
                                         if (preset && cam) onAnimPlay(slot, cam.id);
@@ -339,7 +366,9 @@ function V1PTZCard({
                                         if (isRec) onAnimStopRecording(cam.id);
                                         else if (!playState) onAnimStartRecording(slot, cam.id);
                                     }}
-                                    title={preset ? 'Click to play · right-click to re-record' : 'Right-click to record'}
+                                    title={preset
+                                        ? `Click play · right-click re-record${onAnimRename ? ' · shift-click rename' : ''}`
+                                        : 'Right-click to record'}
                                 >
                                     <span className="preset-anim-n">{slot}</span>
                                     <span className="preset-anim-name">{name}</span>
@@ -935,10 +964,27 @@ function V1Shell({
     onSettings, onSave, onDisconnect, onHandoff,
     handoffActive, saveFlash,
     appVersion,
+    // Scenes — optional. When all five are present, the toolbar renders a
+    // Scenes pill with a popover for click-to-recall / right-click-to-store.
+    storedSceneIds, sceneNames, sceneLoading,
+    onStoreScene, onRecallScene,
+    // AI mapping — optional. When provided, render a brain icon that opens
+    // the mic↔camera mapping modal in App.jsx.
+    onOpenAiMapping,
     children,
 }) {
     const operators = connectedOperators?.length || 0;
     const titleSuffix = projectName ? ` — ${projectName}` : '';
+    const [scenesOpen, setScenesOpen] = React.useState(false);
+    const scenesRef = React.useRef(null);
+    React.useEffect(() => {
+        if (!scenesOpen) return;
+        const onDocClick = (e) => {
+            if (scenesRef.current && !scenesRef.current.contains(e.target)) setScenesOpen(false);
+        };
+        document.addEventListener('mousedown', onDocClick);
+        return () => document.removeEventListener('mousedown', onDocClick);
+    }, [scenesOpen]);
 
     // Aggregate device statuses for status bar
     const atemEntries = Object.entries(deviceStatus.atem || {});
@@ -1016,6 +1062,65 @@ function V1Shell({
                                 <path d="M2.5 2h7l2 2v8h-9V2z" />
                                 <path d="M4 2v3h5V2" />
                                 <path d="M4 8h6" />
+                            </svg>
+                        </button>
+                    )}
+                    {onRecallScene && onStoreScene && (
+                        <div className="v1-scenes-wrap" ref={scenesRef} style={{ position: 'relative' }}>
+                            <button
+                                className={`v1-icon-btn${scenesOpen ? ' active' : ''}`}
+                                onClick={() => setScenesOpen(v => !v)}
+                                title="Scenes — click a slot to recall, right-click to store"
+                                type="button"
+                            >
+                                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+                                    <rect x="1.5" y="2.5" width="11" height="9" rx="1.2" />
+                                    <line x1="1.5" y1="5.5" x2="12.5" y2="5.5" />
+                                    <line x1="4" y1="2.5" x2="4" y2="11.5" />
+                                </svg>
+                            </button>
+                            {scenesOpen && (
+                                <div className="v1-scenes-pop">
+                                    <div className="v1-scenes-pop-head">SCENES</div>
+                                    <div className="v1-scenes-grid">
+                                        {[1, 2, 3, 4, 5, 6, 7, 8].map((id) => {
+                                            const stored = (storedSceneIds || []).includes(id);
+                                            const name = (sceneNames || {})[id];
+                                            const isLoading = sceneLoading && sceneLoading.id === id;
+                                            return (
+                                                <button
+                                                    key={id}
+                                                    className={`v1-scene-slot${stored ? ' stored' : ''}${isLoading ? ' loading' : ''}`}
+                                                    onClick={() => stored && !isLoading && onRecallScene(id)}
+                                                    onContextMenu={(e) => {
+                                                        e.preventDefault();
+                                                        if (!isLoading) onStoreScene(id);
+                                                    }}
+                                                    title={stored ? `Recall ${name || `Scene ${id}`} (right-click to overwrite)` : `Empty slot — right-click to store as Scene ${id}`}
+                                                    type="button"
+                                                >
+                                                    <span className="v1-scene-n">{id}</span>
+                                                    {name && <span className="v1-scene-name">{name}</span>}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    <div className="v1-scenes-pop-foot">Click recall · right-click store · Ctrl+1-8</div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                    {onOpenAiMapping && (
+                        <button
+                            className="v1-icon-btn"
+                            onClick={onOpenAiMapping}
+                            title="AI mic ↔ camera mapping"
+                            type="button"
+                        >
+                            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M5 2.5a1.5 1.5 0 0 0-1.5 1.5v.6A1.8 1.8 0 0 0 2 6.5a1.8 1.8 0 0 0 1 1.6v.4A1.8 1.8 0 0 0 4.5 11h.5" />
+                                <path d="M9 2.5a1.5 1.5 0 0 1 1.5 1.5v.6A1.8 1.8 0 0 1 12 6.5a1.8 1.8 0 0 1-1 1.6v.4A1.8 1.8 0 0 1 9.5 11H9" />
+                                <line x1="7" y1="2.5" x2="7" y2="11" />
                             </svg>
                         </button>
                     )}

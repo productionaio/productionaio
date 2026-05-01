@@ -42,6 +42,12 @@ class ViscaSimulator:
             self.zoom = p['zoom']
         print(f"  📍 VISCA [SIM]: Camera {self.camera_id} recalled preset {preset_id}")
 
+    def set_focus_mode(self, mode):
+        print(f"  🔍 VISCA [SIM]: Camera {self.camera_id} focus mode -> {mode}")
+
+    def manual_focus(self, speed):
+        print(f"  🔍 VISCA [SIM]: Camera {self.camera_id} manual focus speed={speed}")
+
     def close_connection(self):
         pass
 
@@ -181,6 +187,57 @@ def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed
                     del _visca_clients[camera_id]
                     print(f"  ⚠️  VISCA: Camera {camera_id} removed due to connection error", flush=True)
         return False
+
+def send_visca_focus_command(camera_id, mode=None, direction=None, speed=4):
+    """
+    Drive PTZ focus. Three usage shapes from the UI:
+      - mode='auto'                -> set autofocus on
+      - direction in {near, far}   -> manual focus at given speed (1..7)
+      - direction='stop'           -> halt manual focus drive
+
+    The visca_over_ip Camera maps near as positive speed, far as negative
+    (per visca_over_ip 0.5.1 docs). Speed is clamped to 1-7.
+    """
+    global _visca_clients
+    if camera_id not in _visca_clients:
+        print(f"  ⚠️  VISCA: Camera {camera_id} not connected. FOCUS (simulated)")
+        return False
+
+    try:
+        client = _visca_clients[camera_id]
+
+        if mode == 'auto':
+            client.set_focus_mode('auto')
+            print(f"  🔍 VISCA: Camera {camera_id} focus AUTO")
+            return True
+
+        if direction == 'stop':
+            try:
+                client.manual_focus(0)
+            except Exception as e:
+                print(f"  ⚠️  VISCA: focus stop failed: {e}")
+            print(f"  🔍 VISCA: Camera {camera_id} focus STOP")
+            return True
+
+        if direction in ('near', 'far'):
+            spd = max(1, min(7, int(speed or 4)))
+            # Switch to manual before driving — the camera ignores manual_focus
+            # while in auto mode. Best-effort; some cameras auto-switch.
+            try:
+                client.set_focus_mode('manual')
+            except Exception:
+                pass
+            signed = spd if direction == 'near' else -spd
+            client.manual_focus(signed)
+            print(f"  🔍 VISCA: Camera {camera_id} focus {direction.upper()} speed={spd}")
+            return True
+
+        print(f"  ⚠️  VISCA: focus call without mode/direction (camera_id={camera_id})")
+        return False
+    except Exception as e:
+        print(f"  ❌ VISCA Focus Error for {camera_id}: {e}")
+        return False
+
 
 def store_preset(camera_id, preset_id):
     """

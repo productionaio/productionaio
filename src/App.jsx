@@ -528,11 +528,20 @@ function App() {
         ];
         setAnimationPresets(prev => {
             const camPresets = prev[cam] || {};
+            const existing = camPresets[slot] || {};
             const updated = {
                 ...prev,
                 [cam]: {
                     ...camPresets,
-                    [slot]: { label: camPresets[slot]?.label || null, duration, keyframes: finalKeyframes, startPresetId },
+                    // Preserve the prior label and loopMode so re-recording the same
+                    // slot keeps the user's name and loop/bounce setting intact.
+                    [slot]: {
+                        label: existing.label || null,
+                        loopMode: existing.loopMode || 'none',
+                        duration,
+                        keyframes: finalKeyframes,
+                        startPresetId,
+                    },
                 },
             };
             if (connectedChurch) {
@@ -651,6 +660,28 @@ function App() {
             const updated = {
                 ...prev,
                 [cam]: { ...camPresets, [slotId]: { ...slot, loopMode: mode } },
+            };
+            if (connectedChurch) {
+                const profile = { ...connectedChurch, animation_presets: updated };
+                setConnectedChurch(profile);
+                handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
+            }
+            return updated;
+        });
+    };
+
+    // Rename a single animation preset slot. Used by V1Workspace's shift-click
+    // rename handler. Persists via SAVE_PROFILE so the label survives reload.
+    const handleAnimRename = (slotId, newLabel, cameraId) => {
+        const cam = cameraId || selectedCamera;
+        if (!cam) return;
+        setAnimationPresets(prev => {
+            const camPresets = prev[cam] || {};
+            const slot = camPresets[slotId];
+            if (!slot) return prev;
+            const updated = {
+                ...prev,
+                [cam]: { ...camPresets, [slotId]: { ...slot, label: newLabel || null } },
             };
             if (connectedChurch) {
                 const profile = { ...connectedChurch, animation_presets: updated };
@@ -2163,6 +2194,16 @@ function App() {
                     handoffActive={localControlDisabled}
                     saveFlash={saveFlash}
                     appVersion={(() => { try { return require('../package.json').version; } catch (e) { return ''; } })()}
+                    storedSceneIds={storedSceneIds}
+                    sceneNames={sceneNames}
+                    sceneLoading={sceneLoading}
+                    onStoreScene={connectedChurch && !connectedChurch._relay ? handleStoreScene : null}
+                    onRecallScene={connectedChurch ? handleRecallScene : null}
+                    onOpenAiMapping={
+                        connectedChurch && !connectedChurch._relay && connectedChurch?.mixer_ip && cameras.length > 0
+                            ? () => setShowAiMappingModal(true)
+                            : null
+                    }
                 >
                     {/* ─── Remote Project Picker (operator, no project loaded) ─── */}
                     {connectedChurch?._relay && !connectedChurch.atem_ip && cameras.length === 0 && !connectedChurch.mixer_ip && !showWizard ? (
@@ -2253,6 +2294,8 @@ function App() {
                                     lastRecalledPreset={lastRecalledPreset}
                                     onPTZRecallPreset={handlePTZRecallPreset}
                                     onPTZStorePreset={handlePTZStorePreset}
+                                    onPresetLabelsChange={connectedChurch && !connectedChurch._relay ? handlePresetLabelsChange : null}
+                                    onAnimRename={connectedChurch && !connectedChurch._relay ? handleAnimRename : null}
                                     animationPresets={animationPresets}
                                     animRecording={animRecording}
                                     animPlaying={animPlaying}

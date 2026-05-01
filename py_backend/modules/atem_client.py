@@ -406,8 +406,10 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
             else:
                 switcher.setTransitionPosition(me, position)
 
-        elif command_type == "set_rate":
-            rate = int(data.get("rate", 25))
+        elif command_type in ("set_rate", "SET_TRANSITION_DURATION", "set_transition_duration"):
+            # SET_TRANSITION_DURATION is the V1 UI alias — duration is sent as
+            # `duration` (frames). Falls back to `rate` for the legacy shape.
+            rate = int(data.get("duration", data.get("rate", 25)))
             if isinstance(switcher, AtemSimulator):
                 with switcher._lock:
                     st = switcher._ensure_me(me)
