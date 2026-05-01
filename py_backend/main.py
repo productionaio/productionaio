@@ -1263,9 +1263,47 @@ if _args.relay_url:
 
 print("📡 Ready — waiting for commands...", flush=True)
 
-# Main ZMQ request loop
+# ── Parent-process watchdog ───────────────────────────────────────────────────
+# If the Electron parent process dies (crash, force-kill, etc.) without sending
+# a clean shutdown signal, this daemon thread detects the orphan condition and
+# exits so the backend doesn't keep running at 1300% CPU indefinitely.
+def _watchdog_loop():
+    parent_pid = os.getppid()
+    # If we were already reparented to init at startup (unusual), skip watchdog.
+    if parent_pid == 1:
+        return
+    while True:
+        time.sleep(5)
+        try:
+            current_ppid = os.getppid()
+            # On macOS/Linux, when the parent dies the child is reparented to
+            # init (PID 1) or launchd. Treat reparenting as parent death.
+            if current_ppid != parent_pid and current_ppid == 1:
+                print("🛑 Watchdog: parent reparented to init — Electron likely died. Exiting.", flush=True)
+                sys.exit(0)
+            # Also verify the original parent PID still exists.
+            os.kill(parent_pid, 0)  # signal 0 = existence check, no signal sent
+        except (ProcessLookupError, OSError):
+            print(f"🛑 Watchdog: parent PID {parent_pid} no longer exists — exiting backend.", flush=True)
+            sys.exit(0)
+
+_watchdog_thread = threading.Thread(target=_watchdog_loop, daemon=True, name='watchdog')
+_watchdog_thread.start()
+
+# ── Main ZMQ request loop ─────────────────────────────────────────────────────
+# Use a poller with a 1-second timeout instead of blocking recv_string()
+# indefinitely.  This ensures Python's signal handlers (SIGTERM/SIGINT) are
+# processed promptly — pyzmq retries recv on EINTR, which can swallow signals
+# if we block forever.
+_poller = zmq.Poller()
+_poller.register(socket, zmq.POLLIN)
+
 while True:
     try:
+        socks = dict(_poller.poll(timeout=1000))  # 1 s tick — keeps signals deliverable
+        if socket not in socks:
+            continue  # timeout — loop back, signals will fire if pending
+
         message_str = socket.recv_string()
         message = json.loads(message_str)
 
@@ -1276,6 +1314,8 @@ while True:
 
     except json.JSONDecodeError as e:
         response = {"status": "error", "message": f"Invalid JSON: {str(e)}"}
+        socket.send_string(json.dumps(response))
+        continue
     except Exception as e:
         response = {"status": "error", "message": str(e)}
         print(f"❌ Error processing command: {e}", flush=True)

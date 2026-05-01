@@ -848,7 +848,7 @@ def connect_x32(ip, port=10023, mix_bus=None, source_ip=None):
 def disconnect_x32():
     """Disconnect from the X32 and clean up."""
     global _socket, _connected, _sim, _running, _zmq_pub
-    global _keepalive_thread, _listener_thread
+    global _keepalive_thread, _listener_thread, _meter_thread
 
     _running = False
     _connected = False
@@ -861,6 +861,13 @@ def disconnect_x32():
     if _listener_thread and _listener_thread.is_alive():
         _listener_thread.join(timeout=2.0)
     _listener_thread = None
+
+    # Previously _meter_thread was not joined here — on each connect/disconnect
+    # cycle the old meter thread could keep running (since _running gets set
+    # back to True before the thread wakes up to exit). Join it explicitly.
+    if _meter_thread and _meter_thread.is_alive():
+        _meter_thread.join(timeout=2.0)
+    _meter_thread = None
 
     if _socket:
         try:

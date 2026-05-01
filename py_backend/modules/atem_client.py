@@ -163,6 +163,7 @@ def _start_atem_reconnect(atem_id: str, atem_ip: str) -> None:
             print(f"  🔄 ATEM: Reconnecting {atem_id} at {atem_ip}...", flush=True)
             if ATEMMax is None:
                 continue
+            switcher = None
             try:
                 switcher = ATEMMax()
                 switcher.connect(atem_ip, connTimeout=60)
@@ -180,10 +181,25 @@ def _start_atem_reconnect(atem_id: str, atem_ip: str) -> None:
                     return
                 else:
                     print(f"  ❌ ATEM: Reconnect timed out for {atem_id}", flush=True)
+                    # CRITICAL: disconnect the failed switcher to release its
+                    # background threads. Without this, each failed attempt
+                    # leaks PyATEMMax threads — over hours this stacks up
+                    # 600+ leaked threads and 1300%+ CPU usage.
+                    try:
+                        switcher.disconnect()
+                    except Exception:
+                        pass
+                    switcher = None
                     with _atem_lock:
                         _atem_clients.pop(atem_id, None)
             except Exception as e:
                 print(f"  ❌ ATEM: Reconnect error for {atem_id}: {e}", flush=True)
+                if switcher is not None:
+                    try:
+                        switcher.disconnect()
+                    except Exception:
+                        pass
+                    switcher = None
                 with _atem_lock:
                     _atem_clients.pop(atem_id, None)
                     _atem_connecting.pop(atem_id, None)
