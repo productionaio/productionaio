@@ -100,6 +100,12 @@ function App() {
     const animLoopActive = React.useRef({});                           // { [cameraId]: { slot } } when looping
     const manualUpdateCheck = React.useRef(false);                     // suppress IPC toasts during manual check
     const appMountedRef = React.useRef(true);                          // guard against unmounted state updates
+    // Refs that always point at the latest recording/move handlers. The keydown
+    // useEffect below is registered with a narrow deps array so it doesn't re-bind
+    // every time keyframes are appended; we route through these refs so arrow keys
+    // pressed mid-recording reach the current handler with current state.
+    const ptzMoveRef = React.useRef();
+    const ptzStopRef = React.useRef();
 
     // View state machine
     const [currentView, setCurrentView] = React.useState(VIEW.LOADING);
@@ -1248,12 +1254,6 @@ function App() {
 
     const ptzKeysHeld = React.useRef(new Set()); // Track held arrow keys for smooth PTZ
 
-    // Refs that always point at the latest recording/move handlers. The keydown
-    // useEffect below is registered with a narrow deps array so it doesn't re-bind
-    // every time keyframes are appended; we route through these refs so arrow keys
-    // pressed mid-recording reach the current handler with current state.
-    const ptzMoveRef = React.useRef();
-    const ptzStopRef = React.useRef();
     const [gamepadTransStyle, setGamepadTransStyle] = React.useState('mix'); // Tracked for gamepad cycling
     const [gamepadME, setGamepadME] = React.useState(0); // Current M/E for gamepad
 
