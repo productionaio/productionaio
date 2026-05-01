@@ -2331,6 +2331,16 @@ function App() {
                                 ndi={null}
                                 ptzCameras={cameras}
                                 isRemote={!!connectedChurch?._relay}
+                                videoSources={connectedChurch?.video_sources || []}
+                                onAddVideoSource={(device) => {
+                                    if (!connectedChurch) return;
+                                    const updated = {
+                                        ...connectedChurch,
+                                        video_sources: [...(connectedChurch.video_sources || []), device],
+                                    };
+                                    setConnectedChurch(updated);
+                                    handleCommand('SAVE_PROFILE', { profile: updated }).catch(() => {});
+                                }}
                             />
 
                             {/* ATEM Card */}

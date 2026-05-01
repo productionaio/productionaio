@@ -276,7 +276,7 @@ function V1PTZCard({
 
             <div className="focus-row">
                 <div className="af-mode-pick">
-                    {[['auto', 'AF'], ['one_push', '1-Push'], ['manual', 'MF']].map(([m, label]) => (
+                    {[['auto', 'AF'], ['one_push', 'One-Push'], ['manual', 'Manual']].map(([m, label]) => (
                         <button
                             key={m}
                             className={`focus-btn${afMode === m ? ' active' : ''}`}
@@ -285,24 +285,24 @@ function V1PTZCard({
                         >{label}</button>
                     ))}
                 </div>
-                <div className="focus-drive-row" style={{ display: 'flex', gap: 4, marginTop: 4, opacity: afMode === 'manual' ? 1 : 0.35, pointerEvents: afMode === 'manual' ? 'auto' : 'none' }}>
-                    <button
-                        className="focus-btn"
-                        onMouseDown={() => sendFocusDir('near', false)}
-                        onMouseUp={() => sendFocusDir('near', true)}
-                        onMouseLeave={() => sendFocusDir('near', true)}
-                        type="button"
-                        style={{ flex: 1 }}
-                    >NEAR</button>
-                    <button
-                        className="focus-btn"
-                        onMouseDown={() => sendFocusDir('far', false)}
-                        onMouseUp={() => sendFocusDir('far', true)}
-                        onMouseLeave={() => sendFocusDir('far', true)}
-                        type="button"
-                        style={{ flex: 1 }}
-                    >FAR</button>
-                </div>
+                {afMode === 'manual' && (
+                    <div className="focus-drive-row">
+                        <button
+                            className="focus-btn"
+                            onMouseDown={() => sendFocusDir('near', false)}
+                            onMouseUp={() => sendFocusDir('near', true)}
+                            onMouseLeave={() => sendFocusDir('near', true)}
+                            type="button"
+                        >NEAR</button>
+                        <button
+                            className="focus-btn"
+                            onMouseDown={() => sendFocusDir('far', false)}
+                            onMouseUp={() => sendFocusDir('far', true)}
+                            onMouseLeave={() => sendFocusDir('far', true)}
+                            type="button"
+                        >FAR</button>
+                    </div>
+                )}
             </div>
             <div className="tracking-row" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
                 <button
@@ -340,41 +340,53 @@ function V1PTZCard({
                             const isActive = lastRecalled === n;
                             const isFlashing = recordingFlash === n;
                             return (
-                                <button
-                                    key={n}
-                                    className={`preset-btn${label ? ' saved' : ''}${isActive ? ' active' : ''}${isFlashing ? ' recording' : ''}`}
-                                    onClick={(e) => {
-                                        if (!cam) return;
-                                        // Shift-click to rename (visible only when onPresetLabelsChange is wired).
-                                        if (e.shiftKey && onPresetLabelsChange) {
-                                            const next = window.prompt(
-                                                `Name for preset ${n}`,
-                                                label || ''
-                                            );
-                                            if (next === null) return; // user cancelled
-                                            const trimmed = next.trim();
-                                            const updated = { ...(presetLabels || {}) };
-                                            if (trimmed) updated[n] = trimmed;
-                                            else delete updated[n];
-                                            onPresetLabelsChange(updated);
-                                            return;
-                                        }
-                                        onPTZRecallPreset(cam.id, n);
-                                    }}
-                                    onContextMenu={(e) => {
-                                        e.preventDefault();
-                                        if (!cam) return;
-                                        onPTZStorePreset(cam.id, n);
-                                        triggerStoreFlash(n);
-                                    }}
-                                    title={label
-                                        ? `${label} — click recall · right-click overwrite${onPresetLabelsChange ? ' · shift-click rename' : ''}`
-                                        : `Empty — right-click to store${onPresetLabelsChange ? ' · shift-click to name' : ''}`}
-                                    type="button"
-                                >
-                                    <span className="preset-btn-n">{n}</span>
-                                    {label && <span className="preset-btn-name">{label}</span>}
-                                </button>
+                                <div key={n} className="preset-slot-wrap">
+                                    <button
+                                        className={`preset-btn${label ? ' saved' : ''}${isActive ? ' active' : ''}${isFlashing ? ' recording' : ''}`}
+                                        onClick={(e) => {
+                                            if (!cam) return;
+                                            // Shift-click to rename (visible only when onPresetLabelsChange is wired).
+                                            if (e.shiftKey && onPresetLabelsChange) {
+                                                const next = window.prompt(
+                                                    `Name for preset ${n}`,
+                                                    label || ''
+                                                );
+                                                if (next === null) return; // user cancelled
+                                                const trimmed = next.trim();
+                                                const updated = { ...(presetLabels || {}) };
+                                                if (trimmed) updated[n] = trimmed;
+                                                else delete updated[n];
+                                                onPresetLabelsChange(updated);
+                                                return;
+                                            }
+                                            onPTZRecallPreset(cam.id, n);
+                                        }}
+                                        onContextMenu={(e) => {
+                                            e.preventDefault();
+                                            if (!cam) return;
+                                            onPTZStorePreset(cam.id, n);
+                                            triggerStoreFlash(n);
+                                        }}
+                                        title={label
+                                            ? `${label} — click recall · right-click overwrite${onPresetLabelsChange ? ' · shift-click rename' : ''}`
+                                            : `Empty — right-click to store${onPresetLabelsChange ? ' · shift-click to name' : ''}`}
+                                        type="button"
+                                    >
+                                        <span className="preset-btn-n">{n}</span>
+                                        {label && <span className="preset-btn-name">{label}</span>}
+                                    </button>
+                                    <button
+                                        className="preset-slot-rec"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (!cam) return;
+                                            onPTZStorePreset(cam.id, n);
+                                            triggerStoreFlash(n);
+                                        }}
+                                        title={`Store current PTZ position to preset ${n}`}
+                                        type="button"
+                                    >⏺</button>
+                                </div>
                             );
                         })}
                     </div>
@@ -437,7 +449,18 @@ function V1PTZCard({
                                             ))}
                                         </div>
                                     )}
-                                    <span className="preset-anim-icon">{isRec ? '●' : isPlay ? '■' : preset ? '▶' : ''}</span>
+                                    <button
+                                        className={`preset-anim-rec${isRec ? ' active' : ''}`}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (!cam) return;
+                                            if (isRec) onAnimStopRecording(cam.id);
+                                            else if (!playState) onAnimStartRecording(slot, cam.id);
+                                        }}
+                                        title={isRec ? 'Stop recording' : `Record animation for slot ${slot}`}
+                                        type="button"
+                                    >{isRec ? '⏹' : '⏺'}</button>
+                                    <span className="preset-anim-icon">{isPlay ? '■' : ''}</span>
                                 </div>
                             );
                         })}
@@ -557,13 +580,15 @@ function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemCo
 // ────────────────────────────────────────────────────────────────────────────
 const SCENE_PRESETS = ['scene-wide', 'scene-pulpit', 'scene-choir', 'scene-prop', 'scene-media', 'scene-black'];
 
-function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCameras, isRemote }) {
+function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCameras, isRemote, videoSources, onAddVideoSource }) {
     const [source, setSource] = React.useState('capture');
     const [mode, setMode] = React.useState('grid');
     const [focused, setFocused] = React.useState(0);
     const [captureDevices, setCaptureDevices] = React.useState([]);
     const [captureLoading, setCaptureLoading] = React.useState(false);
     const [captureError, setCaptureError] = React.useState(null);
+    // showPicker: opens scan+select overlay so user can add a device to the project
+    const [showPicker, setShowPicker] = React.useState(false);
 
     const me = atemState?.mes?.['0'] || {};
     const program = me.program;
@@ -599,21 +624,26 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
     }, [isRemote]);
 
     React.useEffect(() => {
-        if (source === 'capture') refreshCaptureDevices();
-    }, [source, refreshCaptureDevices]);
+        // Only auto-scan when there are no project-configured sources (legacy / unconfigured profiles).
+        // When videoSources is defined (even empty array), the user explicitly manages sources.
+        if (source === 'capture' && videoSources == null) refreshCaptureDevices();
+    }, [source, refreshCaptureDevices, videoSources]);
 
     // Build feed list per source. A `streamId` on a feed means we'll render a real
     // VideoPlayer; absence falls back to the CSS scene placeholder.
     let feeds = [];
     if (source === 'capture') {
-        feeds = captureDevices.map((dev, i) => ({
-            key: `cap-${dev.index}`,
-            label: dev.name || `Capture ${dev.index}`,
+        // videoSources defined → only show project-configured sources.
+        // videoSources undefined → legacy auto-discover from captureDevices scan.
+        const srcList = videoSources != null ? videoSources : captureDevices;
+        feeds = srcList.map((dev, i) => ({
+            key: `cap-${dev.index ?? i}`,
+            label: dev.name || `Capture ${dev.index ?? i}`,
             subtitle: dev.subtitle || '',
             input: i + 1, // map capture slot to ATEM input number
             scene: SCENE_PRESETS[i % SCENE_PRESETS.length],
-            streamId: dev.streamId || `capture_${dev.index}`,
-            streamUrl: `go2rtc://${dev.streamId || `capture_${dev.index}`}`,
+            streamId: dev.streamId || `capture_${dev.index ?? i}`,
+            streamUrl: `go2rtc://${dev.streamId || `capture_${dev.index ?? i}`}`,
         }));
     } else if (source === 'ndi') {
         feeds = [];
@@ -698,7 +728,7 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
     // and PTZ RTSP). Show the active source + feed count so the head still
     // carries the same kind of "what's plugged in" signal the other cards do.
     const headSubtitle = source === 'capture'
-        ? `CAPTURE · ${captureDevices.length}`
+        ? `CAPTURE · ${videoSources != null ? videoSources.length : captureDevices.length}`
         : source === 'ptz'
             ? `PTZ · ${(ptzCameras || []).filter(c => (c.rtsp_url || '').trim()).length}`
             : 'NDI';
@@ -743,8 +773,14 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
                 </div>
                 <div className="video-mode">
                     {source === 'capture' && (
-                        <button onClick={refreshCaptureDevices} disabled={captureLoading} title="Re-scan capture devices">
-                            {captureLoading ? '…' : '↻'}
+                        <button
+                            onClick={videoSources != null
+                                ? () => { setShowPicker(true); refreshCaptureDevices(); }
+                                : refreshCaptureDevices}
+                            disabled={captureLoading}
+                            title={videoSources != null ? 'Add video source to project' : 'Re-scan capture devices'}
+                        >
+                            {captureLoading ? '…' : videoSources != null ? '+' : '↻'}
                         </button>
                     )}
                     <button className={mode === 'grid' ? 'active' : ''} onClick={() => setMode('grid')}>GRID</button>
@@ -752,10 +788,58 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
                 </div>
             </div>
             <div className="video-stage">
+                {/* Device picker overlay — shown when user clicks + to add a source to the project */}
+                {showPicker && (
+                    <div className="device-picker-overlay">
+                        <div className="device-picker">
+                            <div className="device-picker-head">Add Video Source to Project</div>
+                            {captureLoading ? (
+                                <span className="v1-label-dim" style={{ padding: '8px 0', fontSize: 10.5 }}>Scanning for devices…</span>
+                            ) : captureDevices.length === 0 ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+                                    <span className="v1-label-dim" style={{ fontSize: 10.5 }}>No capture devices found.</span>
+                                    <button onClick={refreshCaptureDevices} style={{ background: 'var(--card-2)', border: '1px solid var(--line)', borderRadius: 3, color: 'var(--fg-muted)', padding: '3px 10px', fontFamily: 'var(--mono-v1)', fontSize: 10, cursor: 'pointer' }}>↻ Rescan</button>
+                                </div>
+                            ) : (
+                                <div className="device-picker-list">
+                                    {captureDevices.map((dev) => {
+                                        const alreadyAdded = (videoSources || []).some(s => (s.index ?? s.name) === (dev.index ?? dev.name));
+                                        return (
+                                            <div
+                                                key={dev.index ?? dev.name}
+                                                className={`device-picker-item${alreadyAdded ? ' added' : ''}`}
+                                                onClick={() => {
+                                                    if (alreadyAdded || !onAddVideoSource) return;
+                                                    onAddVideoSource(dev);
+                                                    setShowPicker(false);
+                                                }}
+                                            >
+                                                <span>{dev.name || `Capture ${dev.index}`}</span>
+                                                <span className="device-picker-badge">{alreadyAdded ? '✓ Added' : '+ Add'}</span>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                            <div className="device-picker-footer">
+                                <button onClick={() => setShowPicker(false)}>Cancel</button>
+                            </div>
+                        </div>
+                    </div>
+                )}
                 {source === 'capture' && feeds.length === 0 ? (
                     <div className="v1-empty">
-                        <strong>{captureLoading ? 'Scanning for capture devices…' : 'No capture devices found'}</strong>
-                        <span>{captureError || 'Plug in a USB webcam, HDMI capture, or DeckLink and click ↻ to re-scan.'}</span>
+                        {videoSources != null ? (
+                            <>
+                                <strong>No video sources configured</strong>
+                                <span>Click <strong>+</strong> to add capture devices to this project.</span>
+                            </>
+                        ) : (
+                            <>
+                                <strong>{captureLoading ? 'Scanning for capture devices…' : 'No capture devices found'}</strong>
+                                <span>{captureError || 'Plug in a USB webcam, HDMI capture, or DeckLink and click ↻ to re-scan.'}</span>
+                            </>
+                        )}
                     </div>
                 ) : source === 'ndi' && feeds.length === 0 ? (
                     <div className="v1-empty">

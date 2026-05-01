@@ -107,7 +107,7 @@
     padding: 16px;
     display: grid;
     grid-template-columns: 320px minmax(0, 1fr) 400px;
-    grid-template-rows: minmax(0, 1fr) 280px;
+    grid-template-rows: minmax(0, 1fr) minmax(240px, 1fr);
     gap: 14px;
     overflow: hidden;
     min-height: 0;
@@ -199,10 +199,20 @@
 .v1-slider { -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 2px; background: var(--card-3); outline: none; }
 .v1-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--fg); border: 2px solid var(--card); cursor: pointer; }
 
-.focus-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 6px 14px; border-bottom: 1px solid var(--line); }
+.focus-row { display: flex; flex-direction: column; gap: 5px; padding: 6px 14px 8px; border-bottom: 1px solid var(--line); }
 .focus-btn { height: 26px; background: var(--card-2); border: 1px solid var(--line); border-radius: 4px; color: var(--fg-muted); cursor: pointer; font-family: var(--mono-v1); font-size: 9.5px; letter-spacing: 0.1em; display: flex; align-items: center; justify-content: center; }
 .focus-btn:hover { background: var(--card-3); color: var(--fg); }
 .focus-btn.active { background: var(--active-bg); border-color: #2a4276; color: #8aaaff; }
+
+/* AF mode pill row — three equal buttons sharing one border */
+.af-mode-pick { display: flex; border: 1px solid var(--line-strong); border-radius: 4px; overflow: hidden; }
+.af-mode-pick .focus-btn { flex: 1; border: none; border-right: 1px solid var(--line-strong); border-radius: 0; background: var(--card-3); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; height: 28px; }
+.af-mode-pick .focus-btn:last-child { border-right: none; }
+.af-mode-pick .focus-btn.active { background: var(--active); color: #fff; }
+.af-mode-pick .focus-btn:hover:not(.active) { background: var(--card-2); color: var(--fg); }
+/* Near/Far drive row — only rendered when Manual is active */
+.focus-drive-row { display: flex; gap: 4px; }
+.focus-drive-row .focus-btn { flex: 1; }
 
 .preset-area { flex: 1; padding: 6px 14px 8px; display: flex; flex-direction: column; min-height: 0; }
 .preset-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; gap: 6px; }
@@ -423,6 +433,63 @@
 .v1-scene-slot.loading { opacity: 0.6; cursor: wait; }
 .v1-scene-n { font-size: 12px; font-weight: 600; line-height: 1; }
 .v1-scene-name { font-size: 8px; letter-spacing: 0.04em; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+
+/* Preset slot record button (hover reveal, overlay on still-preset tile) */
+.preset-slot-wrap { position: relative; }
+.preset-slot-rec {
+    position: absolute; bottom: 3px; right: 3px;
+    width: 14px; height: 14px; padding: 0;
+    background: rgba(0,0,0,0.75); border: 1px solid rgba(192,57,43,0.45);
+    border-radius: 2px; color: var(--program); font-size: 8px;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+    opacity: 0; transition: opacity 0.15s; line-height: 0; z-index: 2;
+}
+.preset-slot-wrap:hover .preset-slot-rec { opacity: 1; }
+
+/* Anim preset record / stop button */
+.preset-anim-rec {
+    width: 20px; height: 20px; padding: 0; flex-shrink: 0;
+    background: transparent; border: 1px solid transparent; border-radius: 2px;
+    color: var(--fg-dim); font-size: 11px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.preset-anim-rec:hover { background: var(--card-3); color: var(--program); border-color: rgba(192,57,43,0.4); }
+.preset-anim-rec.active { color: var(--program); background: var(--program-bg); border-color: #6b2520; }
+
+/* Device picker overlay (inside .video-stage which is position:relative) */
+.device-picker-overlay {
+    position: absolute; inset: 0;
+    background: rgba(7,9,12,0.85);
+    display: flex; align-items: center; justify-content: center; z-index: 10;
+}
+.device-picker {
+    background: var(--card); border: 1px solid var(--line-strong);
+    border-radius: 6px; padding: 12px; min-width: 240px; max-width: 320px;
+    display: flex; flex-direction: column; gap: 8px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.6);
+}
+.device-picker-head {
+    font-family: var(--mono-v1); font-size: 10px; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--fg-muted);
+    padding-bottom: 6px; border-bottom: 1px solid var(--line);
+}
+.device-picker-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; }
+.device-picker-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 8px; background: var(--card-2); border: 1px solid var(--line);
+    border-radius: 3px; font-family: var(--mono-v1); font-size: 10.5px; color: var(--fg);
+    cursor: pointer; gap: 8px;
+}
+.device-picker-item:hover:not(.added) { background: var(--card-3); border-color: var(--line-strong); }
+.device-picker-item.added { opacity: 0.5; cursor: default; }
+.device-picker-badge { font-size: 9.5px; color: var(--active); white-space: nowrap; flex-shrink: 0; }
+.device-picker-footer { display: flex; justify-content: flex-end; gap: 6px; padding-top: 4px; border-top: 1px solid var(--line); }
+.device-picker-footer button {
+    height: 24px; padding: 0 10px; background: var(--card-2); border: 1px solid var(--line);
+    border-radius: 3px; color: var(--fg-muted); font-family: var(--mono-v1); font-size: 10px;
+    cursor: pointer; letter-spacing: 0.06em;
+}
+.device-picker-footer button:hover { background: var(--card-3); color: var(--fg); }
 
 /* Workspace banner overlays — sit above grid */
 .v1-workspace-banner {
