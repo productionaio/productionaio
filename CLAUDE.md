@@ -5,7 +5,7 @@
 - **App:** Production AIO — Universal Remote Console for Church Production
 - **Stack:** Electron + vanilla JS frontend, Python backend (PyInstaller-bundled)
 - **Repo:** `augusteye/productionaio` (private)
-- **Current version:** 0.8.6
+- **Current version:** 1.0.3
 - **Package manager:** npm
 - **Entry point:** `main.js`
 
@@ -103,3 +103,18 @@ ssh root@178.156.243.186 "rm /var/www/updates/latest*.yml && systemctl start pai
 | "Restart & Update" does nothing | Ensure `quitAndInstall(false, true)` |
 | Auto-update check fails on private repo | Falls back to mirror — ensure mirror synced |
 | Black screen on startup | Check `main.js` for duplicate function defs or syntax errors |
+
+## Known Pitfalls
+
+### ATEM reconnect thread leak (fixed in v1.0.3)
+`atem_client.py` runs a reconnect loop. Every failed attempt previously created a new `ATEMMax()` instance without calling `.disconnect()` on the old one. Over hours of retries this stacked hundreds of leaked PyATEMMax threads causing ~1300% CPU usage even with the app closed.
+
+**Rule:** Always call `switcher.disconnect()` before reassigning or discarding an `ATEMMax` instance. The reconnect loop must disconnect before creating a new instance.
+
+### X32 meter thread leak (fixed in v1.0.3)
+`x32_client.py` spawned a 20Hz meter polling thread on every connect but only joined `_keepalive_thread` and `_listener_thread` on disconnect — `_meter_thread` was silently leaked.
+
+**Rule:** Any thread started in a connect/setup method must be explicitly joined or stopped in the corresponding disconnect/teardown method.
+
+### Backend doesn't terminate on app crash (fixed in v1.0.3)
+The Python backend blocked on `zmq.recv_string()` which swallows SIGTERM (pyzmq retries on EINTR). A daemon watchdog thread now checks the Electron parent PID every 5 seconds and calls `sys.exit(0)` if the parent is gone.
