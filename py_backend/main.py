@@ -17,12 +17,20 @@ if sys.platform == "win32":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
-# Log and exit cleanly on SIGTERM/SIGINT so Electron sees a real exit code
-# instead of `code null`. This helps diagnose unexpected kills.
+# Shutdown coordination — set by signal handler or SHUTDOWN IPC command.
+# The main ZMQ loop checks this flag on every 1-second poll tick and exits
+# cleanly (closing ZMQ sockets/context) before calling sys.exit(0).
+# Declaring here (before signal handler registration) guarantees it exists
+# the moment the first signal could arrive.
+_shutdown_event = threading.Event()
+
+# Set the shutdown event on SIGTERM/SIGINT so Electron sees exit code 0
+# (clean) instead of 143 (128+SIGTERM), which would otherwise look like a
+# crash and trigger an unwanted restart.
 def _signal_handler(sig, frame):
     sig_name = signal.Signals(sig).name if hasattr(signal, 'Signals') else str(sig)
-    print(f"🛑 Python received {sig_name} — exiting", flush=True)
-    sys.exit(128 + sig)
+    print(f"🛑 Python received {sig_name} — initiating clean shutdown", flush=True)
+    _shutdown_event.set()
 
 signal.signal(signal.SIGTERM, _signal_handler)
 signal.signal(signal.SIGINT, _signal_handler)
@@ -1206,6 +1214,15 @@ def dispatch_command(cmd_type, data):
         except Exception as e:
             response = {"status": "error", "message": f"Reset failed: {str(e)}"}
 
+    elif cmd_type == 'SHUTDOWN':
+        # Electron sends this before killing the process to allow a clean exit.
+        # Setting the event causes the main ZMQ loop to break, close sockets,
+        # and call sys.exit(0) — producing a clean exit code that won't trigger
+        # the crash-restart logic in main.js.
+        print("🛑 Received SHUTDOWN command — initiating clean exit", flush=True)
+        _shutdown_event.set()
+        response["message"] = "Shutdown initiated"
+
     else:
         response = {"status": "error", "message": f"Unknown command type: {cmd_type}"}
 
@@ -1272,20 +1289,31 @@ def _watchdog_loop():
     # If we were already reparented to init at startup (unusual), skip watchdog.
     if parent_pid == 1:
         return
-    while True:
+    while not _shutdown_event.is_set():
         time.sleep(5)
         try:
             current_ppid = os.getppid()
             # On macOS/Linux, when the parent dies the child is reparented to
             # init (PID 1) or launchd. Treat reparenting as parent death.
             if current_ppid != parent_pid and current_ppid == 1:
-                print("🛑 Watchdog: parent reparented to init — Electron likely died. Exiting.", flush=True)
-                sys.exit(0)
+                print("🛑 Watchdog: parent reparented to init — waiting 10s for clean shutdown...", flush=True)
+                # Give the main loop time to receive a SHUTDOWN command or signal
+                # before we force-exit. This avoids a race where Electron sends
+                # SIGTERM and the watchdog races to exit at the same moment.
+                _shutdown_event.wait(10)
+                if not _shutdown_event.is_set():
+                    print("🛑 Watchdog: clean shutdown timed out — forcing exit.", flush=True)
+                    sys.exit(0)
+                return
             # Also verify the original parent PID still exists.
             os.kill(parent_pid, 0)  # signal 0 = existence check, no signal sent
         except (ProcessLookupError, OSError):
-            print(f"🛑 Watchdog: parent PID {parent_pid} no longer exists — exiting backend.", flush=True)
-            sys.exit(0)
+            print(f"🛑 Watchdog: parent PID {parent_pid} gone — waiting 10s for clean shutdown...", flush=True)
+            _shutdown_event.wait(10)
+            if not _shutdown_event.is_set():
+                print(f"🛑 Watchdog: clean shutdown timed out — forcing exit.", flush=True)
+                sys.exit(0)
+            return
 
 _watchdog_thread = threading.Thread(target=_watchdog_loop, daemon=True, name='watchdog')
 _watchdog_thread.start()
@@ -1298,11 +1326,11 @@ _watchdog_thread.start()
 _poller = zmq.Poller()
 _poller.register(socket, zmq.POLLIN)
 
-while True:
+while not _shutdown_event.is_set():
     try:
         socks = dict(_poller.poll(timeout=1000))  # 1 s tick — keeps signals deliverable
         if socket not in socks:
-            continue  # timeout — loop back, signals will fire if pending
+            continue  # timeout — loop back, check shutdown event
 
         message_str = socket.recv_string()
         message = json.loads(message_str)
@@ -1317,7 +1345,24 @@ while True:
         socket.send_string(json.dumps(response))
         continue
     except Exception as e:
+        if _shutdown_event.is_set():
+            break
         response = {"status": "error", "message": str(e)}
         print(f"❌ Error processing command: {e}", flush=True)
 
+    # Send reply before checking shutdown — ensures the SHUTDOWN command itself
+    # gets a response to Electron before we break out of the loop.
     socket.send_string(json.dumps(response))
+
+# ── Clean ZMQ teardown ────────────────────────────────────────────────────────
+print("🛑 Main loop exited — closing ZMQ sockets...", flush=True)
+try:
+    socket.close()
+except Exception:
+    pass
+try:
+    context.term()
+except Exception:
+    pass
+print("🛑 Python backend shut down cleanly.", flush=True)
+sys.exit(0)

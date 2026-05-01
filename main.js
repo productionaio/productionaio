@@ -28,6 +28,10 @@ let maxRestartAttempts = 5;
 let restartDelay = 3000; // 3 seconds
 let connectionHealthCheckInterval = null;
 
+// Set to true once we've started the graceful quit sequence; prevents the
+// Python 'close' handler from treating a SIGTERM we sent as a crash.
+let _quitting = false;
+
 // Remote bridge state
 let remoteBridgeSocket = null;
 let remoteBridgeMode = false;
@@ -431,11 +435,17 @@ function startPythonBackend() {
     pythonProcess.on('close', (code, signal) => {
         safeLog(`Python process exited with code ${code}${signal ? `, signal ${signal}` : ''}`);
         zmqConnected = false;
-        if (code === 0) {
-            // Clean exit — reset restart counter
+        // Treat as clean if:
+        //   code=0         — normal exit (SHUTDOWN command path)
+        //   signal=SIGTERM — we sent SIGTERM in will-quit (should now be code 0
+        //                    after the fix, but guard for the old path too)
+        //   code=143       — 128+SIGTERM from the old signal handler (legacy)
+        //   _quitting      — app is shutting down; never restart during quit
+        const isClean = code === 0 || signal === 'SIGTERM' || code === 143 || _quitting;
+        if (isClean) {
             pythonRestartAttempts = 0;
         } else {
-            // Crashed (non-zero code) or killed by signal (code null + signal set)
+            // Crashed (non-zero code) or killed by unexpected signal
             safeLog(`Python backend crashed${signal ? ` (${signal})` : ''}. Attempting to restart...`, true);
             restartPythonBackend();
         }
@@ -1842,6 +1852,38 @@ app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {
         app.quit();
     }
+});
+
+// ── Graceful Python shutdown ──────────────────────────────────────────────────
+// Send a SHUTDOWN IPC command to Python *before* the app actually quits so
+// that Python can close its ZMQ sockets cleanly and exit with code 0.  This
+// prevents the 'close' handler from seeing a non-zero exit code and launching
+// a crash-restart cycle right as Electron is tearing down.
+//
+// We use before-quit (which can be cancelled) rather than will-quit (which
+// cannot) so we can await the async ZMQ send.  The _quitting flag prevents
+// re-entry when we call app.quit() at the end of this handler.
+app.on('before-quit', async (event) => {
+    if (_quitting) return; // second invocation after our own app.quit() — proceed
+    _quitting = true;
+    event.preventDefault(); // hold the quit while we do async cleanup
+
+    safeLog('🛑 before-quit: requesting clean shutdown from Python backend...');
+
+    // Only send SHUTDOWN if we have a live local backend (not relay mode).
+    if (zmqSocket && pythonProcess && !remoteBridgeMode) {
+        try {
+            await Promise.race([
+                sendToPython('SHUTDOWN', {}),
+                new Promise(resolve => setTimeout(resolve, 2000)) // 2-second timeout
+            ]);
+            safeLog('🛑 before-quit: Python acknowledged SHUTDOWN (or timed out)');
+        } catch (e) {
+            safeLog(`🛑 before-quit: SHUTDOWN send failed: ${e.message || e}`);
+        }
+    }
+
+    app.quit(); // now let Electron proceed with the real quit
 });
 
 app.on('will-quit', () => {
