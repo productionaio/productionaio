@@ -111,8 +111,8 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
         if (stopTimerRef.current) clearTimeout(stopTimerRef.current);
     }, []);
 
-    const knobX = pos.x * 40;
-    const knobY = pos.y * 40;
+    const knobX = pos.x * 56;
+    const knobY = pos.y * 56;
 
     return (
         <div className="joystick-zone">
@@ -341,7 +341,7 @@ function V1PTZCard({
 // ────────────────────────────────────────────────────────────────────────────
 // V1ATEMCard
 // ────────────────────────────────────────────────────────────────────────────
-function V1ATEMCard({ atemId, atemState, sourceLabels, onCommand, atemConnected }) {
+function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemConnected }) {
     const me = atemState?.mes?.['0'] || {};
     const program = me.program;
     const preview = me.preview;
@@ -350,6 +350,7 @@ function V1ATEMCard({ atemId, atemState, sourceLabels, onCommand, atemConnected 
 
     const sourceLabelFor = (n) => sourceLabels[n] || `IN ${n}`;
     const inputs = [1, 2, 3, 4, 5, 6, 7, 8];
+    const subtitle = atemIp ? `ME1 · ${atemIp}` : 'ME1';
 
     return (
         <div className="v1-card atem-card">
@@ -357,22 +358,27 @@ function V1ATEMCard({ atemId, atemState, sourceLabels, onCommand, atemConnected 
                 <div className="v1-card-title">
                     <span className={`v1-conn-dot${atemConnected ? '' : ' lost'}`} />
                     <span>ATEM</span>
-                    <span className="v1-label-dim" style={{ marginLeft: 6 }}>{atemId?.toUpperCase()}</span>
+                </div>
+                <div className="v1-card-actions">
+                    <span className="v1-label-dim">{subtitle}</span>
                 </div>
             </div>
             <div className="atem-body">
                 <div className="atem-section">
-                    <div className="atem-section-label">PROGRAM</div>
+                    <div className="atem-section-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>PROGRAM</span>
+                        <span style={{ color: 'var(--fg-dim)' }}>{`PGM ${program ?? '–'} · PVW ${preview ?? '–'}`}</span>
+                    </div>
                     <div className="input-row">
                         {inputs.map((n) => (
                             <button
                                 key={n}
                                 className={`input-btn${program === n ? ' pgm' : ''}`}
                                 onClick={() => onCommand({ command: 'program', input: n, me: 0 })}
+                                title={sourceLabelFor(n)}
                                 type="button"
                             >
                                 <span className="input-btn-num">{n}</span>
-                                <span className="input-btn-label">{sourceLabelFor(n)}</span>
                             </button>
                         ))}
                     </div>
@@ -385,27 +391,29 @@ function V1ATEMCard({ atemId, atemState, sourceLabels, onCommand, atemConnected 
                                 key={n}
                                 className={`input-btn${preview === n ? ' pvw' : ''}`}
                                 onClick={() => onCommand({ command: 'preview', input: n, me: 0 })}
+                                title={sourceLabelFor(n)}
                                 type="button"
                             >
                                 <span className="input-btn-num">{n}</span>
-                                <span className="input-btn-label">{sourceLabelFor(n)}</span>
                             </button>
                         ))}
                     </div>
                 </div>
                 <div className="transition-row">
                     <span className="v1-label" style={{ marginRight: 4 }}>TRANS</span>
-                    <div className="atem-trans-pick">
+                    <div className="atem-trans-pick" style={{ flex: 1 }}>
                         {['mix', 'dip', 'wipe'].map((t) => (
                             <button
                                 key={t}
                                 className={trans === t ? 'active' : ''}
                                 onClick={() => setTrans(t)}
+                                style={{ flex: 1 }}
                                 type="button"
                             >{t.toUpperCase()}</button>
                         ))}
                     </div>
-                    <div style={{ flex: 1 }} />
+                </div>
+                <div className="atem-action-row">
                     <button className="atem-btn cut" onClick={() => onCommand({ command: 'cut', me: 0 })} type="button">CUT</button>
                     <button className="atem-btn" onClick={() => onCommand({ command: 'auto', me: 0, style: trans })} type="button">AUTO</button>
                     <button
@@ -844,7 +852,7 @@ function V1MixerCard({ mixerState, mixerConnected, meterLevels, onCommand }) {
 // V1Shell — titlebar, toolbar, statusbar around the workspace grid
 // ────────────────────────────────────────────────────────────────────────────
 function V1Shell({
-    projectName, connectionMode, MODE,
+    projectName, projectSubtitle, connectionMode, MODE,
     relayLatency,
     deviceStatus, devicePings,
     bridgeStatus, mixerConnected, go2rtcRunning,
@@ -888,6 +896,12 @@ function V1Shell({
                         <span className="v1-project-pill">
                             <span className="v1-tdot" />
                             <span>{projectName}</span>
+                            {projectSubtitle && (
+                                <>
+                                    <span className="v1-pill-sep">·</span>
+                                    <span className="v1-pill-sub">{projectSubtitle}</span>
+                                </>
+                            )}
                         </span>
                     )}
                 </div>
@@ -911,9 +925,9 @@ function V1Shell({
                             title={handoffActive ? 'Resume local control' : 'Hand off to remote operator'}
                             type="button"
                         >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                                <circle cx="12" cy="7" r="4" />
+                            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+                                <circle cx="7" cy="4" r="2" />
+                                <path d="M2 12c0-2.5 2-4.5 5-4.5s5 2 5 4.5" />
                             </svg>
                         </button>
                     )}
@@ -924,27 +938,28 @@ function V1Shell({
                             title="Save project"
                             type="button"
                         >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" />
-                                <polyline points="17 21 17 13 7 13 7 21" />
-                                <polyline points="7 3 7 8 15 8" />
+                            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M2.5 2h7l2 2v8h-9V2z" />
+                                <path d="M4 2v3h5V2" />
+                                <path d="M4 8h6" />
                             </svg>
                         </button>
                     )}
+                    <div style={{ width: 1, height: 18, background: 'var(--line)', margin: '0 4px' }} />
                     {onSettings && (
                         <button className="v1-icon-btn" onClick={onSettings} title="Settings" type="button">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <circle cx="12" cy="12" r="3" />
-                                <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
+                            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2">
+                                <circle cx="7" cy="7" r="2" />
+                                <path d="M7 1v2M7 11v2M11.24 2.76l-1.41 1.41M4.17 9.83l-1.41 1.41M13 7h-2M3 7H1M11.24 11.24l-1.41-1.41M4.17 4.17L2.76 2.76" />
                             </svg>
                         </button>
                     )}
                     {onDisconnect && (
                         <button className="v1-icon-btn" onClick={onDisconnect} title="Disconnect" type="button">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4" />
-                                <polyline points="16 17 21 12 16 7" />
-                                <line x1="21" y1="12" x2="9" y2="12" />
+                            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M5 12H3a1 1 0 01-1-1V3a1 1 0 011-1h2" />
+                                <path d="M9 9.5L11.5 7 9 4.5" />
+                                <path d="M11.5 7H5" />
                             </svg>
                         </button>
                     )}

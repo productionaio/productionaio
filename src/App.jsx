@@ -2140,6 +2140,7 @@ function App() {
             {currentView === VIEW.CONTROL && (
                 <V1Shell
                     projectName={connectedChurch?.name || ''}
+                    projectSubtitle={connectionMode === MODE.RELAY ? 'Cloud' : connectionMode === MODE.REMOTE ? 'Bridge' : 'Local'}
                     connectionMode={connectionMode}
                     MODE={MODE}
                     relayLatency={relayLatency}
@@ -2287,6 +2288,7 @@ function App() {
                             {connectedChurch?.atem_ip ? (
                                 <V1ATEMCard
                                     atemId={connectedChurch?.atem_id || 'atem1'}
+                                    atemIp={connectedChurch?.atem_ip}
                                     atemState={atemState}
                                     sourceLabels={sourceLabels}
                                     atemConnected={!!atemState && Object.values(deviceStatus.atem || {}).some(v => v.status === 'connected')}
