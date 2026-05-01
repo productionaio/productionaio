@@ -69,6 +69,7 @@ function App() {
     const [presetLabels, setPresetLabels] = React.useState({}); // { presetId: "Label" }
     const [lastRecalledPreset, setLastRecalledPreset] = React.useState({}); // { cameraId: presetId }
     const [ptzSpeed, setPtzSpeed] = React.useState(1.0);
+    const [zoomSpeed, setZoomSpeed] = React.useState(4); // VISCA zoom speed 1-7
     const [sceneNames, setSceneNames] = React.useState({}); // { sceneId: "Name" }
     const [storedSceneIds, setStoredSceneIds] = React.useState([]); // IDs of scenes that have data
     const [deviceStatus, setDeviceStatus] = React.useState({
@@ -171,6 +172,7 @@ function App() {
         setSourceLabels(churchData.source_labels || {});
         setPresetLabels(churchData.preset_labels || {});
         setPtzSpeed(churchData.ptz_speed || 1.0);
+        setZoomSpeed(churchData.zoom_speed || 4);
         setSceneNames(churchData.scene_names || {});
         setAnimationPresets(churchData.animation_presets || {});
 
@@ -274,6 +276,13 @@ function App() {
         }
     };
 
+    const handleZoomSpeedChange = (speed) => {
+        setZoomSpeed(speed);
+        if (connectedChurch) {
+            setConnectedChurch(prev => ({ ...prev, zoom_speed: speed }));
+        }
+    };
+
     const handleSceneNamesChange = (newNames) => {
         setSceneNames(newNames);
         if (connectedChurch) {
@@ -287,7 +296,7 @@ function App() {
     const handleSaveProject = async () => {
         if (!connectedChurch) return;
         try {
-            const profileData = { ...connectedChurch, source_labels: sourceLabels, preset_labels: presetLabels, ptz_speed: ptzSpeed, scene_names: sceneNames };
+            const profileData = { ...connectedChurch, source_labels: sourceLabels, preset_labels: presetLabels, ptz_speed: ptzSpeed, zoom_speed: zoomSpeed, scene_names: sceneNames };
             const response = await ipcRenderer.invoke('send-command', {
                 type: 'SAVE_PROFILE',
                 data: { profile: profileData }
@@ -662,43 +671,47 @@ function App() {
 
     // Intercept PTZ moves for animation recording
     const handlePTZMoveWithRecording = (cameraId, moveData) => {
-        const rec = animRecording[cameraId];
-        if (rec) {
-            const t = Date.now() - rec.startTime;
-            setAnimRecording(prev => {
-                const r = prev[cameraId];
-                if (!r) return prev;
-                return {
-                    ...prev,
-                    [cameraId]: { ...r, keyframes: [...r.keyframes, { t, cmd: { ...moveData } }] },
-                };
-            });
-        }
+        let cancelPlayback = false;
+        setAnimRecording(prev => {
+            const r = prev[cameraId];
+            if (!r) return prev;
+            const t = Date.now() - r.startTime;
+            return {
+                ...prev,
+                [cameraId]: { ...r, keyframes: [...r.keyframes, { t, cmd: { ...moveData } }] },
+            };
+        });
         // If user manually moves during playback on this camera — cancel its playback
-        if (animPlaying[cameraId]) {
-            handleAnimStopPlayback(cameraId);
-        }
+        setAnimPlaying(prev => {
+            if (prev[cameraId]) cancelPlayback = true;
+            return prev;
+        });
+        if (cancelPlayback) handleAnimStopPlayback(cameraId);
         handlePTZMove(cameraId, moveData);
     };
 
     const handlePTZStopWithRecording = (cameraId) => {
-        const rec = animRecording[cameraId];
-        if (rec) {
-            const t = Date.now() - rec.startTime;
-            setAnimRecording(prev => {
-                const r = prev[cameraId];
-                if (!r) return prev;
-                return {
-                    ...prev,
-                    [cameraId]: { ...r, keyframes: [...r.keyframes, { t, cmd: { direction: 'stop' } }] },
-                };
-            });
-        }
-        if (animPlaying[cameraId]) {
-            handleAnimStopPlayback(cameraId);
-        }
+        let cancelPlayback = false;
+        setAnimRecording(prev => {
+            const r = prev[cameraId];
+            if (!r) return prev;
+            const t = Date.now() - r.startTime;
+            return {
+                ...prev,
+                [cameraId]: { ...r, keyframes: [...r.keyframes, { t, cmd: { direction: 'stop' } }] },
+            };
+        });
+        setAnimPlaying(prev => {
+            if (prev[cameraId]) cancelPlayback = true;
+            return prev;
+        });
+        if (cancelPlayback) handleAnimStopPlayback(cameraId);
         handlePTZStop(cameraId);
     };
+
+    // Keep handler refs current so the keydown listener always calls the latest version.
+    ptzMoveRef.current = handlePTZMoveWithRecording;
+    ptzStopRef.current = handlePTZStopWithRecording;
 
     const handleStoreScene = async (sceneId) => {
         setSceneLoading({ type: 'store', id: sceneId });
@@ -1234,6 +1247,13 @@ function App() {
     }, [cameras]);
 
     const ptzKeysHeld = React.useRef(new Set()); // Track held arrow keys for smooth PTZ
+
+    // Refs that always point at the latest recording/move handlers. The keydown
+    // useEffect below is registered with a narrow deps array so it doesn't re-bind
+    // every time keyframes are appended; we route through these refs so arrow keys
+    // pressed mid-recording reach the current handler with current state.
+    const ptzMoveRef = React.useRef();
+    const ptzStopRef = React.useRef();
     const [gamepadTransStyle, setGamepadTransStyle] = React.useState('mix'); // Tracked for gamepad cycling
     const [gamepadME, setGamepadME] = React.useState(0); // Current M/E for gamepad
 
@@ -1491,7 +1511,7 @@ function App() {
                     // Track held key — only send move if this is a new press
                     if (!ptzKeysHeld.current.has(e.key)) {
                         ptzKeysHeld.current.add(e.key);
-                        handlePTZMoveWithRecording(selectedCamera, { direction, speed: 5 });
+                        ptzMoveRef.current?.(selectedCamera, { direction, speed: 5 });
                     }
                 }
             }
@@ -1502,7 +1522,7 @@ function App() {
                 ptzKeysHeld.current.delete(e.key);
                 // Only send stop if no other arrow keys are held
                 if (ptzKeysHeld.current.size === 0 && selectedCamera) {
-                    handlePTZStopWithRecording(selectedCamera);
+                    ptzStopRef.current?.(selectedCamera);
                 }
             }
         };
@@ -2354,19 +2374,33 @@ function App() {
                                                     onMove={(moveData) => handlePTZMoveWithRecording(cam.id, moveData)}
                                                     onStop={() => handlePTZStopWithRecording(cam.id)}
                                                     speedMultiplier={ptzSpeed}
+                                                    zoomSpeed={zoomSpeed}
                                                 />
                                                 <div className="ptz-speed-control">
                                                     <label>Speed</label>
                                                     <input
                                                         type="range"
-                                                        min="0.25"
+                                                        min="0.2"
                                                         max="2"
-                                                        step="0.25"
+                                                        step="0.1"
                                                         value={ptzSpeed}
                                                         onChange={(e) => handlePtzSpeedChange(parseFloat(e.target.value))}
                                                         className="ptz-speed-slider"
                                                     />
-                                                    <span className="ptz-speed-value">{ptzSpeed}x</span>
+                                                    <span className="ptz-speed-value">{ptzSpeed.toFixed(1)}x</span>
+                                                </div>
+                                                <div className="ptz-speed-control">
+                                                    <label>Zoom</label>
+                                                    <input
+                                                        type="range"
+                                                        min="1"
+                                                        max="7"
+                                                        step="1"
+                                                        value={zoomSpeed}
+                                                        onChange={(e) => handleZoomSpeedChange(parseInt(e.target.value, 10))}
+                                                        className="ptz-speed-slider"
+                                                    />
+                                                    <span className="ptz-speed-value">{zoomSpeed}</span>
                                                 </div>
                                             </div>
                                             <PTZPresets

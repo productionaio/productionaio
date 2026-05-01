@@ -1,10 +1,11 @@
 // Zoom buttons with window-level mouseup to guarantee stop fires
-function ZoomButtons({ onMove, onStop }) {
+function ZoomButtons({ onMove, onStop, zoomSpeed }) {
     const zoomingRef = React.useRef(false);
+    const speed = Math.max(1, Math.min(7, zoomSpeed || 4));
 
     const startZoom = (direction) => {
         zoomingRef.current = true;
-        if (onMove) onMove({ direction });
+        if (onMove) onMove({ direction, speed });
 
         const handleUp = () => {
             if (zoomingRef.current) {
@@ -38,7 +39,7 @@ function ZoomButtons({ onMove, onStop }) {
     );
 }
 
-function PTZJoystick({ cameraId, onMove, onStop, speedMultiplier }) {
+function PTZJoystick({ cameraId, onMove, onStop, speedMultiplier, zoomSpeed }) {
     const speedScale = speedMultiplier || 1.0;
     const [isActive, setIsActive] = React.useState(false);
     const [position, setPosition] = React.useState({ x: 0, y: 0 });
@@ -223,7 +224,7 @@ function PTZJoystick({ cameraId, onMove, onStop, speedMultiplier }) {
                     }}
                 />
             </div>
-            <ZoomButtons onMove={onMove} onStop={onStop} />
+            <ZoomButtons onMove={onMove} onStop={onStop} zoomSpeed={zoomSpeed} />
         </div>
     );
 }
