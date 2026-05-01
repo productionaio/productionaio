@@ -866,6 +866,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 
 .ptz-joystick {
   position: relative;
+  isolation: isolate;
   width: 140px;
   height: 140px;
   border-radius: 999px;
@@ -875,7 +876,16 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   user-select: none;
 }
 
-.joystick-center-line { position: absolute; background: rgba(255,255,255,0.04); z-index: 1; }
+/* joystick-background contains the crosshair lines; giving it position+z-index
+   creates a stacking context that keeps the lines (z-index:1) scoped BELOW
+   the joystick-handle (z-index:3) which lives as a sibling at a higher level. */
+.joystick-background {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.joystick-center-line { position: absolute; background: rgba(255,255,255,0.04); }
 .joystick-center-line.vertical { left: 50%; top: 0; width: 1px; height: 100%; transform: translateX(-50%); }
 .joystick-center-line.horizontal { top: 50%; left: 0; width: 100%; height: 1px; transform: translateY(-50%); }
 
@@ -885,7 +895,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   left: 50%;
   width: 26px;
   height: 26px;
-  z-index: 2;
+  z-index: 3;
   background: var(--water);
   border-radius: 999px;
   box-shadow: 0 0 12px rgba(0, 170, 255, 0.35), 0 2px 8px rgba(0,0,0,0.4);
