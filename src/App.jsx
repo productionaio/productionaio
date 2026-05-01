@@ -2280,6 +2280,7 @@ function App() {
                                 decklink={connectedChurch?.decklink}
                                 ndi={null}
                                 ptzCameras={cameras}
+                                isRemote={!!connectedChurch?._relay}
                             />
 
                             {/* ATEM Card */}

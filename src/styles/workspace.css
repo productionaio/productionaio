@@ -298,6 +298,41 @@
 .video-tile.pgm .video-tile-tally { background: var(--program); color: #fff; }
 .video-tile.pvw .video-tile-tally { background: var(--preview); color: #fff; }
 .video-tile-lost { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: repeating-linear-gradient(45deg, #0a0d12 0 4px, #11141a 4px 8px); font-family: var(--mono-v1); font-size: 11px; letter-spacing: 0.16em; color: var(--lost); }
+
+/* Embedded VideoPlayer inside V1 video tiles — strip its own chrome and fill the tile */
+.video-tile .video-player,
+.video-strip-tile .video-player,
+.video-single-stage .video-player {
+    position: absolute; inset: 0;
+    background: transparent; border: 0; border-radius: 0;
+    width: 100%; height: 100%;
+}
+.video-tile .video-container,
+.video-strip-tile .video-container,
+.video-single-stage .video-container {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    background: transparent;
+}
+.video-tile .video-element,
+.video-strip-tile .video-element,
+.video-single-stage .video-element {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+}
+.video-tile .video-label,
+.video-tile .video-status,
+.video-strip-tile .video-label,
+.video-strip-tile .video-status,
+.video-single-stage .video-label,
+.video-single-stage .video-status { display: none; }
+.video-tile .video-placeholder,
+.video-strip-tile .video-placeholder,
+.video-single-stage .video-placeholder {
+    position: absolute; inset: 0;
+    background: transparent;
+}
 .video-single { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .video-single-stage { flex: 1; min-height: 0; background: #060810; position: relative; overflow: hidden; }
 .video-single-strip { display: flex; gap: 4px; padding: 6px; background: #0a0c10; border-top: 1px solid var(--line); overflow-x: auto; }

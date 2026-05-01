@@ -424,7 +424,7 @@ function V1ATEMCard({ atemId, atemState, sourceLabels, onCommand, atemConnected 
 // ────────────────────────────────────────────────────────────────────────────
 const SCENE_PRESETS = ['scene-wide', 'scene-pulpit', 'scene-choir', 'scene-prop', 'scene-media', 'scene-black'];
 
-function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCameras }) {
+function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCameras, isRemote }) {
     const [source, setSource] = React.useState('decklink');
     const [mode, setMode] = React.useState('grid');
     const [focused, setFocused] = React.useState(0);
@@ -433,7 +433,20 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
     const program = me.program;
     const preview = me.preview;
 
-    // Build feed list per source
+    // go2rtc stream-ID mapping. Mirrors py_backend/modules/video_capture.py::_stream_id_for_input
+    // for DeckLink, and the cam_id used by py_backend/main.py via add_stream(cam_id, rtsp_url) for PTZ.
+    //   DeckLink:  multiview → 'decklink-multiview'
+    //              program   → 'decklink-program'
+    //              camera_iso (default) → `decklink-iso-{index}`
+    //   PTZ RTSP:  go2rtc source ID = camera.id (e.g. 'camera_1'); only present when cam.rtsp_url is set.
+    const decklinkStreamId = (inp) => {
+        if (inp?.type === 'multiview') return 'decklink-multiview';
+        if (inp?.type === 'program') return 'decklink-program';
+        return `decklink-iso-${inp?.index ?? 0}`;
+    };
+
+    // Build feed list per source. A `streamId` on a feed means we'll render a real
+    // VideoPlayer; absence falls back to the CSS scene placeholder.
     let feeds = [];
     if (source === 'decklink') {
         const inputs = decklink?.enabled ? (decklink.inputs || []).filter(i => i.active !== false) : [];
@@ -442,19 +455,28 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
             label: inp.label || `SDI ${inp.index + 1}`,
             input: i + 1, // map decklink slot to ATEM input number
             scene: SCENE_PRESETS[i % SCENE_PRESETS.length],
+            streamId: decklinkStreamId(inp),
+            streamUrl: `decklink://${inp.type || 'camera_iso'}`,
         }));
     } else if (source === 'ndi') {
         feeds = [];
     } else if (source === 'ptz') {
-        feeds = ptzCameras.map((c, i) => ({
-            key: `ptz-${c.id}`,
-            label: c.id.toUpperCase(),
-            input: i + 1,
-            scene: SCENE_PRESETS[i % SCENE_PRESETS.length],
-        }));
+        feeds = (ptzCameras || []).map((c, i) => {
+            const rtsp = (c.rtsp_url || '').trim();
+            return {
+                key: `ptz-${c.id}`,
+                label: c.id.toUpperCase(),
+                input: i + 1,
+                scene: SCENE_PRESETS[i % SCENE_PRESETS.length],
+                // go2rtc registers each camera under cam.id; missing rtsp_url ⇒ no live feed.
+                streamId: rtsp ? c.id : null,
+                streamUrl: rtsp || null,
+            };
+        });
     }
 
-    // Always pad to at least 4 tiles in grid mode for layout balance
+    // Always pad to at least 4 tiles in grid mode for layout balance.
+    // Demo placeholders only kick in when DeckLink is disabled entirely.
     const gridTiles = source === 'decklink' && feeds.length === 0
         ? [
             { key: 'demo-1', label: 'WIDE', input: 1, scene: 'scene-wide' },
@@ -494,10 +516,20 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
                 }}
                 title={feed.label}
             >
-                <div className={`feed-scene ${feed.scene}`}>
+                {/* Scene placeholder always present — shows behind / before the live feed lights up */}
+                <div className={`feed-scene ${feed.scene || 'scene-black'}`}>
                     <span className="feed-info">{feed.label}</span>
                     {!isStrip && <span className="feed-tc">{tc}</span>}
                 </div>
+                {feed.streamId && (
+                    <VideoPlayer
+                        key={feed.streamId}
+                        streamUrl={feed.streamUrl || `go2rtc://${feed.streamId}`}
+                        cameraId={feed.streamId}
+                        label={feed.label}
+                        isRemote={isRemote}
+                    />
+                )}
                 {!isStrip && (
                     <>
                         <div className="video-tile-meta">
@@ -554,19 +586,32 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
                 </div>
             </div>
             <div className="video-stage">
-                {mode === 'grid' && (
+                {source === 'ndi' && feeds.length === 0 ? (
+                    <div className="v1-empty">
+                        <strong>No NDI sources configured</strong>
+                        <span>Add NDI streams in Settings to see them here.</span>
+                    </div>
+                ) : mode === 'grid' ? (
                     <div className="video-grid">
                         {gridTiles.map(t => renderTile(t, false))}
                     </div>
-                )}
-                {mode === 'focus' && (
+                ) : (
                     <div className="video-single">
                         <div className="video-single-stage">
                             {focusedFeed && (
-                                <div className={`feed-scene ${focusedFeed.scene}`}>
+                                <div className={`feed-scene ${focusedFeed.scene || 'scene-black'}`}>
                                     <span className="feed-info">{focusedFeed.label}</span>
                                     <span className="feed-tc">{tc}</span>
                                 </div>
+                            )}
+                            {focusedFeed?.streamId && (
+                                <VideoPlayer
+                                    key={focusedFeed.streamId}
+                                    streamUrl={focusedFeed.streamUrl || `go2rtc://${focusedFeed.streamId}`}
+                                    cameraId={focusedFeed.streamId}
+                                    label={focusedFeed.label}
+                                    isRemote={isRemote}
+                                />
                             )}
                         </div>
                         <div className="video-single-strip">
