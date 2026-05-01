@@ -229,6 +229,10 @@
 .preset-anim-name { flex: 1; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .preset-anim-dur { display: inline-flex; align-items: center; gap: 3px; font-size: 9px; letter-spacing: 0.04em; color: var(--fg-dim); }
 .preset-anim-icon { font-size: 11px; line-height: 0; }
+.anim-mode-pick { display: inline-flex; gap: 1px; background: transparent; padding: 0; }
+.anim-mode-pick button { width: 20px; height: 20px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: 2px; color: var(--fg-dim); font-family: var(--mono-v1); font-size: 11px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.anim-mode-pick button:hover { color: var(--fg); background: var(--card-3); }
+.anim-mode-pick button.active { color: #8aaaff; background: var(--active-bg); border-color: #2a4276; }
 
 /* Mixer Card — center bottom (column 2, row 2). Tighter strip metrics so 16
  * strips remain legible inside the 280px row; horizontal scroll is the
@@ -261,8 +265,13 @@
 .strip-db { font-family: var(--mono-v1); font-size: 8px; color: var(--fg-dim); text-align: center; margin-top: 1px; }
 .strip.master { background: var(--card-2); border-left: 1px solid var(--line-strong); border-right: none; margin-left: 4px; padding: 0 5px; }
 
-/* ATEM Card */
-.atem-card { grid-column: 2; grid-row: 2; }
+/* ATEM Card — right column, full height. Gains the vertical room previously
+ * held by the mixer; that headroom is what fits the FADE TIME row. */
+.atem-card { grid-column: 3; grid-row: 1 / 3; }
+.atem-fade-row { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.atem-fade-row .fade-readout { font-family: var(--mono-v1); font-size: 10px; color: var(--fg-muted); min-width: 78px; text-align: right; letter-spacing: 0.04em; }
+.atem-fade-row input[type="range"] { flex: 1; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: var(--card-3); outline: none; }
+.atem-fade-row input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--fg); border: 2px solid var(--card); cursor: pointer; }
 .atem-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow: hidden; }
 .atem-section { display: flex; flex-direction: column; gap: 6px; }
 .atem-section-label { font-family: var(--mono-v1); font-size: 9.5px; letter-spacing: 0.12em; color: var(--fg-muted); margin-bottom: 2px; }

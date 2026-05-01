@@ -2260,6 +2260,7 @@ function App() {
                                     onAnimStopRecording={handleAnimStopRecording}
                                     onAnimPlay={handleAnimPlay}
                                     onAnimStopPlayback={handleAnimStopPlayback}
+                                    onAnimSetLoopMode={handleAnimSetLoopMode}
                                 />
                             ) : (
                                 <div className="v1-card ptz-card">
@@ -2313,6 +2314,8 @@ function App() {
                                     mixerConnected={mixerConnected}
                                     meterLevels={aiMeterLevels}
                                     onCommand={handleMixerCommand}
+                                    mixerIp={connectedChurch?.mixer_ip}
+                                    mixerModel={connectedChurch?.mixer_model}
                                 />
                             ) : (
                                 <div className="v1-card mixer-card">

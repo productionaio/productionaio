@@ -148,10 +148,21 @@ function V1PTZCard({
     onPTZRecallPreset, onPTZStorePreset,
     animationPresets, animRecording, animPlaying,
     onAnimStartRecording, onAnimStopRecording,
-    onAnimPlay, onAnimStopPlayback,
+    onAnimPlay, onAnimStopPlayback, onAnimSetLoopMode,
 }) {
     const [tab, setTab] = React.useState('still'); // 'still' | 'anim'
     const [focusActive, setFocusActive] = React.useState(null); // 'near' | 'far' | null
+    // Slot index that was just right-clicked; toggled on for 600ms so the
+    // .recording border-pulse class lights up briefly. Without this the
+    // store action is silent and feels broken.
+    const [recordingFlash, setRecordingFlash] = React.useState(null);
+    const flashTimerRef = React.useRef(null);
+    React.useEffect(() => () => { if (flashTimerRef.current) clearTimeout(flashTimerRef.current); }, []);
+    const triggerStoreFlash = (slot) => {
+        setRecordingFlash(slot);
+        if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = setTimeout(() => setRecordingFlash(null), 600);
+    };
 
     const cam = cameras.find(c => c.id === selectedCamera) || cameras[0];
     const camStatus = cam ? deviceStatus.cameras?.[cam.id]?.status : null;
@@ -282,12 +293,18 @@ function V1PTZCard({
                         {presetSlots.map((n) => {
                             const label = presetLabels[n];
                             const isActive = lastRecalled === n;
+                            const isFlashing = recordingFlash === n;
                             return (
                                 <button
                                     key={n}
-                                    className={`preset-btn${label ? ' saved' : ''}${isActive ? ' active' : ''}`}
+                                    className={`preset-btn${label ? ' saved' : ''}${isActive ? ' active' : ''}${isFlashing ? ' recording' : ''}`}
                                     onClick={() => cam && onPTZRecallPreset(cam.id, n)}
-                                    onContextMenu={(e) => { e.preventDefault(); cam && onPTZStorePreset(cam.id, n); }}
+                                    onContextMenu={(e) => {
+                                        e.preventDefault();
+                                        if (!cam) return;
+                                        onPTZStorePreset(cam.id, n);
+                                        triggerStoreFlash(n);
+                                    }}
                                     title={label ? `${label} (right-click to overwrite)` : `Empty (right-click to store)`}
                                     type="button"
                                 >
@@ -327,6 +344,27 @@ function V1PTZCard({
                                     <span className="preset-anim-n">{slot}</span>
                                     <span className="preset-anim-name">{name}</span>
                                     <span className="preset-anim-dur">{dur}</span>
+                                    {preset && onAnimSetLoopMode && (
+                                        <div className="anim-mode-pick" onClick={(e) => e.stopPropagation()}>
+                                            {[
+                                                { key: 'none',   glyph: '▶', label: 'Once' },
+                                                { key: 'loop',   glyph: '↺', label: 'Loop' },
+                                                { key: 'bounce', glyph: '↔', label: 'Bounce' },
+                                            ].map(({ key, glyph, label: lbl }) => (
+                                                <button
+                                                    key={key}
+                                                    className={(preset.loopMode || 'none') === key ? 'active' : ''}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        if (!cam) return;
+                                                        onAnimSetLoopMode(slot, key, cam.id);
+                                                    }}
+                                                    title={lbl}
+                                                    type="button"
+                                                >{glyph}</button>
+                                            ))}
+                                        </div>
+                                    )}
                                     <span className="preset-anim-icon">{isRec ? '●' : isPlay ? '■' : preset ? '▶' : ''}</span>
                                 </div>
                             );
@@ -347,10 +385,15 @@ function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemCo
     const preview = me.preview;
     const ftbActive = !!me.ftb;
     const [trans, setTrans] = React.useState('mix');
+    // Transition duration in frames at 29.97fps. Backend
+    // SET_TRANSITION_DURATION isn't wired yet; UI sends the command anyway so
+    // it lights up when the handler lands. Default 30f ≈ 1.0s.
+    const [fadeFrames, setFadeFrames] = React.useState(30);
 
     const sourceLabelFor = (n) => sourceLabels[n] || `IN ${n}`;
     const inputs = [1, 2, 3, 4, 5, 6, 7, 8];
     const subtitle = atemIp ? `ME1 · ${atemIp}` : 'ME1';
+    const fadeSeconds = (fadeFrames / 29.97).toFixed(1);
 
     return (
         <div className="v1-card atem-card">
@@ -412,6 +455,19 @@ function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemCo
                             >{t.toUpperCase()}</button>
                         ))}
                     </div>
+                </div>
+                <div className="atem-fade-row">
+                    <span className="v1-label" style={{ marginRight: 4 }}>FADE TIME</span>
+                    <input
+                        type="range" min="1" max="250" step="1"
+                        value={fadeFrames}
+                        onChange={(e) => {
+                            const frames = parseInt(e.target.value, 10);
+                            setFadeFrames(frames);
+                            onCommand({ command: 'SET_TRANSITION_DURATION', me: 0, duration: frames });
+                        }}
+                    />
+                    <span className="fade-readout">{fadeFrames}f · {fadeSeconds}s</span>
                 </div>
                 <div className="atem-action-row">
                     <button className="atem-btn cut" onClick={() => onCommand({ command: 'cut', me: 0 })} type="button">CUT</button>
@@ -569,12 +625,24 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
 
     const focusedFeed = feeds.find(f => f.input === focused) || feeds[0] || gridTiles[0];
 
+    // The video card has no single device IP (it muxes capture devices, NDI,
+    // and PTZ RTSP). Show the active source + feed count so the head still
+    // carries the same kind of "what's plugged in" signal the other cards do.
+    const headSubtitle = source === 'capture'
+        ? `CAPTURE · ${captureDevices.length}`
+        : source === 'ptz'
+            ? `PTZ · ${(ptzCameras || []).filter(c => (c.rtsp_url || '').trim()).length}`
+            : 'NDI';
+
     return (
         <div className="v1-card video-card">
             <div className="v1-card-head">
                 <div className="v1-card-title">
                     <span className="v1-conn-dot" />
                     <span>VIDEO</span>
+                </div>
+                <div className="v1-card-actions">
+                    <span className="v1-label-dim">{headSubtitle}</span>
                 </div>
             </div>
             <div className="video-tabs">
@@ -661,7 +729,7 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
 // ────────────────────────────────────────────────────────────────────────────
 // V1MixerCard
 // ────────────────────────────────────────────────────────────────────────────
-function V1MixerCard({ mixerState, mixerConnected, meterLevels, onCommand }) {
+function V1MixerCard({ mixerState, mixerConnected, meterLevels, onCommand, mixerIp, mixerModel }) {
     const [page, setPage] = React.useState('inputs1'); // inputs1 | inputs2 | fx | mixes | dca
 
     const channels = mixerState?.channels || {};
@@ -787,8 +855,12 @@ function V1MixerCard({ mixerState, mixerConnected, meterLevels, onCommand }) {
             <div key={isMaster ? 'master' : s.key} className={`strip${isMaster ? ' master' : ''}`}>
                 <div className="strip-num">{isMaster ? 'LR' : s.num}</div>
                 <div className="strip-fader-zone">
+                    {/* meter-fill is a dark mask anchored to the TOP — height
+                     * is the unlit portion, so as level rises the mask shrinks
+                     * and reveals the gradient on the .meter container from
+                     * bottom→top. See workspace.css `.meter` / `.meter-fill`. */}
                     <div className="meter">
-                        <div className="meter-fill" style={{ height: `${meterH}%` }} />
+                        <div className="meter-fill" style={{ height: `${100 - meterH}%` }} />
                     </div>
                     <div className="fader-track">
                         <div
@@ -798,7 +870,7 @@ function V1MixerCard({ mixerState, mixerConnected, meterLevels, onCommand }) {
                         />
                     </div>
                     <div className="meter">
-                        <div className="meter-fill" style={{ height: `${meterH2}%` }} />
+                        <div className="meter-fill" style={{ height: `${100 - meterH2}%` }} />
                     </div>
                 </div>
                 <div className="strip-foot">
@@ -828,7 +900,9 @@ function V1MixerCard({ mixerState, mixerConnected, meterLevels, onCommand }) {
                 <div className="v1-card-title">
                     <span className={`v1-conn-dot${mixerConnected ? '' : ' lost'}`} />
                     <span>MIXER</span>
-                    <span className="v1-label-dim" style={{ marginLeft: 6 }}>X32</span>
+                    <span className="v1-label-dim" style={{ marginLeft: 6 }}>
+                        {mixerModel || 'X32'}{mixerIp ? ` · ${mixerIp}` : ''}
+                    </span>
                 </div>
             </div>
             <div className="mixer-toolbar">
