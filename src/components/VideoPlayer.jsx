@@ -161,7 +161,14 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort, isRemote }) {
                         data: { src: srcId, offer: pc.localDescription.sdp, quality: 'medium' }
                     });
                     if (!resp || resp.status === 'error') {
-                        throw new Error(resp?.message || 'VIDEO_OFFER failed');
+                        const msg = resp?.message || 'VIDEO_OFFER failed';
+                        // Bridge returns "WebRTC signaling failed: HTTP Error 500" for unregistered streams.
+                        if (/\b(404|500|502|503|504)\b/.test(msg) || /no stream/i.test(msg)) {
+                            const e = new Error('Signal lost');
+                            e.signalLost = true;
+                            throw e;
+                        }
+                        throw new Error(msg);
                     }
                     answerSdp = resp.answer;
                     if (!answerSdp) {
@@ -176,6 +183,14 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort, isRemote }) {
                         body: pc.localDescription.sdp
                     });
                     if (!resp.ok) {
+                        // 4xx/5xx from go2rtc almost always means the stream isn't registered
+                        // (or the source isn't producing data yet). Surface "SIGNAL LOST"
+                        // immediately instead of grinding through 8 retries.
+                        if (resp.status >= 400) {
+                            const e = new Error('Signal lost');
+                            e.signalLost = true;
+                            throw e;
+                        }
                         throw new Error(`go2rtc signaling failed: ${resp.status}`);
                     }
                     answerSdp = await resp.text();
@@ -188,6 +203,14 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort, isRemote }) {
 
             } catch (err) {
                 if (!mountedRef.current) return;
+                // Stream isn't registered with go2rtc — don't hammer it with retries,
+                // surface the state immediately and let the user click to retry.
+                if (err && err.signalLost) {
+                    setError('Stream not registered — click to retry');
+                    setConnectionStatus('signal_lost');
+                    setIsConnected(false);
+                    return;
+                }
                 // Only log the first failure and when backoff resets, not every retry
                 if (retryCountRef.current === 0) {
                     console.warn(`WebRTC [${label || srcId}]: ${err.message} — will retry with backoff`);
@@ -268,21 +291,35 @@ function VideoPlayer({ streamUrl, label, cameraId, go2rtcPort, isRemote }) {
                     muted
                 />
                 {!isConnected && (
-                    <div className="video-placeholder" onClick={connectionStatus === 'gave_up' ? () => {
-                        retryCountRef.current = 0;
-                        setError(null);
-                        setConnectionStatus('connecting');
-                        // Re-trigger the effect by toggling a state
-                        const srcId = cameraId || streamUrl;
-                        if (streamUrl.startsWith('rtsp://') || streamUrl.startsWith('rtmp://')) {
-                            connectWebRTCRef.current?.(srcId);
-                        } else if (!streamUrl.startsWith('http://') && !streamUrl.startsWith('https://')) {
-                            connectWebRTCRef.current?.(streamUrl);
+                    <div
+                        className="video-placeholder"
+                        onClick={
+                            (connectionStatus === 'gave_up' || connectionStatus === 'signal_lost')
+                                ? () => {
+                                    retryCountRef.current = 0;
+                                    setError(null);
+                                    setConnectionStatus('connecting');
+                                    // Re-trigger the effect by toggling a state
+                                    const srcId = cameraId || streamUrl;
+                                    if (streamUrl.startsWith('rtsp://') || streamUrl.startsWith('rtmp://')) {
+                                        connectWebRTCRef.current?.(srcId);
+                                    } else if (!streamUrl.startsWith('http://') && !streamUrl.startsWith('https://')) {
+                                        connectWebRTCRef.current?.(streamUrl);
+                                    }
+                                }
+                                : undefined
                         }
-                    } : undefined} style={connectionStatus === 'gave_up' ? { cursor: 'pointer' } : undefined}>
+                        style={(connectionStatus === 'gave_up' || connectionStatus === 'signal_lost') ? { cursor: 'pointer' } : undefined}
+                    >
                         <div className="placeholder-content">
                             <div className="placeholder-icon">
-                                {connectionStatus === 'connecting' ? 'CONNECTING' : connectionStatus === 'gave_up' ? 'OFFLINE' : 'NO VIDEO'}
+                                {connectionStatus === 'connecting'
+                                    ? 'CONNECTING'
+                                    : connectionStatus === 'signal_lost'
+                                        ? 'SIGNAL LOST'
+                                        : connectionStatus === 'gave_up'
+                                            ? 'OFFLINE'
+                                            : 'NO VIDEO'}
                             </div>
                             {error && <div className="placeholder-error">{error}</div>}
                         </div>

@@ -77,7 +77,13 @@ def list_capture_devices() -> List[Dict[str, Any]]:
     """Detect all available capture devices across all backends.
 
     Returns a list of dicts:
-        { "name": str, "backend": str, "path": str, "index": int }
+        { "name": str, "backend": str, "path": str, "index": int,
+          "device_index": int, "kind": "decklink"|"webcam", "subtitle": str }
+
+    `index` is a unique sequential ID across backends — used as the suffix
+    in the go2rtc `capture_{index}` stream ID. `device_index` preserves the
+    original per-backend index needed to address the device with ffmpeg
+    (e.g. AVFoundation `-i "1:none"`).
     """
     devices = []
     system = platform.system()
@@ -87,11 +93,50 @@ def list_capture_devices() -> List[Dict[str, Any]]:
         devices.extend(_list_avfoundation_devices())
     elif system == 'Windows':
         devices.extend(_list_dshow_devices())
+    # Native DeckLink demuxer (only when ffmpeg has --enable-decklink); on
+    # macOS DeckLinks already show up under AVFoundation, so this is a no-op
+    # there in most builds.
     devices.extend(_list_decklink_devices())
-    # Re-index so each device has a unique sequential index
-    for i, dev in enumerate(devices):
+
+    # De-duplicate (a DeckLink can appear in both AVF and the decklink demuxer).
+    seen = set()
+    unique = []
+    for dev in devices:
+        sig = (dev.get('backend'), dev.get('name'), dev.get('path'))
+        if sig in seen:
+            continue
+        seen.add(sig)
+        unique.append(dev)
+
+    # Re-index so each device has a unique sequential index. Preserve the
+    # original per-backend index as `device_index` for ffmpeg addressing.
+    for i, dev in enumerate(unique):
+        dev['device_index'] = dev.get('index', i)
         dev['index'] = i
-    return devices
+        dev['kind'] = _classify_device_kind(dev)
+        dev['subtitle'] = _device_subtitle(dev)
+    return unique
+
+
+def _classify_device_kind(dev: Dict[str, Any]) -> str:
+    """Categorize a device for the UI: 'decklink' | 'ndi' | 'webcam'."""
+    name = (dev.get('name') or '').lower()
+    backend = dev.get('backend')
+    if backend == 'decklink' or 'decklink' in name or 'blackmagic' in name or 'intensity' in name:
+        return 'decklink'
+    return 'webcam'
+
+
+def _device_subtitle(dev: Dict[str, Any]) -> str:
+    """Short human-readable origin tag for a tile (USB / SDI / HDMI / V4L2)."""
+    name = (dev.get('name') or '').lower()
+    if 'decklink' in name or 'blackmagic' in name:
+        return 'SDI'
+    if 'hdmi' in name or 'gostream' in name or 'capture' in name:
+        return 'HDMI'
+    if dev.get('backend') == 'v4l2':
+        return 'V4L2'
+    return 'USB'
 
 
 # Cache AVFoundation device list (expensive to query)
@@ -540,3 +585,51 @@ def get_status() -> Dict[str, Any]:
 
 # Legacy exports
 list_decklink_devices = _list_decklink_devices
+
+
+# ────────────────────── Generic Device → go2rtc Streams ──────────────────────
+#
+# Beyond the user-configured "decklink inputs" flow above, register every
+# capture device the OS exposes (UVC webcams, GoStream HDMI dongles, DeckLinks)
+# as `capture_{index}` so the renderer can show any video source without
+# hard-coded device wiring.
+
+CAPTURE_STREAM_PREFIX = 'capture_'
+
+
+def _build_ffmpeg_for_device(device: Dict[str, Any], framerate=30) -> Optional[str]:
+    """Build a go2rtc `exec:` source for an auto-discovered device."""
+    backend = device.get('backend')
+    if not backend:
+        return None
+    # Use the original per-backend index/path so ffmpeg can address it.
+    dev_index = device.get('device_index', device.get('index', 0))
+    dev_path = device.get('path') or str(dev_index)
+    return _build_ffmpeg_cmd(backend, dev_path, dev_index, framerate)
+
+
+def register_devices_as_streams(devices: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """Queue every discovered capture device as a `capture_{index}` go2rtc stream.
+
+    Returns the device list with a `streamId` field added for each entry.
+    Caller is responsible for invoking `ensure_streams_registered()` after
+    if go2rtc was already running and needs a config reload.
+    """
+    if devices is None:
+        devices = list_capture_devices()
+
+    if not _find_ffmpeg():
+        # No ffmpeg → can't build any exec sources. Still annotate streamIds
+        # so the UI can show the device list (placeholders only).
+        for dev in devices:
+            dev['streamId'] = f"{CAPTURE_STREAM_PREFIX}{dev['index']}"
+        return devices
+
+    for dev in devices:
+        stream_id = f"{CAPTURE_STREAM_PREFIX}{dev['index']}"
+        dev['streamId'] = stream_id
+        cmd = _build_ffmpeg_for_device(dev)
+        if cmd:
+            add_stream(stream_id, cmd)
+
+    return devices

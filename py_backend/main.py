@@ -118,7 +118,7 @@ try:
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status, get_atem_labels, set_atem_notify_fn
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.stream_server import start_stream_server, stop_stream_server, add_stream, ensure_streams_registered, is_running as stream_server_running
-    from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices
+    from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices, register_devices_as_streams
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
     from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
     from modules.x32_client import connect_x32, disconnect_x32, set_fader as x32_set_fader, set_mute as x32_set_mute, get_state as x32_get_state, get_status as x32_get_status, set_broadcast_callback as x32_set_broadcast_callback
@@ -786,6 +786,10 @@ def dispatch_command(cmd_type, data):
             from modules.video_capture import refresh_capture_devices
             refresh_capture_devices()
             devices = list_capture_devices()
+            # Auto-register each device as a generic `capture_{N}` go2rtc
+            # stream so the UI can subscribe without per-device config.
+            devices = register_devices_as_streams(devices)
+            ensure_streams_registered()
             response["devices"] = devices
             response["message"] = f"Found {len(devices)} capture device(s)"
         except Exception as e:

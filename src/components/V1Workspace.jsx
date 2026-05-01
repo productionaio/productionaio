@@ -425,38 +425,62 @@ function V1ATEMCard({ atemId, atemState, sourceLabels, onCommand, atemConnected 
 const SCENE_PRESETS = ['scene-wide', 'scene-pulpit', 'scene-choir', 'scene-prop', 'scene-media', 'scene-black'];
 
 function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCameras, isRemote }) {
-    const [source, setSource] = React.useState('decklink');
+    const [source, setSource] = React.useState('capture');
     const [mode, setMode] = React.useState('grid');
     const [focused, setFocused] = React.useState(0);
+    const [captureDevices, setCaptureDevices] = React.useState([]);
+    const [captureLoading, setCaptureLoading] = React.useState(false);
+    const [captureError, setCaptureError] = React.useState(null);
 
     const me = atemState?.mes?.['0'] || {};
     const program = me.program;
     const preview = me.preview;
 
-    // go2rtc stream-ID mapping. Mirrors py_backend/modules/video_capture.py::_stream_id_for_input
-    // for DeckLink, and the cam_id used by py_backend/main.py via add_stream(cam_id, rtsp_url) for PTZ.
-    //   DeckLink:  multiview → 'decklink-multiview'
-    //              program   → 'decklink-program'
-    //              camera_iso (default) → `decklink-iso-{index}`
-    //   PTZ RTSP:  go2rtc source ID = camera.id (e.g. 'camera_1'); only present when cam.rtsp_url is set.
-    const decklinkStreamId = (inp) => {
-        if (inp?.type === 'multiview') return 'decklink-multiview';
-        if (inp?.type === 'program') return 'decklink-program';
-        return `decklink-iso-${inp?.index ?? 0}`;
-    };
+    // Fetch the list of available capture devices from the backend. Each
+    // device is auto-registered as `capture_{index}` in go2rtc so we can
+    // subscribe immediately without per-device config.
+    const refreshCaptureDevices = React.useCallback(async () => {
+        if (isRemote) {
+            // Remote operators don't enumerate the bridge host's hardware here;
+            // they rely on the bridge's reported capture list (future work).
+            setCaptureDevices([]);
+            return;
+        }
+        setCaptureLoading(true);
+        setCaptureError(null);
+        try {
+            const { ipcRenderer } = require('electron');
+            const resp = await ipcRenderer.invoke('send-command', { type: 'LIST_CAPTURE_DEVICES', data: {} });
+            if (resp && resp.status === 'ok' && Array.isArray(resp.devices)) {
+                setCaptureDevices(resp.devices);
+            } else {
+                setCaptureDevices([]);
+                setCaptureError(resp?.message || 'Failed to list capture devices');
+            }
+        } catch (err) {
+            setCaptureDevices([]);
+            setCaptureError(err?.message || String(err));
+        } finally {
+            setCaptureLoading(false);
+        }
+    }, [isRemote]);
+
+    React.useEffect(() => {
+        if (source === 'capture') refreshCaptureDevices();
+    }, [source, refreshCaptureDevices]);
 
     // Build feed list per source. A `streamId` on a feed means we'll render a real
     // VideoPlayer; absence falls back to the CSS scene placeholder.
     let feeds = [];
-    if (source === 'decklink') {
-        const inputs = decklink?.enabled ? (decklink.inputs || []).filter(i => i.active !== false) : [];
-        feeds = inputs.map((inp, i) => ({
-            key: `dl-${inp.index}`,
-            label: inp.label || `SDI ${inp.index + 1}`,
-            input: i + 1, // map decklink slot to ATEM input number
+    if (source === 'capture') {
+        feeds = captureDevices.map((dev, i) => ({
+            key: `cap-${dev.index}`,
+            label: dev.name || `Capture ${dev.index}`,
+            subtitle: dev.subtitle || '',
+            input: i + 1, // map capture slot to ATEM input number
             scene: SCENE_PRESETS[i % SCENE_PRESETS.length],
-            streamId: decklinkStreamId(inp),
-            streamUrl: `decklink://${inp.type || 'camera_iso'}`,
+            streamId: dev.streamId || `capture_${dev.index}`,
+            streamUrl: `go2rtc://${dev.streamId || `capture_${dev.index}`}`,
         }));
     } else if (source === 'ndi') {
         feeds = [];
@@ -475,16 +499,8 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
         });
     }
 
-    // Always pad to at least 4 tiles in grid mode for layout balance.
-    // Demo placeholders only kick in when DeckLink is disabled entirely.
-    const gridTiles = source === 'decklink' && feeds.length === 0
-        ? [
-            { key: 'demo-1', label: 'WIDE', input: 1, scene: 'scene-wide' },
-            { key: 'demo-2', label: 'PULPIT', input: 2, scene: 'scene-pulpit' },
-            { key: 'demo-3', label: 'CHOIR', input: 3, scene: 'scene-choir' },
-            { key: 'demo-4', label: 'MEDIA', input: 4, scene: 'scene-media' },
-          ]
-        : feeds.slice(0, 4);
+    // In grid mode, slice to the first 4 tiles; otherwise show all detected.
+    const gridTiles = feeds.slice(0, 4);
 
     const tcText = () => {
         const d = new Date();
@@ -556,12 +572,12 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
             <div className="video-tabs">
                 <div className="video-tab-group">
                     <button
-                        className={`video-tab${source === 'decklink' ? ' active' : ''}`}
-                        onClick={() => setSource('decklink')}
+                        className={`video-tab${source === 'capture' ? ' active' : ''}`}
+                        onClick={() => setSource('capture')}
                         type="button"
                     >
-                        <span className={`v1-tdot${decklink?.enabled ? '' : ' lost'}`} />
-                        DECKLINK
+                        <span className={`v1-tdot${captureDevices.length > 0 ? '' : ' lost'}`} />
+                        CAPTURE
                     </button>
                     <button
                         className={`video-tab${source === 'ndi' ? ' active' : ''}`}
@@ -581,12 +597,22 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
                     </button>
                 </div>
                 <div className="video-mode">
+                    {source === 'capture' && (
+                        <button onClick={refreshCaptureDevices} disabled={captureLoading} title="Re-scan capture devices">
+                            {captureLoading ? '…' : '↻'}
+                        </button>
+                    )}
                     <button className={mode === 'grid' ? 'active' : ''} onClick={() => setMode('grid')}>GRID</button>
                     <button className={mode === 'focus' ? 'active' : ''} onClick={() => setMode('focus')}>FOCUS</button>
                 </div>
             </div>
             <div className="video-stage">
-                {source === 'ndi' && feeds.length === 0 ? (
+                {source === 'capture' && feeds.length === 0 ? (
+                    <div className="v1-empty">
+                        <strong>{captureLoading ? 'Scanning for capture devices…' : 'No capture devices found'}</strong>
+                        <span>{captureError || 'Plug in a USB webcam, HDMI capture, or DeckLink and click ↻ to re-scan.'}</span>
+                    </div>
+                ) : source === 'ndi' && feeds.length === 0 ? (
                     <div className="v1-empty">
                         <strong>No NDI sources configured</strong>
                         <span>Add NDI streams in Settings to see them here.</span>
