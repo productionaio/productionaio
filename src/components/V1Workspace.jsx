@@ -1,0 +1,982 @@
+// Production AIO — v1.0 Workspace
+// 4-card control surface: PTZ, Video, ATEM, Mixer
+
+// ────────────────────────────────────────────────────────────────────────────
+// V1Joystick — visual joystick that emits the same move commands as PTZJoystick.
+// Pure pan/tilt; zoom is controlled separately via slider in this design.
+// ────────────────────────────────────────────────────────────────────────────
+function V1Joystick({ onMove, onStop, speedMultiplier }) {
+    const speedScale = speedMultiplier || 1.0;
+    const [active, setActive] = React.useState(false);
+    const [pos, setPos] = React.useState({ x: 0, y: 0 });
+    const containerRef = React.useRef(null);
+    const lastCmdRef = React.useRef(null);
+    const movingRef = React.useRef(false);
+    const stopTimerRef = React.useRef(null);
+
+    const sendStop = () => {
+        if (movingRef.current) {
+            movingRef.current = false;
+            lastCmdRef.current = null;
+            if (onStop) onStop();
+        }
+    };
+
+    const updatePos = (clientX, clientY) => {
+        const el = containerRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        let x = (clientX - cx) / (rect.width / 2);
+        let y = (clientY - cy) / (rect.height / 2);
+        const d = Math.sqrt(x * x + y * y);
+        if (d > 1) { x = x / d; y = y / d; }
+        setPos({ x, y });
+
+        const threshold = 0.15;
+        let panDir = null, tiltDir = null, panSpeed = 0, tiltSpeed = 0;
+        if (Math.abs(x) > threshold) {
+            panDir = x > 0 ? 'right' : 'left';
+            panSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(x) * 24 * speedScale)));
+        }
+        if (Math.abs(-y) > threshold) {
+            // Screen y grows downward; flip so up = +
+            tiltDir = -y > 0 ? 'up' : 'down';
+            tiltSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(y) * 24 * speedScale)));
+        }
+
+        if (panDir || tiltDir) {
+            const key = `${panDir || ''}_${tiltDir || ''}_${panSpeed}_${tiltSpeed}`;
+            if (lastCmdRef.current !== key) {
+                lastCmdRef.current = key;
+                movingRef.current = true;
+                const moveData = {};
+                if (panDir && tiltDir) {
+                    moveData.direction = 'pantilt';
+                    moveData.pan_direction = panDir;
+                    moveData.tilt_direction = tiltDir;
+                    moveData.pan_speed = panSpeed;
+                    moveData.tilt_speed = tiltSpeed;
+                } else if (panDir) {
+                    moveData.direction = panDir;
+                    moveData.pan_speed = panSpeed;
+                } else if (tiltDir) {
+                    moveData.direction = tiltDir;
+                    moveData.tilt_speed = tiltSpeed;
+                }
+                if (onMove) onMove(moveData);
+            }
+        } else {
+            lastCmdRef.current = null;
+        }
+    };
+
+    const startDrag = (clientX, clientY) => {
+        setActive(true);
+        if (stopTimerRef.current) { clearTimeout(stopTimerRef.current); stopTimerRef.current = null; }
+        updatePos(clientX, clientY);
+    };
+
+    const endDrag = () => {
+        setActive(false);
+        setPos({ x: 0, y: 0 });
+        lastCmdRef.current = null;
+        if (stopTimerRef.current) clearTimeout(stopTimerRef.current);
+        stopTimerRef.current = setTimeout(() => { sendStop(); stopTimerRef.current = null; }, 50);
+    };
+
+    React.useEffect(() => {
+        if (!active) return;
+        const onMouseMove = (e) => updatePos(e.clientX, e.clientY);
+        const onMouseUp = () => endDrag();
+        const onTouchMove = (e) => {
+            e.preventDefault();
+            if (e.touches.length > 0) updatePos(e.touches[0].clientX, e.touches[0].clientY);
+        };
+        const onTouchEnd = () => endDrag();
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
+        window.addEventListener('touchmove', onTouchMove, { passive: false });
+        window.addEventListener('touchend', onTouchEnd);
+        return () => {
+            window.removeEventListener('mousemove', onMouseMove);
+            window.removeEventListener('mouseup', onMouseUp);
+            window.removeEventListener('touchmove', onTouchMove);
+            window.removeEventListener('touchend', onTouchEnd);
+        };
+    }, [active]);
+
+    React.useEffect(() => () => {
+        if (stopTimerRef.current) clearTimeout(stopTimerRef.current);
+    }, []);
+
+    const knobX = pos.x * 40;
+    const knobY = pos.y * 40;
+
+    return (
+        <div className="joystick-zone">
+            <div
+                ref={containerRef}
+                className="joystick"
+                onMouseDown={(e) => startDrag(e.clientX, e.clientY)}
+                onTouchStart={(e) => {
+                    e.preventDefault();
+                    if (e.touches.length > 0) startDrag(e.touches[0].clientX, e.touches[0].clientY);
+                }}
+            >
+                <div className="joystick-ring" />
+                <div
+                    className={`joystick-knob${active ? ' active' : ''}`}
+                    style={{ transform: `translate(${knobX}px, ${knobY}px)` }}
+                />
+            </div>
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// V1PTZCard
+// ────────────────────────────────────────────────────────────────────────────
+function V1PTZCard({
+    cameras, selectedCamera, setSelectedCamera, deviceStatus, devicePings,
+    ptzSpeed, onPtzSpeedChange,
+    zoomSpeed, onZoomSpeedChange,
+    onPTZMove, onPTZStop,
+    onSendCommand,
+    presetLabels, lastRecalledPreset,
+    onPTZRecallPreset, onPTZStorePreset,
+    animationPresets, animRecording, animPlaying,
+    onAnimStartRecording, onAnimStopRecording,
+    onAnimPlay, onAnimStopPlayback,
+}) {
+    const [tab, setTab] = React.useState('still'); // 'still' | 'anim'
+    const [focusActive, setFocusActive] = React.useState(null); // 'near' | 'far' | null
+
+    const cam = cameras.find(c => c.id === selectedCamera) || cameras[0];
+    const camStatus = cam ? deviceStatus.cameras?.[cam.id]?.status : null;
+    const camDotClass = camStatus === 'connected' ? '' : (camStatus === 'reconnecting' || camStatus === 'connecting') ? 'warn' : 'lost';
+    const camIp = cam?.ip || '';
+
+    const sendFocus = (dir) => {
+        if (!cam) return;
+        if (dir === 'auto') {
+            onSendCommand('PTZ_FOCUS', { camera_id: cam.id, mode: 'auto' });
+            setFocusActive(null);
+            return;
+        }
+        const next = focusActive === dir ? null : dir;
+        setFocusActive(next);
+        if (next) {
+            onSendCommand('PTZ_FOCUS', { camera_id: cam.id, direction: dir });
+        } else {
+            onSendCommand('PTZ_FOCUS', { camera_id: cam.id, direction: 'stop' });
+        }
+    };
+
+    const presetSlots = Array.from({ length: 10 }, (_, i) => i + 1);
+    const camAnimPresets = (cam && animationPresets[cam.id]) || {};
+    const recState = (cam && animRecording[cam.id]) || null;
+    const playState = (cam && animPlaying[cam.id]) || null;
+    const lastRecalled = cam ? lastRecalledPreset[cam.id] : null;
+
+    return (
+        <div className="v1-card ptz-card">
+            <div className="v1-card-head">
+                <div className="v1-card-title">
+                    <span className={`v1-conn-dot${camDotClass ? ' ' + camDotClass : ''}`} />
+                    <span>PTZ</span>
+                    {cam && (
+                        <span className="v1-label-dim" style={{ marginLeft: 6 }}>
+                            {cam.id.toUpperCase()}{camIp ? ` · ${camIp}` : ''}
+                        </span>
+                    )}
+                </div>
+            </div>
+
+            {cameras.length > 1 && (
+                <div className="cam-pills">
+                    {cameras.slice(0, 4).map((c) => {
+                        const s = deviceStatus.cameras?.[c.id]?.status;
+                        const dotCls = s === 'connected' ? '' : (s === 'reconnecting' || s === 'connecting') ? 'warn' : 'lost';
+                        const ping = devicePings[c.id];
+                        const tip = ping?.reachable ? `${c.id} · ${ping.latency_ms}ms` : c.id;
+                        return (
+                            <button
+                                key={c.id}
+                                className={`cam-pill${selectedCamera === c.id ? ' active' : ''}`}
+                                onClick={() => setSelectedCamera(c.id)}
+                                title={tip}
+                                type="button"
+                            >
+                                <span className={`v1-tdot${dotCls ? ' ' + dotCls : ''}`} />
+                                <span>{c.id.toUpperCase()}</span>
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
+
+            <V1Joystick
+                onMove={(d) => cam && onPTZMove(cam.id, d)}
+                onStop={() => cam && onPTZStop(cam.id)}
+                speedMultiplier={ptzSpeed}
+            />
+
+            <div className="slider-row">
+                <div className="slider-head">
+                    <span className="v1-label">Zoom Speed</span>
+                    <span className="slider-val">{zoomSpeed}</span>
+                </div>
+                <input
+                    type="range" min="1" max="7" step="1"
+                    value={zoomSpeed}
+                    onChange={(e) => onZoomSpeedChange(parseInt(e.target.value, 10))}
+                    className="v1-slider"
+                />
+            </div>
+            <div className="slider-row">
+                <div className="slider-head">
+                    <span className="v1-label">Pan/Tilt Speed</span>
+                    <span className="slider-val">{ptzSpeed.toFixed(1)}x</span>
+                </div>
+                <input
+                    type="range" min="0.2" max="2" step="0.1"
+                    value={ptzSpeed}
+                    onChange={(e) => onPtzSpeedChange(parseFloat(e.target.value))}
+                    className="v1-slider"
+                />
+            </div>
+
+            <div className="focus-row">
+                <button
+                    className={`focus-btn${focusActive === 'near' ? ' active' : ''}`}
+                    onMouseDown={() => sendFocus('near')}
+                    onMouseUp={() => focusActive === 'near' && sendFocus('near')}
+                    type="button"
+                >FOCUS NEAR</button>
+                <button
+                    className="focus-btn"
+                    onClick={() => sendFocus('auto')}
+                    type="button"
+                >AUTO</button>
+                <button
+                    className={`focus-btn${focusActive === 'far' ? ' active' : ''}`}
+                    onMouseDown={() => sendFocus('far')}
+                    onMouseUp={() => focusActive === 'far' && sendFocus('far')}
+                    type="button"
+                >FOCUS FAR</button>
+            </div>
+
+            <div className="preset-area">
+                <div className="preset-head">
+                    <span className="v1-label">Presets</span>
+                    <div className="preset-tabs">
+                        <button className={`preset-tab${tab === 'still' ? ' active' : ''}`} onClick={() => setTab('still')}>STILL</button>
+                        <button className={`preset-tab${tab === 'anim' ? ' active' : ''}`} onClick={() => setTab('anim')}>ANIM</button>
+                    </div>
+                </div>
+
+                {tab === 'still' && (
+                    <div className="preset-grid">
+                        {presetSlots.map((n) => {
+                            const label = presetLabels[n];
+                            const isActive = lastRecalled === n;
+                            return (
+                                <button
+                                    key={n}
+                                    className={`preset-btn${label ? ' saved' : ''}${isActive ? ' active' : ''}`}
+                                    onClick={() => cam && onPTZRecallPreset(cam.id, n)}
+                                    onContextMenu={(e) => { e.preventDefault(); cam && onPTZStorePreset(cam.id, n); }}
+                                    title={label ? `${label} (right-click to overwrite)` : `Empty (right-click to store)`}
+                                    type="button"
+                                >
+                                    <span className="preset-btn-n">{n}</span>
+                                    {label && <span className="preset-btn-name">{label}</span>}
+                                </button>
+                            );
+                        })}
+                    </div>
+                )}
+
+                {tab === 'anim' && (
+                    <div className="preset-anim-list">
+                        {[1, 2, 3, 4, 5, 6].map((slot) => {
+                            const preset = camAnimPresets[slot];
+                            const isRec = recState && recState.slot === slot;
+                            const isPlay = playState && playState.slot === slot;
+                            const dur = preset?.duration ? `${(preset.duration / 1000).toFixed(1)}s` : '--';
+                            const name = preset?.label || (isRec ? 'Recording…' : 'Empty');
+                            return (
+                                <div
+                                    key={slot}
+                                    className={`preset-anim-row${isPlay ? ' active' : ''}${isRec ? ' recording' : ''}${!preset && !isRec ? ' empty' : ''}`}
+                                    onClick={() => {
+                                        if (isRec) { onAnimStopRecording(cam.id); return; }
+                                        if (isPlay) { onAnimStopPlayback(cam.id); return; }
+                                        if (preset && cam) onAnimPlay(slot, cam.id);
+                                    }}
+                                    onContextMenu={(e) => {
+                                        e.preventDefault();
+                                        if (!cam) return;
+                                        if (isRec) onAnimStopRecording(cam.id);
+                                        else if (!playState) onAnimStartRecording(slot, cam.id);
+                                    }}
+                                    title={preset ? 'Click to play · right-click to re-record' : 'Right-click to record'}
+                                >
+                                    <span className="preset-anim-n">{slot}</span>
+                                    <span className="preset-anim-name">{name}</span>
+                                    <span className="preset-anim-dur">{dur}</span>
+                                    <span className="preset-anim-icon">{isRec ? '●' : isPlay ? '■' : preset ? '▶' : ''}</span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// V1ATEMCard
+// ────────────────────────────────────────────────────────────────────────────
+function V1ATEMCard({ atemId, atemState, sourceLabels, onCommand, atemConnected }) {
+    const me = atemState?.mes?.['0'] || {};
+    const program = me.program;
+    const preview = me.preview;
+    const ftbActive = !!me.ftb;
+    const [trans, setTrans] = React.useState('mix');
+
+    const sourceLabelFor = (n) => sourceLabels[n] || `IN ${n}`;
+    const inputs = [1, 2, 3, 4, 5, 6, 7, 8];
+
+    return (
+        <div className="v1-card atem-card">
+            <div className="v1-card-head">
+                <div className="v1-card-title">
+                    <span className={`v1-conn-dot${atemConnected ? '' : ' lost'}`} />
+                    <span>ATEM</span>
+                    <span className="v1-label-dim" style={{ marginLeft: 6 }}>{atemId?.toUpperCase()}</span>
+                </div>
+            </div>
+            <div className="atem-body">
+                <div className="atem-section">
+                    <div className="atem-section-label">PROGRAM</div>
+                    <div className="input-row">
+                        {inputs.map((n) => (
+                            <button
+                                key={n}
+                                className={`input-btn${program === n ? ' pgm' : ''}`}
+                                onClick={() => onCommand({ command: 'program', input: n, me: 0 })}
+                                type="button"
+                            >
+                                <span className="input-btn-num">{n}</span>
+                                <span className="input-btn-label">{sourceLabelFor(n)}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                <div className="atem-section">
+                    <div className="atem-section-label">PREVIEW</div>
+                    <div className="input-row">
+                        {inputs.map((n) => (
+                            <button
+                                key={n}
+                                className={`input-btn${preview === n ? ' pvw' : ''}`}
+                                onClick={() => onCommand({ command: 'preview', input: n, me: 0 })}
+                                type="button"
+                            >
+                                <span className="input-btn-num">{n}</span>
+                                <span className="input-btn-label">{sourceLabelFor(n)}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                <div className="transition-row">
+                    <span className="v1-label" style={{ marginRight: 4 }}>TRANS</span>
+                    <div className="atem-trans-pick">
+                        {['mix', 'dip', 'wipe'].map((t) => (
+                            <button
+                                key={t}
+                                className={trans === t ? 'active' : ''}
+                                onClick={() => setTrans(t)}
+                                type="button"
+                            >{t.toUpperCase()}</button>
+                        ))}
+                    </div>
+                    <div style={{ flex: 1 }} />
+                    <button className="atem-btn cut" onClick={() => onCommand({ command: 'cut', me: 0 })} type="button">CUT</button>
+                    <button className="atem-btn" onClick={() => onCommand({ command: 'auto', me: 0, style: trans })} type="button">AUTO</button>
+                    <button
+                        className={`atem-btn ftb${ftbActive ? ' active' : ''}`}
+                        onClick={() => onCommand({ command: 'ftb', me: 0 })}
+                        type="button"
+                    >FTB</button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// V1VideoCard
+// ────────────────────────────────────────────────────────────────────────────
+const SCENE_PRESETS = ['scene-wide', 'scene-pulpit', 'scene-choir', 'scene-prop', 'scene-media', 'scene-black'];
+
+function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCameras, isRemote }) {
+    const [source, setSource] = React.useState('decklink');
+    const [mode, setMode] = React.useState('grid');
+    const [focused, setFocused] = React.useState(0);
+
+    const me = atemState?.mes?.['0'] || {};
+    const program = me.program;
+    const preview = me.preview;
+
+    // go2rtc stream-ID mapping. Mirrors py_backend/modules/video_capture.py::_stream_id_for_input
+    // for DeckLink, and the cam_id used by py_backend/main.py via add_stream(cam_id, rtsp_url) for PTZ.
+    //   DeckLink:  multiview → 'decklink-multiview'
+    //              program   → 'decklink-program'
+    //              camera_iso (default) → `decklink-iso-{index}`
+    //   PTZ RTSP:  go2rtc source ID = camera.id (e.g. 'camera_1'); only present when cam.rtsp_url is set.
+    const decklinkStreamId = (inp) => {
+        if (inp?.type === 'multiview') return 'decklink-multiview';
+        if (inp?.type === 'program') return 'decklink-program';
+        return `decklink-iso-${inp?.index ?? 0}`;
+    };
+
+    // Build feed list per source. A `streamId` on a feed means we'll render a real
+    // VideoPlayer; absence falls back to the CSS scene placeholder.
+    let feeds = [];
+    if (source === 'decklink') {
+        const inputs = decklink?.enabled ? (decklink.inputs || []).filter(i => i.active !== false) : [];
+        feeds = inputs.map((inp, i) => ({
+            key: `dl-${inp.index}`,
+            label: inp.label || `SDI ${inp.index + 1}`,
+            input: i + 1, // map decklink slot to ATEM input number
+            scene: SCENE_PRESETS[i % SCENE_PRESETS.length],
+            streamId: decklinkStreamId(inp),
+            streamUrl: `decklink://${inp.type || 'camera_iso'}`,
+        }));
+    } else if (source === 'ndi') {
+        feeds = [];
+    } else if (source === 'ptz') {
+        feeds = (ptzCameras || []).map((c, i) => {
+            const rtsp = (c.rtsp_url || '').trim();
+            return {
+                key: `ptz-${c.id}`,
+                label: c.id.toUpperCase(),
+                input: i + 1,
+                scene: SCENE_PRESETS[i % SCENE_PRESETS.length],
+                // go2rtc registers each camera under cam.id; missing rtsp_url ⇒ no live feed.
+                streamId: rtsp ? c.id : null,
+                streamUrl: rtsp || null,
+            };
+        });
+    }
+
+    // Always pad to at least 4 tiles in grid mode for layout balance.
+    // Demo placeholders only kick in when DeckLink is disabled entirely.
+    const gridTiles = source === 'decklink' && feeds.length === 0
+        ? [
+            { key: 'demo-1', label: 'WIDE', input: 1, scene: 'scene-wide' },
+            { key: 'demo-2', label: 'PULPIT', input: 2, scene: 'scene-pulpit' },
+            { key: 'demo-3', label: 'CHOIR', input: 3, scene: 'scene-choir' },
+            { key: 'demo-4', label: 'MEDIA', input: 4, scene: 'scene-media' },
+          ]
+        : feeds.slice(0, 4);
+
+    const tcText = () => {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    };
+    const [tc, setTc] = React.useState(tcText());
+    React.useEffect(() => {
+        const t = setInterval(() => setTc(tcText()), 1000);
+        return () => clearInterval(t);
+    }, []);
+
+    const renderTile = (feed, isStrip) => {
+        if (!feed) return null;
+        const tally = program === feed.input ? 'pgm' : preview === feed.input ? 'pvw' : '';
+        const cls = isStrip
+            ? `video-strip-tile${tally ? ' ' + tally : ''}${focused === feed.input ? ' active' : ''}`
+            : `video-tile${tally ? ' ' + tally : ''}`;
+        return (
+            <div
+                key={feed.key}
+                className={cls}
+                onClick={() => {
+                    if (mode === 'grid') {
+                        onCommand({ command: 'preview', input: feed.input, me: 0 });
+                    } else {
+                        setFocused(feed.input);
+                    }
+                }}
+                title={feed.label}
+            >
+                {/* Scene placeholder always present — shows behind / before the live feed lights up */}
+                <div className={`feed-scene ${feed.scene || 'scene-black'}`}>
+                    <span className="feed-info">{feed.label}</span>
+                    {!isStrip && <span className="feed-tc">{tc}</span>}
+                </div>
+                {feed.streamId && (
+                    <VideoPlayer
+                        key={feed.streamId}
+                        streamUrl={feed.streamUrl || `go2rtc://${feed.streamId}`}
+                        cameraId={feed.streamId}
+                        label={feed.label}
+                        isRemote={isRemote}
+                    />
+                )}
+                {!isStrip && (
+                    <>
+                        <div className="video-tile-meta">
+                            <span>{feed.label}</span>
+                        </div>
+                        {tally && <div className="video-tile-tally">{tally === 'pgm' ? 'PGM' : 'PVW'}</div>}
+                    </>
+                )}
+                {isStrip && <span className="video-strip-label">{feed.label}</span>}
+            </div>
+        );
+    };
+
+    const focusedFeed = feeds.find(f => f.input === focused) || feeds[0] || gridTiles[0];
+
+    return (
+        <div className="v1-card video-card">
+            <div className="v1-card-head">
+                <div className="v1-card-title">
+                    <span className="v1-conn-dot" />
+                    <span>VIDEO</span>
+                </div>
+            </div>
+            <div className="video-tabs">
+                <div className="video-tab-group">
+                    <button
+                        className={`video-tab${source === 'decklink' ? ' active' : ''}`}
+                        onClick={() => setSource('decklink')}
+                        type="button"
+                    >
+                        <span className={`v1-tdot${decklink?.enabled ? '' : ' lost'}`} />
+                        DECKLINK
+                    </button>
+                    <button
+                        className={`video-tab${source === 'ndi' ? ' active' : ''}`}
+                        onClick={() => setSource('ndi')}
+                        type="button"
+                    >
+                        <span className="v1-tdot lost" />
+                        NDI
+                    </button>
+                    <button
+                        className={`video-tab${source === 'ptz' ? ' active' : ''}`}
+                        onClick={() => setSource('ptz')}
+                        type="button"
+                    >
+                        <span className={`v1-tdot${ptzCameras.length > 0 ? '' : ' lost'}`} />
+                        PTZ RTSP
+                    </button>
+                </div>
+                <div className="video-mode">
+                    <button className={mode === 'grid' ? 'active' : ''} onClick={() => setMode('grid')}>GRID</button>
+                    <button className={mode === 'focus' ? 'active' : ''} onClick={() => setMode('focus')}>FOCUS</button>
+                </div>
+            </div>
+            <div className="video-stage">
+                {source === 'ndi' && feeds.length === 0 ? (
+                    <div className="v1-empty">
+                        <strong>No NDI sources configured</strong>
+                        <span>Add NDI streams in Settings to see them here.</span>
+                    </div>
+                ) : mode === 'grid' ? (
+                    <div className="video-grid">
+                        {gridTiles.map(t => renderTile(t, false))}
+                    </div>
+                ) : (
+                    <div className="video-single">
+                        <div className="video-single-stage">
+                            {focusedFeed && (
+                                <div className={`feed-scene ${focusedFeed.scene || 'scene-black'}`}>
+                                    <span className="feed-info">{focusedFeed.label}</span>
+                                    <span className="feed-tc">{tc}</span>
+                                </div>
+                            )}
+                            {focusedFeed?.streamId && (
+                                <VideoPlayer
+                                    key={focusedFeed.streamId}
+                                    streamUrl={focusedFeed.streamUrl || `go2rtc://${focusedFeed.streamId}`}
+                                    cameraId={focusedFeed.streamId}
+                                    label={focusedFeed.label}
+                                    isRemote={isRemote}
+                                />
+                            )}
+                        </div>
+                        <div className="video-single-strip">
+                            {(feeds.length ? feeds : gridTiles).map(t => renderTile(t, true))}
+                        </div>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// V1MixerCard
+// ────────────────────────────────────────────────────────────────────────────
+function V1MixerCard({ mixerState, mixerConnected, meterLevels, onCommand }) {
+    const [page, setPage] = React.useState('inputs1'); // inputs1 | inputs2 | fx | mixes | dca
+
+    const channels = mixerState?.channels || {};
+    const buses = mixerState?.buses || {};
+    const dcas = mixerState?.dcas || {};
+    const main = mixerState?.main || { fader: 0, mute: false, name: 'LR' };
+
+    // Local meter wobble for visual interest when no real meters arriving
+    const [tick, setTick] = React.useState(0);
+    React.useEffect(() => {
+        const t = setInterval(() => setTick(v => v + 1), 120);
+        return () => clearInterval(t);
+    }, []);
+
+    const wobble = (level, idx) => {
+        const base = Math.max(0, Math.min(1, level || 0));
+        if (base < 0.02) return 0;
+        // Pseudorandom oscillation
+        const phase = (tick * 0.7 + idx * 1.3) % 6.283;
+        const noise = 0.85 + 0.15 * Math.sin(phase) * Math.cos(phase * 1.7 + idx);
+        return Math.max(0, Math.min(1, base * 0.92 * noise));
+    };
+
+    let strips = []; // [{ key, label, num, fader, mute, target, index, meterKey }]
+    if (page === 'inputs1') {
+        for (let i = 1; i <= 16; i++) {
+            const ch = channels[i] || channels[String(i)];
+            strips.push({
+                key: `ch${i}`, num: i,
+                label: ch?.name || `Ch ${i}`,
+                fader: ch?.fader || 0, mute: !!ch?.mute,
+                target: 'ch', index: i,
+                meterKey: `ch${i}`,
+            });
+        }
+    } else if (page === 'inputs2') {
+        for (let i = 17; i <= 32; i++) {
+            const ch = channels[i] || channels[String(i)];
+            strips.push({
+                key: `ch${i}`, num: i,
+                label: ch?.name || `Ch ${i}`,
+                fader: ch?.fader || 0, mute: !!ch?.mute,
+                target: 'ch', index: i,
+                meterKey: `ch${i}`,
+            });
+        }
+    } else if (page === 'fx') {
+        // FX returns commonly land on 29-32 in X32 setups
+        for (let i = 29; i <= 32; i++) {
+            const ch = channels[i] || channels[String(i)];
+            strips.push({
+                key: `fx${i}`, num: i,
+                label: ch?.name || `FX ${i - 28}`,
+                fader: ch?.fader || 0, mute: !!ch?.mute,
+                target: 'ch', index: i,
+                meterKey: `ch${i}`,
+            });
+        }
+    } else if (page === 'mixes') {
+        for (let i = 1; i <= 16; i++) {
+            const b = buses[i] || buses[String(i)];
+            strips.push({
+                key: `bus${i}`, num: i,
+                label: b?.name || `Mix ${i}`,
+                fader: b?.fader || 0, mute: !!b?.mute,
+                target: 'bus', index: i,
+                meterKey: null,
+            });
+        }
+    } else if (page === 'dca') {
+        for (let i = 1; i <= 8; i++) {
+            const d = dcas[i] || dcas[String(i)];
+            strips.push({
+                key: `dca${i}`, num: i,
+                label: d?.name || `DCA ${i}`,
+                fader: d?.fader || 0, mute: !!d?.mute,
+                target: 'dca', index: i,
+                meterKey: null,
+            });
+        }
+    }
+
+    const faderToDb = (f) => {
+        if (f <= 0) return '-∞';
+        const db = (Math.log(f) / Math.log(10)) * 20;
+        return db >= 0 ? `+${db.toFixed(1)}` : db.toFixed(1);
+    };
+
+    const startFaderDrag = (e, target, index, currentFader) => {
+        e.preventDefault();
+        const startY = e.clientY;
+        const startVal = currentFader || 0;
+        const trackEl = e.currentTarget.parentElement;
+        const trackHeight = trackEl ? trackEl.getBoundingClientRect().height : 200;
+        const usable = Math.max(40, trackHeight - 18);
+
+        const onMove = (ev) => {
+            const dy = ev.clientY - startY;
+            // Drag down = lower (subtract from value); drag up = higher
+            const delta = -dy / usable;
+            const newVal = Math.max(0, Math.min(1, startVal + delta));
+            if (target === 'main') {
+                onCommand({ command: 'fader', target: 'main', value: newVal });
+            } else {
+                onCommand({ command: 'fader', target, index, value: newVal });
+            }
+        };
+        const onUp = () => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+    };
+
+    const renderStrip = (s, idx, isMaster = false) => {
+        const fader = isMaster ? (main.fader || 0) : s.fader;
+        const meterLevel = s.meterKey ? (meterLevels?.[s.meterKey] || 0) : fader;
+        const meterH = wobble(meterLevel, idx) * 100;
+        const meterH2 = wobble(meterLevel * 0.92, idx + 7) * 100;
+        const capTop = (1 - fader) * 88; // leave headroom for the cap
+        return (
+            <div key={isMaster ? 'master' : s.key} className={`strip${isMaster ? ' master' : ''}`}>
+                <div className="strip-num">{isMaster ? 'LR' : s.num}</div>
+                <div className="strip-fader-zone">
+                    <div className="meter">
+                        <div className="meter-fill" style={{ height: `${meterH}%` }} />
+                    </div>
+                    <div className="fader-track">
+                        <div
+                            className="fader-cap"
+                            style={{ top: `${capTop}%` }}
+                            onMouseDown={(e) => startFaderDrag(e, isMaster ? 'main' : s.target, isMaster ? null : s.index, fader)}
+                        />
+                    </div>
+                    <div className="meter">
+                        <div className="meter-fill" style={{ height: `${meterH2}%` }} />
+                    </div>
+                </div>
+                <div className="strip-foot">
+                    <button
+                        className={`mute-btn${(isMaster ? main.mute : s.mute) ? ' muted' : ''}`}
+                        onClick={() => {
+                            if (isMaster) {
+                                onCommand({ command: 'mute', target: 'main', muted: !main.mute });
+                            } else {
+                                onCommand({ command: 'mute', target: s.target, index: s.index, muted: !s.mute });
+                            }
+                        }}
+                        type="button"
+                    >MUTE</button>
+                    <div className="strip-name" title={isMaster ? 'Main' : s.label}>
+                        {isMaster ? 'Main' : s.label}
+                    </div>
+                    <div className="strip-db">{faderToDb(fader)}</div>
+                </div>
+            </div>
+        );
+    };
+
+    return (
+        <div className="v1-card mixer-card">
+            <div className="v1-card-head">
+                <div className="v1-card-title">
+                    <span className={`v1-conn-dot${mixerConnected ? '' : ' lost'}`} />
+                    <span>MIXER</span>
+                    <span className="v1-label-dim" style={{ marginLeft: 6 }}>X32</span>
+                </div>
+            </div>
+            <div className="mixer-toolbar">
+                <div className="mixer-pages">
+                    <button className={`mixer-page-tab${page === 'inputs1' ? ' active' : ''}`} onClick={() => setPage('inputs1')}>IN 1-16</button>
+                    <button className={`mixer-page-tab${page === 'inputs2' ? ' active' : ''}`} onClick={() => setPage('inputs2')}>IN 17-32</button>
+                    <button className={`mixer-page-tab${page === 'fx' ? ' active' : ''}`} onClick={() => setPage('fx')}>FX</button>
+                    <button className={`mixer-page-tab${page === 'mixes' ? ' active' : ''}`} onClick={() => setPage('mixes')}>MIXES</button>
+                    <button className={`mixer-page-tab${page === 'dca' ? ' active' : ''}`} onClick={() => setPage('dca')}>DCA</button>
+                </div>
+            </div>
+            <div className="mixer-strips">
+                {strips.map((s, i) => renderStrip(s, i))}
+                {renderStrip({}, strips.length, true)}
+            </div>
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// V1Shell — titlebar, toolbar, statusbar around the workspace grid
+// ────────────────────────────────────────────────────────────────────────────
+function V1Shell({
+    projectName, connectionMode, MODE,
+    relayLatency,
+    deviceStatus, devicePings,
+    bridgeStatus, mixerConnected, go2rtcRunning,
+    cameras, atemConnected, hasMixer, hasGo2rtc,
+    connectedOperators, isRelay, joinCode,
+    onSettings, onSave, onDisconnect, onHandoff,
+    handoffActive, saveFlash,
+    appVersion,
+    children,
+}) {
+    const operators = connectedOperators?.length || 0;
+    const titleSuffix = projectName ? ` — ${projectName}` : '';
+
+    // Aggregate device statuses for status bar
+    const atemEntries = Object.entries(deviceStatus.atem || {});
+    const camEntries = Object.entries(deviceStatus.cameras || {});
+    const camLost = camEntries.filter(([, v]) => v.status !== 'connected').length;
+
+    const relayStatus = isRelay
+        ? 'ok'
+        : bridgeStatus?.relay?.connected
+        ? 'ok'
+        : 'warn';
+
+    return (
+        <div className="v1-shell">
+            <div className="v1-titlebar">
+                <div className="v1-traffic" style={{ visibility: 'hidden' }}>
+                    <span /><span /><span />
+                </div>
+                <div className="v1-title">Production AIO — Workspace{titleSuffix}</div>
+                <div style={{ width: 33, visibility: 'hidden' }} />
+            </div>
+            <div className="v1-toolbar">
+                <div className="v1-brand-row">
+                    <div className="v1-brand-mark">
+                        <span /><span /><span /><span />
+                    </div>
+                    <span className="v1-brand-name">PRODUCTION AIO</span>
+                    {projectName && (
+                        <span className="v1-project-pill">
+                            <span className="v1-tdot" />
+                            <span>{projectName}</span>
+                        </span>
+                    )}
+                </div>
+                <div className="v1-brand-row">
+                    {operators > 0 && (
+                        <span className="v1-project-pill" title={connectedOperators.map(o => o.name).join(', ')}>
+                            <span className="v1-tdot" />
+                            <span>{operators} OP{operators === 1 ? '' : 'S'}</span>
+                        </span>
+                    )}
+                    {!isRelay && joinCode && (
+                        <span className="v1-project-pill" title="Operator join code">
+                            <span className="v1-tdot" />
+                            <span>{joinCode}</span>
+                        </span>
+                    )}
+                    {!isRelay && operators > 0 && onHandoff && (
+                        <button
+                            className={`v1-icon-btn${handoffActive ? ' active' : ''}`}
+                            onClick={onHandoff}
+                            title={handoffActive ? 'Resume local control' : 'Hand off to remote operator'}
+                            type="button"
+                        >
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                                <circle cx="12" cy="7" r="4" />
+                            </svg>
+                        </button>
+                    )}
+                    {onSave && !isRelay && (
+                        <button
+                            className={`v1-icon-btn${saveFlash ? ' active' : ''}`}
+                            onClick={onSave}
+                            title="Save project"
+                            type="button"
+                        >
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" />
+                                <polyline points="17 21 17 13 7 13 7 21" />
+                                <polyline points="7 3 7 8 15 8" />
+                            </svg>
+                        </button>
+                    )}
+                    {onSettings && (
+                        <button className="v1-icon-btn" onClick={onSettings} title="Settings" type="button">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <circle cx="12" cy="12" r="3" />
+                                <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
+                            </svg>
+                        </button>
+                    )}
+                    {onDisconnect && (
+                        <button className="v1-icon-btn" onClick={onDisconnect} title="Disconnect" type="button">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4" />
+                                <polyline points="16 17 21 12 16 7" />
+                                <line x1="21" y1="12" x2="9" y2="12" />
+                            </svg>
+                        </button>
+                    )}
+                </div>
+            </div>
+
+            {children}
+
+            <div className="v1-statusbar">
+                <div className="status-group">
+                    <div className={`status-item${relayStatus === 'ok' ? '' : relayStatus === 'warn' ? ' warn' : ' lost'}`}>
+                        <span className="dot" />
+                        <span>RELAY {relayStatus === 'ok' ? 'OK' : 'WAIT'}</span>
+                        {relayLatency && connectionMode === MODE.RELAY && (
+                            <span style={{ marginLeft: 6 }}>{relayLatency.latency_ms}ms</span>
+                        )}
+                    </div>
+                    {atemEntries.length > 0 && (() => {
+                        const ok = atemEntries.some(([, v]) => v.status === 'connected');
+                        const ping = devicePings.atem;
+                        return (
+                            <div className={`status-item${ok ? '' : ' lost'}`}>
+                                <span className="dot" />
+                                <span>ATEM {ok ? 'OK' : 'OFF'}</span>
+                                {ping?.reachable && <span style={{ marginLeft: 6 }}>{ping.latency_ms}ms</span>}
+                            </div>
+                        );
+                    })()}
+                    {hasMixer && (
+                        <div className={`status-item${mixerConnected ? '' : ' lost'}`}>
+                            <span className="dot" />
+                            <span>MIXER {mixerConnected ? 'OK' : 'OFF'}</span>
+                        </div>
+                    )}
+                    {hasGo2rtc && (
+                        <div className={`status-item${go2rtcRunning ? '' : ' warn'}`}>
+                            <span className="dot" />
+                            <span>VIDEO {go2rtcRunning ? 'OK' : 'WAIT'}</span>
+                        </div>
+                    )}
+                    {camEntries.length > 0 && (
+                        <div className={`status-item${camLost === 0 ? '' : ' lost'}`}>
+                            <span className="dot" />
+                            <span>CAM {camLost === 0 ? `${camEntries.length}/${camEntries.length}` : `${camEntries.length - camLost}/${camEntries.length}`}</span>
+                        </div>
+                    )}
+                </div>
+                <div className="status-group">
+                    <div className="status-item">
+                        <span>OPS {operators}</span>
+                    </div>
+                    {appVersion && (
+                        <div className="status-item">
+                            <span>v{appVersion}</span>
+                        </div>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}

@@ -2138,487 +2138,194 @@ function App() {
 
             {/* Control Surface */}
             {currentView === VIEW.CONTROL && (
-            <>
-            <header className="control-header">
-                <div className="control-header-left">
-                    <button className="btn-back-dashboard" onClick={handleDisconnect} title="Back to Home">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="15 18 9 12 15 6" />
-                        </svg>
-                    </button>
-                    <span className="control-project-name">{connectedChurch?.name || 'Not Connected'}</span>
-                    <span className={`control-mode-pill mode-${connectionMode}`}>
-                        {connectionMode === MODE.RELAY ? 'Cloud' : connectionMode === MODE.REMOTE ? 'Bridge' : 'Local'}
-                    </span>
-                    {relayLatency && connectionMode === MODE.RELAY && (
-                        <span className={`relay-latency-badge ${
-                            relayLatency.latency_ms > 300 ? 'latency-red' :
-                            relayLatency.latency_ms > 100 ? 'latency-yellow' : 'latency-green'
-                        }`} title={`Round-trip: ${relayLatency.latency_ms}ms`}>
-                            {relayLatency.latency_ms}ms
-                        </span>
-                    )}
-                </div>
-                <div className="control-header-right">
-                    {connectedChurch && (
-                        <>
-                            {/* Operator presence */}
-                            {connectedOperators.length > 0 && (
-                                <span className="operator-badge" title={connectedOperators.map(o => o.name).join(', ')}>
-                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <V1Shell
+                    projectName={connectedChurch?.name || ''}
+                    connectionMode={connectionMode}
+                    MODE={MODE}
+                    relayLatency={relayLatency}
+                    deviceStatus={deviceStatus}
+                    devicePings={devicePings}
+                    bridgeStatus={bridgeStatus}
+                    mixerConnected={mixerConnected}
+                    go2rtcRunning={go2rtcRunning}
+                    cameras={cameras}
+                    atemConnected={!!atemState}
+                    hasMixer={!!connectedChurch?.mixer_ip}
+                    hasGo2rtc={!!(connectedChurch?.decklink?.enabled || (connectedChurch?.cameras || []).length > 0)}
+                    connectedOperators={connectedOperators}
+                    isRelay={!!connectedChurch?._relay}
+                    joinCode={bridgeStatus?.relay?.join_code}
+                    onSettings={() => setIsWorkspaceSettingsOpen(true)}
+                    onSave={connectedChurch && !connectedChurch._relay ? handleSaveProject : null}
+                    onDisconnect={handleDisconnect}
+                    onHandoff={() => setLocalControlDisabled(prev => !prev)}
+                    handoffActive={localControlDisabled}
+                    saveFlash={saveFlash}
+                    appVersion={(() => { try { return require('../package.json').version; } catch (e) { return ''; } })()}
+                >
+                    {/* ─── Remote Project Picker (operator, no project loaded) ─── */}
+                    {connectedChurch?._relay && !connectedChurch.atem_ip && cameras.length === 0 && !connectedChurch.mixer_ip && !showWizard ? (
+                        <div className="remote-project-picker" style={{ flex: 1, overflow: 'auto', padding: '24px' }}>
+                            <div className="remote-picker-header">
+                                <h3>Select a project on "{connectedChurch.name}"</h3>
+                                <p>Choose a project to connect, or create a new one.</p>
+                            </div>
+                            {profiles.length > 0 ? (
+                                <div className="remote-picker-list">
+                                    {profiles.map(p => (
+                                        <button
+                                            key={p.persistent_id || p.name}
+                                            className="remote-picker-item"
+                                            onClick={() => {
+                                                toast.info('Connecting...', `Opening "${p.name}" on bridge`);
+                                                handleCommand('CONNECT_CHURCH', p).then(resp => {
+                                                    if (resp?.status === 'ok') {
+                                                        setConnectedChurch(prev => ({
+                                                            ...prev,
+                                                            name: p.name,
+                                                            atem_ip: p.atem_ip || '',
+                                                            atem_id: p.atem_id || 'atem1',
+                                                            cameras: p.cameras || [],
+                                                            mixer_ip: p.mixer_ip || '',
+                                                        }));
+                                                        const validCams = (p.cameras || []).filter(c => c.ip && c.ip.trim() !== '');
+                                                        setCameras(validCams);
+                                                        if (validCams.length > 0) setSelectedCamera(validCams[0].id);
+                                                        setDeviceStatus({
+                                                            atem: p.atem_ip ? { [p.atem_id || 'atem1']: { status: 'connected' } } : {},
+                                                            cameras: validCams.reduce((acc, cam) => { acc[cam.id] = { status: 'connected' }; return acc; }, {}),
+                                                        });
+                                                        if (resp.mixer) setMixerState(resp.mixer);
+                                                        setStatus(`Remote: ${p.name}`);
+                                                        toast.success('Connected', `"${p.name}" is now active`);
+                                                    }
+                                                });
+                                            }}
+                                        >
+                                            <span className="remote-picker-name">{p.name}</span>
+                                            <span className="remote-picker-devices">
+                                                {[
+                                                    p.atem_ip && 'ATEM',
+                                                    (p.cameras || []).length > 0 && `${p.cameras.length} PTZ`,
+                                                    p.mixer_ip && 'Mixer',
+                                                ].filter(Boolean).join(' \u2022 ') || 'No devices'}
+                                            </span>
+                                        </button>
+                                    ))}
+                                </div>
+                            ) : (
+                                <div className="remote-picker-empty">No projects found on this bridge.</div>
+                            )}
+                            <button className="btn-secondary" onClick={() => setShowWizard(true)} style={{marginTop: '12px'}}>
+                                + New Project
+                            </button>
+                        </div>
+                    ) : !connectedChurch ? null : (
+                        <div className={`v1-workspace${localControlDisabled ? ' controls-disabled' : ''}`}>
+                            {localControlDisabled && (
+                                <div className="v1-workspace-banner">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
                                         <circle cx="12" cy="7" r="4" />
                                     </svg>
-                                    {connectedOperators.length} {connectedOperators.length === 1 ? 'Op' : 'Ops'}
-                                </span>
-                            )}
-                            {/* Handoff toggle */}
-                            {connectedOperators.length > 0 && !connectedChurch._relay && (
-                                <button
-                                    className={`btn-handoff ${localControlDisabled ? 'handed-off' : ''}`}
-                                    onClick={() => setLocalControlDisabled(prev => !prev)}
-                                    title={localControlDisabled ? 'Resume local control' : 'Hand off control to remote operator'}
-                                >
-                                    {localControlDisabled ? 'Resume' : 'Hand Off'}
-                                </button>
-                            )}
-                            {/* Join code */}
-                            {!connectedChurch._relay && bridgeStatus?.relay?.join_code && (
-                                <span className="join-code-badge" title="Share this code with a remote operator">
-                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                                    </svg>
-                                    {bridgeStatus.relay.join_code}
-                                </span>
-                            )}
-                            {!connectedChurch._relay && bridgeStatus?.relay?.connected === false && (
-                                <span className="join-code-badge relay-connecting" title="Connecting to relay...">Relay...</span>
-                            )}
-                            {/* Save */}
-                            {!connectedChurch._relay && (
-                                <button className={`btn-header-action ${saveFlash ? 'saved' : ''}`} onClick={handleSaveProject} title="Save project">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                        <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" />
-                                        <polyline points="17 21 17 13 7 13 7 21" />
-                                        <polyline points="7 3 7 8 15 8" />
-                                    </svg>
-                                </button>
-                            )}
-                            {/* Settings */}
-                            {!connectedChurch._relay && (
-                                <button className="btn-header-action" onClick={() => setIsWorkspaceSettingsOpen(true)} title="Settings">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                        <circle cx="12" cy="12" r="3"></circle>
-                                        <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path>
-                                    </svg>
-                                </button>
-                            )}
-                            {/* Connection status strip */}
-                            {(() => {
-                                const atemEntries = Object.entries(deviceStatus.atem || {});
-                                const atemStatus = atemEntries.length === 0 ? null
-                                    : atemEntries.some(([, v]) => v.status === 'connected') ? 'ok'
-                                    : atemEntries.some(([, v]) => v.status === 'reconnecting' || v.status === 'connecting') ? 'warn'
-                                    : 'error';
-                                const relayStatus = connectedChurch?._relay
-                                    ? (relayOperatorReconnecting ? 'warn' : 'ok')
-                                    : bridgeStatus?.relay?.connected
-                                    ? (relayBridgeReconnecting ? 'warn' : 'ok')
-                                    : 'warn';
-                                const showMixer = !!connectedChurch?.mixer_ip;
-                                const showGo2rtc = !!(connectedChurch?.decklink?.enabled || (connectedChurch?.cameras || []).length > 0);
-                                return (
-                                    <div className="conn-status-strip">
-                                        <span className={`conn-dot conn-dot-${relayStatus}`} title={`Relay: ${relayStatus === 'ok' ? 'connected' : relayStatus === 'warn' ? 'reconnecting' : 'offline'}`} />
-                                        {atemStatus && connectedChurch?.atem_ip && (
-                                            <span className={`conn-dot conn-dot-${atemStatus}`} title={`ATEM: ${atemStatus === 'ok' ? 'connected' : atemStatus === 'warn' ? 'connecting' : 'offline'}`} />
-                                        )}
-                                        {showMixer && (
-                                            <span className={`conn-dot conn-dot-${mixerConnected ? 'ok' : 'error'}`} title={`X32: ${mixerConnected ? 'connected' : 'offline'}`} />
-                                        )}
-                                        {showGo2rtc && (
-                                            <span className={`conn-dot conn-dot-${go2rtcRunning ? 'ok' : 'warn'}`} title={`go2rtc: ${go2rtcRunning ? 'running' : 'stopped'}`} />
-                                        )}
-                                    </div>
-                                );
-                            })()}
-                            {/* Disconnect */}
-                            <button className="btn-disconnect" onClick={handleDisconnect}>Disconnect</button>
-                        </>
-                    )}
-                    {!connectedChurch && (
-                        <button className="btn-connect" onClick={() => setIsModalOpen(true)} disabled={isConnecting}>
-                            {isConnecting ? 'Connecting...' : 'Connect'}
-                        </button>
-                    )}
-                </div>
-            </header>
-            <main className="control-workspace">
-                {/* Handoff banner */}
-                {localControlDisabled && (
-                    <div className="handoff-banner">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                            <circle cx="12" cy="7" r="4" />
-                        </svg>
-                        Control Handed Off — {connectedOperators.length} remote {connectedOperators.length === 1 ? 'operator' : 'operators'} active
-                        <button className="btn-resume-inline" onClick={() => setLocalControlDisabled(false)}>Resume</button>
-                    </div>
-                )}
-                {/* ─── Remote Project Picker (operator, no project loaded) ─── */}
-                {connectedChurch?._relay && !connectedChurch.atem_ip && cameras.length === 0 && !connectedChurch.mixer_ip && !showWizard && (
-                    <div className="remote-project-picker">
-                        <div className="remote-picker-header">
-                            <h3>Select a project on "{connectedChurch.name}"</h3>
-                            <p>Choose a project to connect, or create a new one.</p>
-                        </div>
-                        {profiles.length > 0 ? (
-                            <div className="remote-picker-list">
-                                {profiles.map(p => (
-                                    <button
-                                        key={p.persistent_id || p.name}
-                                        className="remote-picker-item"
-                                        onClick={() => {
-                                            toast.info('Connecting...', `Opening "${p.name}" on bridge`);
-                                            handleCommand('CONNECT_CHURCH', p).then(resp => {
-                                                if (resp?.status === 'ok') {
-                                                    // Update our virtualChurch with project details
-                                                    setConnectedChurch(prev => ({
-                                                        ...prev,
-                                                        name: p.name,
-                                                        atem_ip: p.atem_ip || '',
-                                                        atem_id: p.atem_id || 'atem1',
-                                                        cameras: p.cameras || [],
-                                                        mixer_ip: p.mixer_ip || '',
-                                                    }));
-                                                    const validCams = (p.cameras || []).filter(c => c.ip && c.ip.trim() !== '');
-                                                    setCameras(validCams);
-                                                    if (validCams.length > 0) setSelectedCamera(validCams[0].id);
-                                                    setDeviceStatus({
-                                                        atem: p.atem_ip ? { [p.atem_id || 'atem1']: { status: 'connected' } } : {},
-                                                        cameras: validCams.reduce((acc, cam) => { acc[cam.id] = { status: 'connected' }; return acc; }, {}),
-                                                    });
-                                                    if (resp.mixer) setMixerState(resp.mixer);
-                                                    setStatus(`Remote: ${p.name}`);
-                                                    toast.success('Connected', `"${p.name}" is now active`);
-                                                }
-                                            });
-                                        }}
-                                    >
-                                        <span className="remote-picker-name">{p.name}</span>
-                                        <span className="remote-picker-devices">
-                                            {[
-                                                p.atem_ip && 'ATEM',
-                                                (p.cameras || []).length > 0 && `${p.cameras.length} PTZ`,
-                                                p.mixer_ip && 'Mixer',
-                                            ].filter(Boolean).join(' \u2022 ') || 'No devices'}
-                                        </span>
-                                    </button>
-                                ))}
-                            </div>
-                        ) : (
-                            <div className="remote-picker-empty">No projects found on this bridge.</div>
-                        )}
-                        <button className="btn-secondary" onClick={() => setShowWizard(true)} style={{marginTop: '12px'}}>
-                            + New Project
-                        </button>
-                    </div>
-                )}
-                {/* ─── Adaptive Command Center ────────────────────── */}
-                {connectedChurch && (
-                <div className={`workspace-grid${localControlDisabled ? ' controls-disabled' : ''}${cameras.length > 0 ? ' has-ptz' : ''}${connectedChurch?.atem_ip ? ' has-atem' : ''}${connectedChurch?.mixer_ip ? ' has-mixer' : ''}${connectedChurch?.decklink?.enabled && (connectedChurch.decklink.inputs || []).some(i => i.active !== false) ? ' has-multiview' : ''}${theaterMode ? ' theater-mode' : ''}`}>
-
-                    {/* ─── PTZ Panel ─── */}
-                    {cameras.length > 0 && (
-                        <div className="panel panel-ptz">
-                            <div className="panel-header"><span className="panel-accent accent-ptz"></span><span className="panel-title">Cameras</span></div>
-                            <div className="panel-body">
-                                {cameras.length > 1 && (
-                                    <div className="ptz-cam-selector">
-                                        {cameras.map((camera) => {
-                                            const camStatus = deviceStatus.cameras?.[camera.id]?.status;
-                                            const dotClass = camStatus === 'connected' ? 'ok'
-                                                : camStatus === 'reconnecting' || camStatus === 'connecting' ? 'warn'
-                                                : camStatus === 'disconnected' ? 'error'
-                                                : '';
-                                            const ping = devicePings[camera.id];
-                                            const tipStatus = camStatus === 'connected' ? 'Connected'
-                                                : camStatus === 'reconnecting' || camStatus === 'connecting' ? 'Connecting'
-                                                : camStatus === 'disconnected' ? 'Disconnected'
-                                                : 'No status';
-                                            const tip = ping?.reachable ? `${tipStatus} · ${ping.latency_ms}ms` : tipStatus;
-                                            return (
-                                                <button
-                                                    key={camera.id}
-                                                    className={`ptz-cam-btn ${selectedCamera === camera.id ? 'active' : ''}`}
-                                                    onClick={() => setSelectedCamera(camera.id)}
-                                                    type="button"
-                                                    title={tip}
-                                                >
-                                                    <span className={`ptz-cam-dot ${dotClass}`} />
-                                                    <span className="ptz-cam-name">{camera.id}</span>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                )}
-                                {(() => {
-                                    const cam = cameras.find(c => c.id === selectedCamera);
-                                    if (!cam) return null;
-                                    return (
-                                        <>
-                                            <div className="ptz-joystick-wrap">
-                                                <PTZJoystick
-                                                    cameraId={cam.id}
-                                                    onMove={(moveData) => handlePTZMoveWithRecording(cam.id, moveData)}
-                                                    onStop={() => handlePTZStopWithRecording(cam.id)}
-                                                    speedMultiplier={ptzSpeed}
-                                                    zoomSpeed={zoomSpeed}
-                                                />
-                                                <div className="ptz-speed-control">
-                                                    <label>Speed</label>
-                                                    <input
-                                                        type="range"
-                                                        min="0.2"
-                                                        max="2"
-                                                        step="0.1"
-                                                        value={ptzSpeed}
-                                                        onChange={(e) => handlePtzSpeedChange(parseFloat(e.target.value))}
-                                                        className="ptz-speed-slider"
-                                                    />
-                                                    <span className="ptz-speed-value">{ptzSpeed.toFixed(1)}x</span>
-                                                </div>
-                                                <div className="ptz-speed-control">
-                                                    <label>Zoom</label>
-                                                    <input
-                                                        type="range"
-                                                        min="1"
-                                                        max="7"
-                                                        step="1"
-                                                        value={zoomSpeed}
-                                                        onChange={(e) => handleZoomSpeedChange(parseInt(e.target.value, 10))}
-                                                        className="ptz-speed-slider"
-                                                    />
-                                                    <span className="ptz-speed-value">{zoomSpeed}</span>
-                                                </div>
-                                            </div>
-                                            <PTZPresets
-                                                cameraId={cam.id}
-                                                onRecall={handlePTZRecallPreset}
-                                                onStore={handlePTZStorePreset}
-                                                presetLabels={presetLabels}
-                                                onPresetLabelsChange={handlePresetLabelsChange}
-                                            />
-                                            <PTZAnimationPresets
-                                                cameraId={cam.id}
-                                                animationPresets={animationPresets[cam.id] || {}}
-                                                onPresetsChange={(newPresets) => handleAnimPresetsChange(newPresets, cam.id)}
-                                                recording={animRecording[cam.id] || null}
-                                                onStartRecording={(slotId) => handleAnimStartRecording(slotId, cam.id)}
-                                                onStopRecording={() => handleAnimStopRecording(cam.id)}
-                                                playing={animPlaying[cam.id] || null}
-                                                onPlay={(slotId) => handleAnimPlay(slotId, cam.id)}
-                                                onStopPlayback={() => handleAnimStopPlayback(cam.id)}
-                                                onLoopModeChange={(slotId, mode) => handleAnimSetLoopMode(slotId, mode, cam.id)}
-                                            />
-                                        </>
-                                    );
-                                })()}
-                            </div>
-                        </div>
-                    )}
-
-                    {/* ─── SDI Video Panel (tabbed) ─── */}
-                    {connectedChurch?.decklink?.enabled && (() => {
-                        const activeInputs = (connectedChurch.decklink.inputs || []).filter(i => i.active !== false);
-                        if (activeInputs.length === 0) return null;
-                        const tabIdx = Math.min(activeSdiTab, activeInputs.length - 1);
-                        const current = activeInputs[tabIdx];
-                        // Map type+index to go2rtc stream ID (matches Python _stream_id_for_input)
-                        const streamId = current.type === 'multiview' ? 'decklink-multiview'
-                            : current.type === 'program' ? 'decklink-program'
-                            : `decklink-iso-${current.index}`;
-                        return (
-                            <div className="panel panel-multiview">
-                                <div className="panel-header">
-                                    <span className="panel-accent accent-multiview"></span>
-                                    {activeInputs.length > 1 ? (
-                                        <div className="sdi-tabs">
-                                            {activeInputs.map((inp, i) => (
-                                                <button
-                                                    key={inp.index}
-                                                    className={`sdi-tab ${i === tabIdx ? 'active' : ''}`}
-                                                    onClick={() => setActiveSdiTab(i)}
-                                                >
-                                                    {inp.label || `SDI ${inp.index + 1}`}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        <span className="panel-title">{current.label || 'SDI'}</span>
-                                    )}
-                                    <button
-                                        className={`theater-toggle${theaterMode ? ' active' : ''}`}
-                                        onClick={() => setTheaterMode(t => !t)}
-                                        title={theaterMode ? 'Exit theater mode' : 'Theater mode'}
-                                    >
-                                        {theaterMode ? '⊡' : '⊞'}
-                                    </button>
+                                    <span>Control Handed Off — {connectedOperators.length} remote {connectedOperators.length === 1 ? 'operator' : 'operators'} active</span>
+                                    <button className="btn-resume" onClick={() => setLocalControlDisabled(false)}>RESUME</button>
                                 </div>
-                                <div className="panel-body panel-body-flush">
-                                    <VideoPlayer
-                                        key={streamId}
-                                        streamUrl={`decklink://${current.type}`}
-                                        label={current.label || `SDI ${current.index + 1}`}
-                                        cameraId={streamId}
-                                        isRemote={!!connectedChurch?._relay}
-                                    />
-                                </div>
-                            </div>
-                        );
-                    })()}
+                            )}
 
-                    {/* ─── ATEM Panel ─── */}
-                    {connectedChurch?.atem_ip && (
-                        <div className="panel panel-atem">
-                            <div className="panel-body">
-                                <ATEMControl
+                            {/* PTZ Card */}
+                            {cameras.length > 0 ? (
+                                <V1PTZCard
+                                    cameras={cameras}
+                                    selectedCamera={selectedCamera}
+                                    setSelectedCamera={setSelectedCamera}
+                                    deviceStatus={deviceStatus}
+                                    devicePings={devicePings}
+                                    ptzSpeed={ptzSpeed}
+                                    onPtzSpeedChange={handlePtzSpeedChange}
+                                    zoomSpeed={zoomSpeed}
+                                    onZoomSpeedChange={handleZoomSpeedChange}
+                                    onPTZMove={handlePTZMoveWithRecording}
+                                    onPTZStop={handlePTZStopWithRecording}
+                                    onSendCommand={handleCommand}
+                                    presetLabels={presetLabels}
+                                    lastRecalledPreset={lastRecalledPreset}
+                                    onPTZRecallPreset={handlePTZRecallPreset}
+                                    onPTZStorePreset={handlePTZStorePreset}
+                                    animationPresets={animationPresets}
+                                    animRecording={animRecording}
+                                    animPlaying={animPlaying}
+                                    onAnimStartRecording={handleAnimStartRecording}
+                                    onAnimStopRecording={handleAnimStopRecording}
+                                    onAnimPlay={handleAnimPlay}
+                                    onAnimStopPlayback={handleAnimStopPlayback}
+                                />
+                            ) : (
+                                <div className="v1-card ptz-card">
+                                    <div className="v1-card-head">
+                                        <div className="v1-card-title"><span className="v1-conn-dot lost" /><span>PTZ</span></div>
+                                    </div>
+                                    <div className="v1-empty">
+                                        <strong>No cameras configured</strong>
+                                        <span>Add a PTZ camera in Settings to enable this card.</span>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Video Card */}
+                            <V1VideoCard
+                                atemState={atemState}
+                                sourceLabels={sourceLabels}
+                                onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
+                                decklink={connectedChurch?.decklink}
+                                ndi={null}
+                                ptzCameras={cameras}
+                                isRemote={!!connectedChurch?._relay}
+                            />
+
+                            {/* ATEM Card */}
+                            {connectedChurch?.atem_ip ? (
+                                <V1ATEMCard
                                     atemId={connectedChurch?.atem_id || 'atem1'}
-                                    connected={true}
-                                    onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
-                                    sourceMap={sourceMap}
                                     atemState={atemState}
                                     sourceLabels={sourceLabels}
-                                    onSourceLabelsChange={handleSourceLabelsChange}
-                                    compact={theaterMode}
+                                    atemConnected={!!atemState && Object.values(deviceStatus.atem || {}).some(v => v.status === 'connected')}
+                                    onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
                                 />
-                            </div>
-                        </div>
-                    )}
+                            ) : (
+                                <div className="v1-card atem-card">
+                                    <div className="v1-card-head">
+                                        <div className="v1-card-title"><span className="v1-conn-dot lost" /><span>ATEM</span></div>
+                                    </div>
+                                    <div className="v1-empty">
+                                        <strong>No switcher configured</strong>
+                                        <span>Add an ATEM switcher in Settings.</span>
+                                    </div>
+                                </div>
+                            )}
 
-                    {/* ─── Mixer Panel ─── */}
-                    {connectedChurch?.mixer_ip && (
-                        <div className="panel panel-mixer">
-                            <div className="panel-header"><span className="panel-accent accent-mixer"></span><span className="panel-title">Audio Mixer</span></div>
-                            <div className="panel-body">
-                                <MixerControl
+                            {/* Mixer Card */}
+                            {connectedChurch?.mixer_ip ? (
+                                <V1MixerCard
                                     mixerState={mixerState}
-                                    connected={!!mixerState}
-                                    onCommand={handleMixerCommand}
-                                    mixBus={connectedChurch?.mixer_bus || null}
-                                    showMainMix={connectedChurch?.mixer_show_main !== false}
-                                    compact={true}
-                                />
-                            </div>
-                        </div>
-                    )}
-
-                    {/* ─── AI Production Panel (Phase 5a) ─── */}
-                    {connectedChurch?.mixer_ip && (cameras.length > 0 || connectedChurch?.atem_ip) && (
-                        <div className="panel panel-ai-production">
-                            <div className="panel-header">
-                                <span className="panel-accent accent-ai-production"></span>
-                                <span className="panel-title">AI Production</span>
-                            </div>
-                            <div className="panel-body">
-                                <AIProductionPanel
-                                    config={aiProdConfig}
-                                    state={aiProdState}
+                                    mixerConnected={mixerConnected}
                                     meterLevels={aiMeterLevels}
-                                    cameras={cameras}
-                                    channelNames={
-                                        mixerState?.channels
-                                            ? Object.fromEntries(
-                                                Object.entries(mixerState.channels).map(([k, v]) => [k, v?.name])
-                                            )
-                                            : (connectedChurch?.channel_names || {})
-                                    }
-                                    onToggleEnabled={handleAiToggleEnabled}
-                                    onSetMode={handleAiSetMode}
-                                    onSetHoldTime={handleAiSetHoldTime}
-                                    onOverride={handleAiOverride}
-                                    onOpenConfig={() => setShowAiMappingModal(true)}
+                                    onCommand={handleMixerCommand}
                                 />
-                            </div>
+                            ) : (
+                                <div className="v1-card mixer-card">
+                                    <div className="v1-card-head">
+                                        <div className="v1-card-title"><span className="v1-conn-dot lost" /><span>MIXER</span></div>
+                                    </div>
+                                    <div className="v1-empty">
+                                        <strong>No mixer configured</strong>
+                                        <span>Add an X32/SQ mixer in Settings.</span>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     )}
-
-                    {/* ─── Empty Workspace State ─── */}
-                    {cameras.length === 0 && !connectedChurch?.atem_ip && !connectedChurch?.mixer_ip && !connectedChurch?.decklink?.enabled && (
-                        <div className="workspace-empty">
-                            <div className="workspace-empty-inner">
-                                <span className="label">No devices configured</span>
-                                <h3>Add a camera, switcher, or mixer to start producing.</h3>
-                                <p className="empty-hint">
-                                    Open <strong>Settings</strong> to add an ATEM switcher, PTZ camera, X32/SQ mixer, or DeckLink capture device. Once you connect one, it will appear here as a control panel.
-                                </p>
-                                <button className="btn-secondary" onClick={() => setIsWorkspaceSettingsOpen(true)}>
-                                    Open Settings
-                                </button>
-                            </div>
-                        </div>
-                    )}
-
-                </div>
-                )}
-
-                {/* ─── Persistent Status Bar ─────────────────────── */}
-                {connectedChurch && (
-                    <div className="status-bar-bottom">
-                        <span className="sb-section-label">Devices</span>
-                        {Object.entries(deviceStatus.atem || {}).map(([id, s]) => {
-                            const ping = devicePings.atem;
-                            return (
-                                <div key={id} className={`sb-device sb-${s.status}`}>
-                                    <span className={`sb-dot status-${s.status}`}>{'\u25CF'}</span>
-                                    <span className="sb-name">ATEM</span>
-                                    {ping && (
-                                        <span className={`sb-ping ${!ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok'}`}>
-                                            {ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}
-                                        </span>
-                                    )}
-                                </div>
-                            );
-                        })}
-                        {Object.entries(deviceStatus.cameras || {}).map(([id, s]) => {
-                            const ping = devicePings[id];
-                            return (
-                                <div key={id} className={`sb-device sb-${s.status}`}>
-                                    <span className={`sb-dot status-${s.status}`}>{'\u25CF'}</span>
-                                    <span className="sb-name">{id}</span>
-                                    {ping && (
-                                        <span className={`sb-ping ${!ping.reachable ? 'ping-lost' : ping.latency_ms > 50 ? 'ping-high' : 'ping-ok'}`}>
-                                            {ping.reachable ? `${ping.latency_ms}ms` : 'LOST'}
-                                        </span>
-                                    )}
-                                </div>
-                            );
-                        })}
-                        {connectedChurch?.mixer_ip && (
-                            <div className={`sb-device sb-${mixerState ? 'connected' : 'disconnected'}`}>
-                                <span className={`sb-dot status-${mixerState ? 'connected' : 'disconnected'}`}>{'\u25CF'}</span>
-                                <span className="sb-name">Mixer</span>
-                            </div>
-                        )}
-                        {connectionMode === MODE.RELAY && (
-                            <div className="sb-device sb-connected">
-                                <span className="sb-dot status-connected">{'\u25CF'}</span>
-                                <span className="sb-name">Relay</span>
-                                {relayLatency && (
-                                    <span className={`sb-ping ${relayLatency.latency_ms > 300 ? 'ping-lost' : relayLatency.latency_ms > 100 ? 'ping-high' : 'ping-ok'}`}>
-                                        {relayLatency.latency_ms}ms
-                                    </span>
-                                )}
-                            </div>
-                        )}
-                        <div className="sb-spacer" />
-                        <ScenesMenu onRecall={handleRecallScene} onStore={handleStoreScene} storedSceneIds={storedSceneIds} sceneLoading={sceneLoading} sceneNames={sceneNames} onSceneNamesChange={handleSceneNamesChange} />
-                        <span className="sb-status-text">{status}</span>
-                    </div>
-                )}
-            </main>
-            </>
+                </V1Shell>
             )}
 
             {/* Settings Drawer — available from any view */}
