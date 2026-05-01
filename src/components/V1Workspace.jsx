@@ -147,6 +147,7 @@ function V1PTZCard({
     presetLabels, lastRecalledPreset,
     onPTZRecallPreset, onPTZStorePreset,
     onPresetLabelsChange,
+    onRenamePreset,
     animationPresets, animRecording, animPlaying,
     onAnimStartRecording, onAnimStopRecording,
     onAnimPlay, onAnimStopPlayback, onAnimSetLoopMode,
@@ -160,6 +161,8 @@ function V1PTZCard({
     // store action is silent and feels broken.
     const [recordingFlash, setRecordingFlash] = React.useState(null);
     const flashTimerRef = React.useRef(null);
+    // Inline rename state: null | { type: 'still'|'anim', slot: number, value: string }
+    const [renaming, setRenaming] = React.useState(null);
     React.useEffect(() => () => { if (flashTimerRef.current) clearTimeout(flashTimerRef.current); }, []);
     const triggerStoreFlash = (slot) => {
         setRecordingFlash(slot);
@@ -334,49 +337,49 @@ function V1PTZCard({
                 </div>
 
                 {tab === 'still' && (
-                    <div className="preset-grid">
+                    <div className="preset-anim-list">
                         {presetSlots.map((n) => {
                             const label = presetLabels[n];
                             const isActive = lastRecalled === n;
                             const isFlashing = recordingFlash === n;
                             return (
-                                <div key={n} className="preset-slot-wrap">
+                                <div
+                                    key={n}
+                                    className={`preset-anim-row${isActive ? ' active' : ''}${isFlashing ? ' recording' : ''}${!label ? ' empty' : ''}`}
+                                    onClick={() => { if (!cam) return; onPTZRecallPreset(cam.id, n); }}
+                                    title={label ? `${label} — click recall · click name to rename` : `Empty — click ⏺ to store`}
+                                >
+                                    <span className={`preset-anim-dot${isActive ? ' active' : ''}`} />
+                                    <span className="preset-anim-n">{n}</span>
+                                    {renaming?.type === 'still' && renaming?.slot === n ? (
+                                        <input
+                                            className="preset-rename-input"
+                                            value={renaming.value}
+                                            autoFocus
+                                            onChange={(e) => setRenaming(r => ({ ...r, value: e.target.value }))}
+                                            onBlur={() => {
+                                                const v = renaming.value.trim();
+                                                if (onRenamePreset) {
+                                                    onRenamePreset('still', n, v || null);
+                                                } else if (onPresetLabelsChange) {
+                                                    const updated = { ...(presetLabels || {}) };
+                                                    if (v) updated[n] = v; else delete updated[n];
+                                                    onPresetLabelsChange(updated);
+                                                }
+                                                setRenaming(null);
+                                            }}
+                                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); }}
+                                            onClick={(e) => e.stopPropagation()}
+                                        />
+                                    ) : (
+                                        <span
+                                            className="preset-anim-name"
+                                            onClick={(e) => { e.stopPropagation(); setRenaming({ type: 'still', slot: n, value: label || '' }); }}
+                                            title="Click to rename"
+                                        >{label || `P${n}`}</span>
+                                    )}
                                     <button
-                                        className={`preset-btn${label ? ' saved' : ''}${isActive ? ' active' : ''}${isFlashing ? ' recording' : ''}`}
-                                        onClick={(e) => {
-                                            if (!cam) return;
-                                            // Shift-click to rename (visible only when onPresetLabelsChange is wired).
-                                            if (e.shiftKey && onPresetLabelsChange) {
-                                                const next = window.prompt(
-                                                    `Name for preset ${n}`,
-                                                    label || ''
-                                                );
-                                                if (next === null) return; // user cancelled
-                                                const trimmed = next.trim();
-                                                const updated = { ...(presetLabels || {}) };
-                                                if (trimmed) updated[n] = trimmed;
-                                                else delete updated[n];
-                                                onPresetLabelsChange(updated);
-                                                return;
-                                            }
-                                            onPTZRecallPreset(cam.id, n);
-                                        }}
-                                        onContextMenu={(e) => {
-                                            e.preventDefault();
-                                            if (!cam) return;
-                                            onPTZStorePreset(cam.id, n);
-                                            triggerStoreFlash(n);
-                                        }}
-                                        title={label
-                                            ? `${label} — click recall · right-click overwrite${onPresetLabelsChange ? ' · shift-click rename' : ''}`
-                                            : `Empty — right-click to store${onPresetLabelsChange ? ' · shift-click to name' : ''}`}
-                                        type="button"
-                                    >
-                                        <span className="preset-btn-n">{n}</span>
-                                        {label && <span className="preset-btn-name">{label}</span>}
-                                    </button>
-                                    <button
-                                        className="preset-slot-rec"
+                                        className={`preset-anim-rec${isFlashing ? ' active' : ''}`}
                                         onClick={(e) => {
                                             e.stopPropagation();
                                             if (!cam) return;
@@ -404,13 +407,7 @@ function V1PTZCard({
                                 <div
                                     key={slot}
                                     className={`preset-anim-row${isPlay ? ' active' : ''}${isRec ? ' recording' : ''}${!preset && !isRec ? ' empty' : ''}`}
-                                    onClick={(e) => {
-                                        if (e.shiftKey && preset && onAnimRename && cam) {
-                                            const next = window.prompt(`Name for animation ${slot}`, preset.label || '');
-                                            if (next === null) return;
-                                            onAnimRename(slot, next.trim() || null, cam.id);
-                                            return;
-                                        }
+                                    onClick={() => {
                                         if (isRec) { onAnimStopRecording(cam.id); return; }
                                         if (isPlay) { onAnimStopPlayback(cam.id); return; }
                                         if (preset && cam) onAnimPlay(slot, cam.id);
@@ -422,11 +419,11 @@ function V1PTZCard({
                                         else if (!playState) onAnimStartRecording(slot, cam.id);
                                     }}
                                     title={preset
-                                        ? `Click play · right-click re-record${onAnimRename ? ' · shift-click rename' : ''}`
+                                        ? `Click play · right-click re-record · click name to rename`
                                         : 'Right-click to record'}
                                 >
+                                    <span className={`preset-anim-dot${isPlay ? ' active' : ''}`} />
                                     <span className="preset-anim-n">{slot}</span>
-                                    <span className="preset-anim-name">{name}</span>
                                     <span className="preset-anim-dur">{dur}</span>
                                     {preset && onAnimSetLoopMode && (
                                         <div className="anim-mode-pick" onClick={(e) => e.stopPropagation()}>
@@ -448,6 +445,31 @@ function V1PTZCard({
                                                 >{glyph}</button>
                                             ))}
                                         </div>
+                                    )}
+                                    {renaming?.type === 'anim' && renaming?.slot === slot ? (
+                                        <input
+                                            className="preset-rename-input"
+                                            value={renaming.value}
+                                            autoFocus
+                                            onChange={(e) => setRenaming(r => ({ ...r, value: e.target.value }))}
+                                            onBlur={() => {
+                                                const v = renaming.value.trim();
+                                                if (onRenamePreset) {
+                                                    onRenamePreset('anim', slot, v || null);
+                                                } else if (onAnimRename && cam) {
+                                                    onAnimRename(slot, v || null, cam.id);
+                                                }
+                                                setRenaming(null);
+                                            }}
+                                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); }}
+                                            onClick={(e) => e.stopPropagation()}
+                                        />
+                                    ) : (
+                                        <span
+                                            className="preset-anim-name"
+                                            onClick={(e) => { e.stopPropagation(); setRenaming({ type: 'anim', slot, value: preset?.label || '' }); }}
+                                            title="Click to rename"
+                                        >{name}</span>
                                     )}
                                     <button
                                         className={`preset-anim-rec${isRec ? ' active' : ''}`}
