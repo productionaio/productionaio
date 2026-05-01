@@ -1107,13 +1107,15 @@ function V1Shell({
     bridgeStatus, mixerConnected, go2rtcRunning,
     cameras, atemConnected, hasMixer, hasGo2rtc,
     connectedOperators, isRelay, joinCode,
+    relayBridgeReconnecting, relayOperatorReconnecting,
     onSettings, onSave, onDisconnect, onHandoff,
     handoffActive, saveFlash,
     appVersion,
     // Scenes — optional. When all five are present, the toolbar renders a
     // Scenes pill with a popover for click-to-recall / right-click-to-store.
+    // onSceneNamesChange: (newNamesObj) => void — enables inline rename.
     storedSceneIds, sceneNames, sceneLoading,
-    onStoreScene, onRecallScene,
+    onStoreScene, onRecallScene, onSceneNamesChange,
     // AI mapping — optional. When provided, render a brain icon that opens
     // the mic↔camera mapping modal in App.jsx.
     onOpenAiMapping,
@@ -1127,14 +1129,28 @@ function V1Shell({
     const titleSuffix = projectName ? ` — ${projectName}` : '';
     const [scenesOpen, setScenesOpen] = React.useState(false);
     const scenesRef = React.useRef(null);
+    // Inline scene rename: { id: number, value: string } | null
+    const [renamingScene, setRenamingScene] = React.useState(null);
     React.useEffect(() => {
-        if (!scenesOpen) return;
+        if (!scenesOpen) { setRenamingScene(null); return; }
         const onDocClick = (e) => {
-            if (scenesRef.current && !scenesRef.current.contains(e.target)) setScenesOpen(false);
+            if (scenesRef.current && !scenesRef.current.contains(e.target)) {
+                setScenesOpen(false);
+                setRenamingScene(null);
+            }
         };
         document.addEventListener('mousedown', onDocClick);
         return () => document.removeEventListener('mousedown', onDocClick);
     }, [scenesOpen]);
+
+    const commitSceneRename = (id, value) => {
+        if (!onSceneNamesChange) return;
+        const trimmed = (value || '').trim();
+        const updated = { ...(sceneNames || {}) };
+        if (trimmed) updated[id] = trimmed; else delete updated[id];
+        onSceneNamesChange(updated);
+        setRenamingScene(null);
+    };
 
     const [aiPanelOpen, setAiPanelOpen] = React.useState(false);
     const aiPanelRef = React.useRef(null);
@@ -1153,9 +1169,9 @@ function V1Shell({
     const camLost = camEntries.filter(([, v]) => v.status !== 'connected').length;
 
     const relayStatus = isRelay
-        ? 'ok'
+        ? (relayOperatorReconnecting ? 'warn' : 'ok')
         : bridgeStatus?.relay?.connected
-        ? 'ok'
+        ? (relayBridgeReconnecting ? 'warn' : 'ok')
         : 'warn';
 
     return (
@@ -1248,25 +1264,48 @@ function V1Shell({
                                             const stored = (storedSceneIds || []).includes(id);
                                             const name = (sceneNames || {})[id];
                                             const isLoading = sceneLoading && sceneLoading.id === id;
+                                            const isRenaming = renamingScene?.id === id;
                                             return (
-                                                <button
+                                                <div
                                                     key={id}
                                                     className={`v1-scene-slot${stored ? ' stored' : ''}${isLoading ? ' loading' : ''}`}
-                                                    onClick={() => stored && !isLoading && onRecallScene(id)}
+                                                    onClick={() => !isRenaming && stored && !isLoading && onRecallScene(id)}
                                                     onContextMenu={(e) => {
                                                         e.preventDefault();
-                                                        if (!isLoading) onStoreScene(id);
+                                                        if (!isLoading && !isRenaming) onStoreScene(id);
                                                     }}
-                                                    title={stored ? `Recall ${name || `Scene ${id}`} (right-click to overwrite)` : `Empty slot — right-click to store as Scene ${id}`}
-                                                    type="button"
+                                                    onDoubleClick={(e) => {
+                                                        e.stopPropagation();
+                                                        if (onSceneNamesChange && !isLoading)
+                                                            setRenamingScene({ id, value: name || '' });
+                                                    }}
+                                                    title={stored ? `Recall ${name || `Scene ${id}`} (right-click store · double-click rename)` : `Empty slot — right-click to store`}
+                                                    style={{ cursor: stored ? 'pointer' : 'default' }}
                                                 >
                                                     <span className="v1-scene-n">{id}</span>
-                                                    {name && <span className="v1-scene-name">{name}</span>}
-                                                </button>
+                                                    {isRenaming ? (
+                                                        <input
+                                                            className="v1-scene-rename-input"
+                                                            value={renamingScene.value}
+                                                            autoFocus
+                                                            onChange={(e) => setRenamingScene(r => ({ ...r, value: e.target.value }))}
+                                                            onBlur={() => commitSceneRename(id, renamingScene.value)}
+                                                            onKeyDown={(e) => {
+                                                                e.stopPropagation();
+                                                                if (e.key === 'Enter') commitSceneRename(id, renamingScene.value);
+                                                                if (e.key === 'Escape') setRenamingScene(null);
+                                                            }}
+                                                            onClick={(e) => e.stopPropagation()}
+                                                            maxLength={16}
+                                                        />
+                                                    ) : (
+                                                        name && <span className="v1-scene-name">{name}</span>
+                                                    )}
+                                                </div>
                                             );
                                         })}
                                     </div>
-                                    <div className="v1-scenes-pop-foot">Click recall · right-click store · Ctrl+1-8</div>
+                                    <div className="v1-scenes-pop-foot">Click recall · right-click store · double-click rename · Ctrl+1-8</div>
                                 </div>
                             )}
                         </div>

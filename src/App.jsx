@@ -2199,6 +2199,8 @@ function App() {
                     connectedOperators={connectedOperators}
                     isRelay={!!connectedChurch?._relay}
                     joinCode={bridgeStatus?.relay?.join_code}
+                    relayBridgeReconnecting={relayBridgeReconnecting}
+                    relayOperatorReconnecting={relayOperatorReconnecting}
                     onSettings={() => setIsWorkspaceSettingsOpen(true)}
                     onSave={connectedChurch && !connectedChurch._relay ? handleSaveProject : null}
                     onDisconnect={handleDisconnect}
@@ -2211,6 +2213,7 @@ function App() {
                     sceneLoading={sceneLoading}
                     onStoreScene={connectedChurch && !connectedChurch._relay ? handleStoreScene : null}
                     onRecallScene={connectedChurch ? handleRecallScene : null}
+                    onSceneNamesChange={connectedChurch && !connectedChurch._relay ? handleSceneNamesChange : null}
                     onOpenAiMapping={
                         connectedChurch && !connectedChurch._relay && connectedChurch?.mixer_ip && cameras.length > 0
                             ? () => setShowAiMappingModal(true)
@@ -2281,7 +2284,7 @@ function App() {
                             </button>
                         </div>
                     ) : !connectedChurch ? null : (
-                        <div className={`v1-workspace${localControlDisabled ? ' controls-disabled' : ''}`}>
+                        <div className="v1-workspace-wrap">
                             {localControlDisabled && (
                                 <div className="v1-workspace-banner">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -2292,6 +2295,7 @@ function App() {
                                     <button className="btn-resume" onClick={() => setLocalControlDisabled(false)}>RESUME</button>
                                 </div>
                             )}
+                        <div className={`v1-workspace${localControlDisabled ? ' controls-disabled' : ''}`}>
 
                             {/* PTZ Card */}
                             {cameras.length > 0 ? (
@@ -2400,6 +2404,7 @@ function App() {
                                     </div>
                                 </div>
                             )}
+                        </div>
                         </div>
                     )}
                 </V1Shell>
