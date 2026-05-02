@@ -296,17 +296,22 @@ def dispatch_command(cmd_type, data):
             # No DeckLink — start go2rtc now with any RTSP streams
             ensure_streams_registered()
 
-        # Auto-register USB/webcam capture devices so they're immediately
-        # available in go2rtc without needing a manual scan in Settings.
+        # Enumerate capture devices so the frontend knows what's available.
+        # We list only — we do NOT register exec sources here, so go2rtc won't
+        # hold any camera resource until the user actually starts a stream.
         capture_devices = []
         try:
-            from modules.video_capture import refresh_capture_devices, register_devices_as_streams
+            from modules.video_capture import refresh_capture_devices, list_capture_devices
             refresh_capture_devices()
-            capture_devices = register_devices_as_streams()
-            ensure_streams_registered()
-            print(f"  📷 Registered {len(capture_devices)} capture device(s)")
+            raw_devices = list_capture_devices()
+            # Annotate with the streamId they'll get when registered (capture_N)
+            from modules.video_capture import CAPTURE_STREAM_PREFIX
+            for dev in raw_devices:
+                dev['streamId'] = f"{CAPTURE_STREAM_PREFIX}{dev['index']}"
+            capture_devices = raw_devices
+            print(f"  📷 Found {len(capture_devices)} capture device(s)")
         except Exception as e:
-            print(f"  ⚠️ Capture device auto-scan failed: {e}", flush=True)
+            print(f"  ⚠️ Capture device scan failed: {e}", flush=True)
 
         atem_ip = data.get('atem_ip', '').strip()
         atem_id = data.get('atem_id', 'atem1')
@@ -836,6 +841,19 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'START_STREAM':
         stream_id = data.get('stream_id', 'stream-1')
+        source = data.get('source', '')
+        # If source is a capture device (capture_N), register it with go2rtc
+        # on demand now — this is the moment we actually need the camera.
+        if source.startswith('capture_'):
+            try:
+                from modules.video_capture import refresh_capture_devices, register_devices_as_streams, list_capture_devices
+                refresh_capture_devices()
+                devices = list_capture_devices()
+                register_devices_as_streams(devices)
+                ensure_streams_registered()
+                print(f"  📷 Registered capture sources for streaming", flush=True)
+            except Exception as e:
+                print(f"  ⚠️ Could not register capture source: {e}", flush=True)
         result = stream_start(stream_id, data)
         response.update(result)
 
@@ -1233,6 +1251,16 @@ def dispatch_command(cmd_type, data):
         # and call sys.exit(0) — producing a clean exit code that won't trigger
         # the crash-restart logic in main.js.
         print("🛑 Received SHUTDOWN command — initiating clean exit", flush=True)
+        # Stop go2rtc and streaming even if DISCONNECT_CHURCH was never called
+        # (e.g. user quit the app without explicitly disconnecting).
+        try:
+            stream_stop_all()
+        except Exception:
+            pass
+        try:
+            stop_stream_server()
+        except Exception:
+            pass
         _shutdown_event.set()
         response["message"] = "Shutdown initiated"
 
