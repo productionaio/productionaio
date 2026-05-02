@@ -279,7 +279,7 @@ body {
 .btn-connect,
 .btn-primary {
   background: var(--water);
-  color: #fff;
+  color: var(--fg);
   border-color: var(--water);
   text-shadow: 0 1px 2px rgba(0,0,0,0.3);
 }
@@ -304,7 +304,7 @@ body {
 
 .btn-disconnect:hover {
   border-color: rgba(255, 80, 80, 0.4);
-  color: #ff6666;
+  color: var(--program);
   background: rgba(255, 80, 80, 0.06);
 }
 .btn-disconnect:active {
@@ -473,7 +473,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 
 .mv-label.pgm {
   background: rgba(255, 40, 40, 0.2);
-  color: #ff4444;
+  color: var(--program);
   border: 1px solid rgba(255, 40, 40, 0.3);
   border-bottom: none;
   border-radius: var(--radius) var(--radius) 0 0;
@@ -481,7 +481,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 
 .mv-label.pvw {
   background: rgba(0, 200, 0, 0.12);
-  color: #00cc44;
+  color: var(--preview);
   border: 1px solid rgba(0, 200, 0, 0.25);
   border-bottom: none;
   border-radius: var(--radius) var(--radius) 0 0;
@@ -525,8 +525,8 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .mv-tally-pgm.mv-feed { border-color: rgba(255, 40, 40, 0.6) !important; box-shadow: 0 0 8px rgba(255, 40, 40, 0.15); }
 .mv-tally-pvw .mv-feed,
 .mv-tally-pvw.mv-feed { border-color: rgba(0, 200, 0, 0.5) !important; box-shadow: 0 0 8px rgba(0, 200, 0, 0.1); }
-.mv-tally-pgm .mv-label { color: #ff4444 !important; }
-.mv-tally-pvw .mv-label.src { color: #00cc44 !important; }
+.mv-tally-pgm .mv-label { color: var(--program) !important; }
+.mv-tally-pvw .mv-label.src { color: var(--preview) !important; }
 
 .mv-input-num {
   margin-left: 4px; font-size: 8px; opacity: 0.5;
@@ -565,7 +565,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .placeholder-content { text-align: center; color: var(--text-dim); }
 .placeholder-icon { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; opacity: 0.5; margin-bottom: 6px; }
 .placeholder-text { font-size: 10px; color: var(--text-dim); }
-.placeholder-error { color: #ff6666; margin-top: 4px; font-size: 10px; opacity: 0.7; }
+.placeholder-error { color: var(--program); margin-top: 4px; font-size: 10px; opacity: 0.7; }
 .video-status { padding: 6px 10px; background: var(--surface); display: flex; align-items: center; gap: 6px; font-size: 10px; }
 .status-indicator.connected { color: var(--glow); }
 .status-indicator.disconnected { color: var(--text-dim); }
@@ -793,7 +793,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .animation-rec-btn.active {
   border-color: var(--program);
   background: var(--program);
-  color: #fff;
+  color: var(--fg);
   animation: anim-pulse 1s ease-in-out infinite;
 }
 .animation-rec-btn:disabled { opacity: 0.35; cursor: not-allowed; }
@@ -1130,7 +1130,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .ws-label { color: var(--text-dim); }
 .ws-value { color: var(--text-main); }
 .ws-mono { font-family: 'JetBrains Mono', monospace; letter-spacing: 0.08em; }
-.ws-status-on { color: var(--green, #4ade80); }
+.ws-status-on { color: var(--green, var(--preview)); }
 .ws-status-off { color: var(--text-dim); }
 .ws-actions-row { gap: 8px; justify-content: flex-start; padding-top: 8px; }
 .ws-disclaimer {
@@ -1146,11 +1146,11 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 }
 .ws-operator-dot {
   width: 6px; height: 6px; border-radius: 50%;
-  background: var(--green, #4ade80); flex-shrink: 0;
+  background: var(--green, var(--preview)); flex-shrink: 0;
 }
 .ws-section-danger .ws-section-header { color: var(--text-dim); }
-.ws-section-danger .ws-section-header:hover { color: #f87171; }
-.ws-section-danger .ws-section-header.expanded { color: #f87171; }
+.ws-section-danger .ws-section-header:hover { color: var(--program); }
+.ws-section-danger .ws-section-header.expanded { color: var(--program); }
 .btn-sm { font-size: 10px; padding: 4px 10px; }
 .btn-sm:hover:not(:disabled) {
   border-color: var(--metal-border-hover);
@@ -1162,7 +1162,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   transform: scale(0.98);
 }
 .btn-danger {
-  background: transparent; border: 1px solid #f87171; color: #f87171;
+  background: transparent; border: 1px solid var(--program); color: var(--program);
   border-radius: var(--radius); cursor: pointer; transition: all 0.12s;
 }
 .btn-danger:hover { background: rgba(248,113,113,0.15); }
@@ -1257,7 +1257,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 
 .btn-demo:hover:not(:disabled) {
   background: var(--water);
-  color: #fff;
+  color: var(--fg);
   box-shadow: var(--glow-shadow);
 }
 
@@ -1656,7 +1656,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   transition: all 0.12s;
 }
 
-.btn-remove:hover { border-color: rgba(255, 80, 80, 0.4); color: #ff6666; background: rgba(255, 80, 80, 0.06); }
+.btn-remove:hover { border-color: rgba(255, 80, 80, 0.4); color: var(--program); background: rgba(255, 80, 80, 0.06); }
 
 input::placeholder { color: var(--text-dim); }
 select option { background: var(--void); color: var(--text); }
@@ -1718,14 +1718,14 @@ select option { background: var(--void); color: var(--text); }
 .atem-input-btn.active.program {
   background: rgba(255, 40, 40, 0.2);
   border-color: rgba(255, 40, 40, 0.5);
-  color: #ff4444;
+  color: var(--program);
   box-shadow: 0 0 8px rgba(255, 40, 40, 0.15);
 }
 
 .atem-input-btn.active.preview {
   background: rgba(0, 200, 0, 0.12);
   border-color: rgba(0, 200, 0, 0.35);
-  color: #00cc44;
+  color: var(--preview);
   box-shadow: 0 0 8px rgba(0, 200, 0, 0.1);
 }
 
@@ -1748,9 +1748,9 @@ select option { background: var(--void); color: var(--text); }
   background-image: var(--metal);
 }
 
-.atem-btn-cut:hover { border-color: rgba(255, 40, 40, 0.4); color: #ff4444; background: rgba(255, 40, 40, 0.06); }
+.atem-btn-cut:hover { border-color: rgba(255, 40, 40, 0.4); color: var(--program); background: rgba(255, 40, 40, 0.06); }
 .atem-btn-auto:hover { border-color: var(--water-mid); color: var(--glow); background: var(--water-faint); }
-.atem-btn-ftb:hover { border-color: rgba(255, 180, 0, 0.4); color: #ffb400; background: rgba(255, 180, 0, 0.06); }
+.atem-btn-ftb:hover { border-color: rgba(255, 180, 0, 0.4); color: var(--amber); background: rgba(255, 180, 0, 0.06); }
 
 .atem-transition-style { display: flex; gap: 3px; }
 
@@ -1963,7 +1963,7 @@ select option { background: var(--void); color: var(--text); }
 
 .toast-success .toast-icon { background: var(--ok-green-dim); color: var(--ok-green); }
 .toast-error   .toast-icon { background: var(--danger-dim); color: var(--danger); }
-.toast-warning .toast-icon { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
+.toast-warning .toast-icon { background: rgba(245, 158, 11, 0.15); color: var(--amber); }
 .toast-info    .toast-icon { background: var(--water-subtle);       color: var(--glow); }
 
 .toast-success { border-color: rgba(34, 197, 94, 0.2); }
@@ -2014,11 +2014,11 @@ select option { background: var(--void); color: var(--text); }
 }
 
 .connected-badge.mode-remote {
-  color: #60a5fa; /* blue */
+  color: var(--active); /* blue */
 }
 
 .connected-badge.mode-relay {
-  color: #c084fc; /* purple */
+  color: var(--purple); /* purple */
 }
 
 /* ── Scene Loading States ──────────────────────────────────── */
@@ -2338,7 +2338,7 @@ select option { background: var(--void); color: var(--text); }
 
 .wizard-btn-primary {
   background: var(--water);
-  color: #fff;
+  color: var(--fg);
   border-color: var(--water);
   text-shadow: 0 1px 2px rgba(0,0,0,0.3);
 }
@@ -2425,7 +2425,7 @@ select option { background: var(--void); color: var(--text); }
   background: var(--ok-green);
 }
 .wizard-btn-finish:hover {
-  background: #1da34e;
+  background: var(--preview);
 }
 
 /* ── Wizard Footer ────────────────────────────────────────────────── */
@@ -2659,7 +2659,7 @@ select option { background: var(--void); color: var(--text); }
   padding: 2px 6px;
   border-radius: 8px;
   background: var(--water-dim, rgba(6,182,212,0.12));
-  color: var(--water, #06b6d4);
+  color: var(--water, var(--active));
   border: 1px solid rgba(6,182,212,0.25);
   white-space: nowrap;
   flex-shrink: 0;
@@ -2717,10 +2717,10 @@ select option { background: var(--void); color: var(--text); }
   background-image: var(--metal);
 }
 .wizard-switcher-type-card:hover {
-  border-color: var(--water, #06b6d4);
+  border-color: var(--water, var(--active));
 }
 .wizard-switcher-type-card.selected {
-  border-color: var(--water, #06b6d4);
+  border-color: var(--water, var(--active));
   background: rgba(6,182,212,0.07);
 }
 .wizard-switcher-type-icon {
@@ -2755,8 +2755,8 @@ select option { background: var(--void); color: var(--text); }
   transition: border-color 0.12s, background 0.12s;
 }
 .radio-dot.active {
-  border-color: var(--water, #06b6d4);
-  background: var(--water, #06b6d4);
+  border-color: var(--water, var(--active));
+  background: var(--water, var(--active));
   box-shadow: 0 0 0 3px rgba(6,182,212,0.15);
 }
 .wizard-virtual-switcher-info {
@@ -3113,10 +3113,10 @@ select option { background: var(--void); color: var(--text); }
 
 .backend-error-content {
   display: flex; align-items: center; gap: 8px;
-  font-size: 12px; color: #ff6b6b; font-weight: 500;
+  font-size: 12px; color: var(--program); font-weight: 500;
 }
 
-.backend-error-content svg { flex-shrink: 0; stroke: #ff6b6b; }
+.backend-error-content svg { flex-shrink: 0; stroke: var(--program); }
 
 .backend-error-actions { display: flex; gap: 6px; }
 
@@ -3125,7 +3125,7 @@ select option { background: var(--void); color: var(--text); }
   border-radius: var(--radius);
   border: 1px solid rgba(255, 100, 100, 0.3);
   background: rgba(255, 100, 100, 0.1);
-  color: #ff8888;
+  color: var(--program);
   font-size: 11px; font-weight: 600;
   cursor: pointer;
   transition: all 0.12s;
@@ -3158,10 +3158,10 @@ select option { background: var(--void); color: var(--text); }
   height: 32px;
 }
 .loading-logo .brand-mark span { display: block; border-radius: 1px; }
-.loading-logo .brand-mark span:nth-child(1) { background: #ffffff; }
-.loading-logo .brand-mark span:nth-child(2) { background: #ffffff; }
-.loading-logo .brand-mark span:nth-child(3) { background: #ffffff; }
-.loading-logo .brand-mark span:nth-child(4) { background: #ffffff; }
+.loading-logo .brand-mark span:nth-child(1) { background: var(--fg); }
+.loading-logo .brand-mark span:nth-child(2) { background: var(--fg); }
+.loading-logo .brand-mark span:nth-child(3) { background: var(--fg); }
+.loading-logo .brand-mark span:nth-child(4) { background: var(--fg); }
 @keyframes loadingPulse {
   0%, 100% { opacity: 0.7; }
   50% { opacity: 1; }
@@ -3356,7 +3356,7 @@ select option { background: var(--void); color: var(--text); }
   border-radius: 4px;
   background: var(--water);
   border: none;
-  color: #fff;
+  color: var(--fg);
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
@@ -3934,7 +3934,7 @@ select option { background: var(--void); color: var(--text); }
 }
 .btn-card-delete:hover {
   border-color: rgba(255, 80, 80, 0.4);
-  color: #ff6666;
+  color: var(--program);
   background: rgba(255, 80, 80, 0.06);
 }
 
@@ -4061,7 +4061,7 @@ select option { background: var(--void); color: var(--text); }
   background: var(--hover);
 }
 .btn-row-delete:hover {
-  color: #ff6666;
+  color: var(--program);
   border-color: rgba(255, 80, 80, 0.4);
   background: rgba(255, 80, 80, 0.06);
 }
@@ -4150,7 +4150,7 @@ select option { background: var(--void); color: var(--text); }
 .btn-join-connect {
   padding: 14px 28px;
   background: var(--water);
-  color: #fff;
+  color: var(--fg);
   border: 1px solid var(--water);
   border-radius: var(--radius);
   font-size: 11px;
@@ -4409,14 +4409,14 @@ select option { background: var(--void); color: var(--text); }
   background: var(--danger);
   border: 1px solid var(--danger);
   border-radius: var(--radius);
-  color: #fff;
+  color: var(--fg);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.12s;
 }
 .btn-modal-delete:hover {
-  background: #dc2626;
+  background: var(--program);
   box-shadow: 0 0 8px rgba(239, 68, 68, 0.2);
 }
 
@@ -4458,7 +4458,7 @@ select option { background: var(--void); color: var(--text); }
 .join-code-badge.relay-connecting {
   background: rgba(255, 165, 0, 0.1);
   border-color: rgba(255, 165, 0, 0.25);
-  color: #ffa500;
+  color: var(--amber);
   font-family: inherit;
   letter-spacing: 0;
 }
@@ -4724,8 +4724,8 @@ select option { background: var(--void); color: var(--text); }
   border-color: var(--text-dim);
 }
 .theater-toggle.active {
-  color: var(--accent, #4a9eff);
-  border-color: var(--accent, #4a9eff);
+  color: var(--accent, var(--active));
+  border-color: var(--accent, var(--active));
 }
 
 /* Compact ATEM strip shown in theater mode */
@@ -4747,8 +4747,8 @@ select option { background: var(--void); color: var(--text); }
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
-.atem-compact-label.pgm { color: #e84040; }
-.atem-compact-label.pvw { color: #40c040; }
+.atem-compact-label.pgm { color: var(--program); }
+.atem-compact-label.pvw { color: var(--preview); }
 .atem-compact-source {
   font-size: 12px;
   font-weight: 600;
@@ -4887,7 +4887,7 @@ select option { background: var(--void); color: var(--text); }
 }
 .ptz-cam-dot.ok       { background: var(--preview); }
 .ptz-cam-dot.error    { background: var(--program); }
-.ptz-cam-dot.warn     { background: #d4a017; }
+.ptz-cam-dot.warn     { background: var(--amber); }
 .ptz-cam-name {
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -5105,12 +5105,12 @@ select option { background: var(--void); color: var(--text); }
 }
 .btn-handoff.handed-off {
   background: var(--purple);
-  color: #fff;
+  color: var(--fg);
   border-color: var(--purple);
 }
 .btn-handoff.handed-off:hover {
-  background: #7c4ddb;
-  border-color: #7c4ddb;
+  background: var(--purple);
+  border-color: var(--purple);
 }
 
 /* ────────────────────── Handoff Banner ────────────────────── */
@@ -5146,7 +5146,7 @@ select option { background: var(--void); color: var(--text); }
 }
 .btn-resume-inline:hover {
   background: var(--purple);
-  color: #fff;
+  color: var(--fg);
 }
 
 /* Controls disabled overlay handled by .workspace-stack.controls-disabled */
@@ -5326,7 +5326,7 @@ select option { background: var(--void); color: var(--text); }
   bottom: calc(100% + 6px);
   right: 0;
   width: 240px;
-  background: #0d0f14;
+  background: var(--bg);
   border: 1px solid var(--metal-border-hover);
   border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
@@ -5563,7 +5563,7 @@ select option { background: var(--void); color: var(--text); }
   border-radius: 50%;
   background: rgba(255, 59, 48, 0.12);
   border: 2px solid rgba(255, 59, 48, 0.4);
-  color: #ff3b30;
+  color: var(--program);
   font-size: 28px;
   font-weight: 700;
   display: flex;
@@ -5602,7 +5602,7 @@ select option { background: var(--void); color: var(--text); }
 }
 .error-boundary-btn.primary {
   background: var(--water);
-  color: #fff;
+  color: var(--fg);
   border-color: var(--water);
   text-shadow: 0 1px 2px rgba(0,0,0,0.3);
 }
@@ -6252,7 +6252,7 @@ select option { background: var(--void); color: var(--text); }
   font-size: 11px;
 }
 .stream-live-badge {
-  background: #e53e3e; color: #fff; padding: 1px 6px; border-radius: 3px;
+  background: var(--program); color: var(--fg); padding: 1px 6px; border-radius: 3px;
   font-size: 9px; font-weight: 800; letter-spacing: 0.05em;
   animation: livePulse 2s ease-in-out infinite;
 }
@@ -6264,7 +6264,7 @@ select option { background: var(--void); color: var(--text); }
 .stream-active-dest { color: var(--text-dim); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stream-active-uptime { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .btn-stream-stop {
-  background: rgba(229,62,62,0.15); color: #e53e3e; border: none; border-radius: 3px;
+  background: rgba(229,62,62,0.15); color: var(--program); border: none; border-radius: 3px;
   padding: 3px 8px; font-size: 10px; font-weight: 600; cursor: pointer;
 }
 .btn-stream-stop:hover { background: rgba(229,62,62,0.3); }
@@ -6307,11 +6307,11 @@ select option { background: var(--void); color: var(--text); }
 .btn-stream-cancel:hover { border-color: var(--line-strong); color: var(--fg); background: var(--bg-2); }
 .btn-stream-cancel:active { background: var(--bg-1); transform: scale(0.98); }
 .btn-stream-go-live {
-  background: #e53e3e; border: none; border-radius: 4px;
-  color: #fff; padding: 6px 16px; font-size: 11px; font-weight: 700; cursor: pointer;
+  background: var(--program); border: none; border-radius: 4px;
+  color: var(--fg); padding: 6px 16px; font-size: 11px; font-weight: 700; cursor: pointer;
   transition: background 0.15s;
 }
-.btn-stream-go-live:hover { background: #c53030; }
+.btn-stream-go-live:hover { background: var(--program); }
 .btn-stream-go-live:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* ── Reconnecting banner ───────────────────────────────────── */
@@ -6321,7 +6321,7 @@ select option { background: var(--void); color: var(--text); }
   gap: 8px;
   background: rgba(214, 158, 46, 0.12);
   border-bottom: 1px solid rgba(214, 158, 46, 0.35);
-  color: #d69e2e;
+  color: var(--amber);
   font-size: 11px;
   padding: 5px 12px;
   position: relative;
@@ -6331,7 +6331,7 @@ select option { background: var(--void); color: var(--text); }
   width: 11px;
   height: 11px;
   border: 2px solid rgba(214, 158, 46, 0.3);
-  border-top-color: #d69e2e;
+  border-top-color: var(--amber);
   border-radius: 50%;
   animation: reconnect-spin 0.8s linear infinite;
   flex-shrink: 0;
@@ -6341,7 +6341,7 @@ select option { background: var(--void); color: var(--text); }
   margin-left: auto;
   background: none;
   border: none;
-  color: #d69e2e;
+  color: var(--amber);
   font-size: 15px;
   cursor: pointer;
   padding: 0 2px;
@@ -6364,9 +6364,9 @@ select option { background: var(--void); color: var(--text); }
   flex-shrink: 0;
   transition: background 0.3s;
 }
-.conn-dot-ok    { background: #48bb78; }
-.conn-dot-warn  { background: #d69e2e; animation: conn-pulse 1.4s ease-in-out infinite; }
-.conn-dot-error { background: #e53e3e; }
+.conn-dot-ok    { background: var(--preview); }
+.conn-dot-warn  { background: var(--amber); animation: conn-pulse 1.4s ease-in-out infinite; }
+.conn-dot-error { background: var(--program); }
 @keyframes conn-pulse {
   0%, 100% { opacity: 1; }
   50%       { opacity: 0.35; }
@@ -6641,7 +6641,7 @@ select option { background: var(--void); color: var(--text); }
 .fls-btn-primary {
   background: var(--water);
   border-color: var(--water);
-  color: #fff;
+  color: var(--fg);
 }
 .fls-btn-primary:hover:not(:disabled) {
   background: var(--glow);
@@ -6915,7 +6915,7 @@ select option { background: var(--void); color: var(--text); }
   min-height: 0;
 }
 .accent-ai-production {
-  background: linear-gradient(180deg, #4ade80 0%, #22c55e 100%);
+  background: linear-gradient(180deg, var(--preview) 0%, var(--preview) 100%);
 }
 
 .ai-prod-body {
@@ -6960,8 +6960,8 @@ select option { background: var(--void); color: var(--text); }
 .ai-master-btn:active { transform: scale(0.98); }
 .ai-master-btn.on {
   background: rgba(34, 197, 94, 0.15);
-  border-color: #22c55e;
-  color: #4ade80;
+  border-color: var(--preview);
+  color: var(--preview);
   box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.2), inset 0 0 12px rgba(74, 222, 128, 0.08);
 }
 .ai-master-btn.on:hover {
@@ -6971,8 +6971,8 @@ select option { background: var(--void); color: var(--text); }
 }
 .ai-master-btn.off {
   background: rgba(220, 38, 38, 0.1);
-  border-color: #dc2626;
-  color: #f87171;
+  border-color: var(--program);
+  color: var(--program);
 }
 .ai-master-btn.off:hover {
   background: rgba(220, 38, 38, 0.18);
@@ -7041,7 +7041,7 @@ select option { background: var(--void); color: var(--text); }
   font-variant-numeric: tabular-nums;
 }
 .ai-status-value.has-primary {
-  color: #4ade80;
+  color: var(--preview);
   font-weight: 600;
 }
 
@@ -7067,7 +7067,7 @@ select option { background: var(--void); color: var(--text); }
   background: rgba(34, 197, 94, 0.08);
 }
 .ai-mic-cell.primary {
-  border-color: #22c55e;
+  border-color: var(--preview);
   box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.4);
 }
 .ai-mic-dot {
@@ -7078,8 +7078,8 @@ select option { background: var(--void); color: var(--text); }
   flex-shrink: 0;
 }
 .ai-mic-dot.hot {
-  background: #4ade80;
-  box-shadow: 0 0 6px #4ade80;
+  background: var(--preview);
+  box-shadow: 0 0 6px var(--preview);
   animation: ai-mic-pulse 1.4s ease-in-out infinite;
 }
 @keyframes ai-mic-pulse {
@@ -7102,7 +7102,7 @@ select option { background: var(--void); color: var(--text); }
 .ai-mic-meter-fill {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, #4ade80 0%, #facc15 75%, #ef4444 100%);
+  background: linear-gradient(90deg, var(--preview) 0%, var(--amber) 75%, var(--program) 100%);
   transition: width 0.08s linear;
 }
 
@@ -7148,8 +7148,8 @@ select option { background: var(--void); color: var(--text); }
 }
 .ai-prod-buttons .override-active {
   background: rgba(250, 204, 21, 0.15);
-  border-color: #facc15;
-  color: #facc15;
+  border-color: var(--amber);
+  color: var(--amber);
 }
 
 /* ─── AI Mapping Modal ──────────────────────────────────────── */
@@ -7173,7 +7173,7 @@ select option { background: var(--void); color: var(--text); }
   padding: 8px 12px;
   background: var(--bg-1);
   border-radius: var(--radius);
-  border-left: 2px solid #22c55e;
+  border-left: 2px solid var(--preview);
 }
 
 .ai-mapping-grid {
@@ -7297,7 +7297,7 @@ select option { background: var(--void); color: var(--text); }
 .video-source-audio-section input:focus,
 .video-source-audio-section select:focus {
   outline: none;
-  border-color: var(--water-mid, #22d3ee);
+  border-color: var(--water-mid, var(--active));
   box-shadow: var(--focus);
 }
 
@@ -7309,7 +7309,7 @@ select option { background: var(--void); color: var(--text); }
   padding: 2px 6px;
   border-radius: 3px;
   background: var(--water-dim, rgba(6,182,212,0.15));
-  color: var(--water, #06b6d4);
+  color: var(--water, var(--active));
   flex-shrink: 0;
   min-width: 32px;
   text-align: center;
@@ -7345,7 +7345,7 @@ select option { background: var(--void); color: var(--text); }
 
 .video-source-remove:hover {
   opacity: 1;
-  color: var(--red, #ef4444);
+  color: var(--red, var(--program));
 }
 
 .video-source-add-row {
@@ -7413,14 +7413,14 @@ select option { background: var(--void); color: var(--text); }
 }
 
 .switcher-type-btn:hover {
-  border-color: var(--water, #06b6d4);
+  border-color: var(--water, var(--active));
   color: var(--text);
 }
 
 .switcher-type-btn.active {
-  border-color: var(--water, #06b6d4);
+  border-color: var(--water, var(--active));
   background: rgba(6,182,212,0.1);
-  color: var(--water, #06b6d4);
+  color: var(--water, var(--active));
 }
 
 .virtual-switcher-note {
