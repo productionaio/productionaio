@@ -113,10 +113,10 @@ function HomeScreen({
             if (resp?.status === 'ok') {
                 toast.success('Exported', resp.message);
             } else if (resp?.status !== 'canceled') {
-                toast.error('Export Failed', resp?.message || 'Unknown error');
+                toast.error('Export Failed', resp?.message || resp?.error?.message || resp?.error || 'Unknown error');
             }
         } catch (err) {
-            toast.error('Export Failed', err.message);
+            toast.error('Export Failed', err.message || err.response?.message || 'Unknown error');
         }
     };
 
@@ -127,10 +127,10 @@ function HomeScreen({
                 toast.success('Imported', resp.message);
                 window.location.reload();
             } else if (resp?.status !== 'canceled') {
-                toast.error('Import Failed', resp?.message || 'Unknown error');
+                toast.error('Import Failed', resp?.message || resp?.error?.message || resp?.error || 'Unknown error');
             }
         } catch (err) {
-            toast.error('Import Failed', err.message);
+            toast.error('Import Failed', err.message || err.response?.message || 'Unknown error');
         }
     };
 

@@ -5,7 +5,7 @@
  *   { camera_id, preset, atem_input? }
  *
  * Also configures the default shot (used when all channels are silent) and
- * the threshold sensitivity in dBFS.
+ * the volume threshold (dBFS) below which a mic is treated as silent.
  *
  * Mirrors the visual idiom of SetupWizard but is a simpler single-step modal.
  */
@@ -132,7 +132,7 @@ function MicCameraMappingModal({
                 <div className="wizard-body ai-mapping-body">
                     <div className="ai-mapping-help">
                         Pick which camera + PTZ preset (and optional ATEM input) each
-                        mixer channel should drive when its mic becomes the dominant voice.
+                        mixer channel should drive when its mic becomes the loudest microphone.
                         Leave a row blank to ignore that channel.
                     </div>
 
@@ -166,7 +166,12 @@ function MicCameraMappingModal({
                     <div className="ai-mapping-section">
                         <h3>Detection sensitivity</h3>
                         <div className="ai-threshold-control">
-                            <label htmlFor="ai-threshold">Threshold</label>
+                            <label
+                                htmlFor="ai-threshold"
+                                title="Volume threshold (dBFS) — mics quieter than this are treated as silent"
+                            >
+                                Volume threshold
+                            </label>
                             <input
                                 id="ai-threshold"
                                 type="range"
@@ -175,8 +180,11 @@ function MicCameraMappingModal({
                                 step="1"
                                 value={draftThreshold}
                                 onChange={(e) => setDraftThreshold(parseInt(e.target.value, 10))}
+                                title="Volume threshold (dBFS) — mics quieter than this are treated as silent"
                             />
-                            <span className="ai-threshold-value">{draftThreshold} dBFS</span>
+                            <span className="ai-threshold-value" title="dBFS = decibels relative to full scale (volume threshold)">
+                                {draftThreshold} dBFS
+                            </span>
                         </div>
                     </div>
                 </div>
