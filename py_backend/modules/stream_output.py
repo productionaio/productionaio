@@ -35,6 +35,22 @@ _lock = threading.Lock()
 
 
 def _find_ffmpeg() -> Optional[str]:
+    """Find ffmpeg binary.
+
+    Resolution order:
+      1. Bundled binary in extraResources (packaged .app / Windows installer).
+         PAIO_RESOURCES_PATH is set by main.js when spawning the backend.
+      2. System PATH — picks up Homebrew / system installs in dev mode.
+    """
+    # 1. Bundled binary (packaged build)
+    resources_path = os.environ.get('PAIO_RESOURCES_PATH')
+    if resources_path:
+        binary_name = 'ffmpeg.exe' if os.name == 'nt' else 'ffmpeg'
+        bundled = os.path.join(resources_path, binary_name)
+        if os.path.isfile(bundled) and os.access(bundled, os.X_OK):
+            return bundled
+
+    # 2. System PATH (dev mode / Homebrew)
     return shutil.which('ffmpeg')
 
 

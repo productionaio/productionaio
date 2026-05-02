@@ -258,7 +258,7 @@ async function sendEmail(toEmail, { subject, html, text }) {
 // Renewal email — confirms an annual cycle billed and reminds the customer of
 // their key in case they lost the original delivery.
 function renderRenewalEmail(key, nextRenewalDate) {
-    const supportEmail = 'admin@maybeimdreaming.com';
+    const supportEmail = 'support@productionaio.com';
     const downloadUrl = 'https://productionaio.com/download.html';
     const dateStr = nextRenewalDate
         ? nextRenewalDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
@@ -324,7 +324,7 @@ function renderRenewalEmail(key, nextRenewalDate) {
 // enforce that. This matches the pricing.html FAQ ("you keep using the version
 // you had on the day your license expired").
 function renderCancellationEmail(periodEndDate) {
-    const supportEmail = 'admin@maybeimdreaming.com';
+    const supportEmail = 'support@productionaio.com';
     const dateStr = periodEndDate
         ? periodEndDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
         : null;
