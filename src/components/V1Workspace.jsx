@@ -819,7 +819,8 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
                                 <span className="v1-label-dim" style={{ padding: '8px 0', fontSize: 10.5 }}>Scanning for devices…</span>
                             ) : captureDevices.length === 0 ? (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
-                                    <span className="v1-label-dim" style={{ fontSize: 10.5 }}>No capture devices found.</span>
+                                    <span className="v1-label-dim" style={{ fontSize: 10.5 }}>No USB/HDMI capture devices found.</span>
+                                    <span className="v1-label-dim" style={{ fontSize: 10, color: 'var(--fg-muted)' }}>Connect a capture card and rescan, or add NDI/RTSP sources via project settings.</span>
                                     <button onClick={refreshCaptureDevices} style={{ background: 'var(--card-2)', border: '1px solid var(--line)', borderRadius: 3, color: 'var(--fg-muted)', padding: '3px 10px', fontFamily: 'var(--mono-v1)', fontSize: 10, cursor: 'pointer' }}>↻ Rescan</button>
                                 </div>
                             ) : (
@@ -1344,6 +1345,8 @@ function V1Shell({
                             )}
                         </div>
                     )}
+                    {(onOpenAiMapping || onAiToggleEnabled) && (
+                        <div className="v1-ai-btn-group">
                     {onOpenAiMapping && (
                         <button
                             className="v1-icon-btn"
@@ -1414,6 +1417,8 @@ function V1Shell({
                                     </div>
                                 </div>
                             )}
+                        </div>
+                    )}
                         </div>
                     )}
                     {(onStreamStart || isLive) && (

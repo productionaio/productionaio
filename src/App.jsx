@@ -2441,6 +2441,7 @@ function App() {
                 ioSection={connectedChurch && currentView === VIEW.CONTROL ? {
                     mixerState,
                     streamOutputs,
+                    captureDevices,
                     onMixerSetSource: (channel, source) => handleCommand('MIXER_SET_SOURCE', { channel, source }),
                     onStreamStart: (id, config) => handleCommand('START_STREAM', { stream_id: id, ...config })
                         .then(r => { if (r?.status === 'ok') handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; }),

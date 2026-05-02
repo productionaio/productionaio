@@ -202,6 +202,7 @@ function WorkspaceSettings({
                                                 streamOutputs={ioSection.streamOutputs}
                                                 onStart={ioSection.onStreamStart}
                                                 onStop={ioSection.onStreamStop}
+                                                captureDevices={ioSection.captureDevices || []}
                                             />
                                         </div>
                                     </div>
@@ -254,42 +255,6 @@ function WorkspaceSettings({
                                             <div className="controller-map-row"><span className="controller-key">X</span><span>Recall Scene</span></div>
                                             <div className="controller-map-row"><span className="controller-key">B</span><span>Audio Focus</span></div>
                                         </div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* ─── About ─── */}
-                        <div className="ws-section">
-                            <div
-                                className={`ws-section-header ${expandedSection === 'about' ? 'expanded' : ''}`}
-                                onClick={() => toggleSection('about')}
-                            >
-                                <span className="ws-section-icon">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                                </span>
-                                <span>About</span>
-                                <span className="ws-section-chevron">{expandedSection === 'about' ? '\u25B4' : '\u25BE'}</span>
-                            </div>
-                            {expandedSection === 'about' && (
-                                <div className="ws-section-body">
-                                    {appVersion && (
-                                        <div className="ws-info-row">
-                                            <span className="ws-label">Version</span>
-                                            <span className="ws-value">v{appVersion}</span>
-                                        </div>
-                                    )}
-                                    <div className="ws-info-row ws-actions-row">
-                                        <button className="btn-secondary btn-sm" onClick={onCheckUpdates}>
-                                            Check for Updates
-                                        </button>
-                                    </div>
-                                    <div className="ws-disclaimer">
-                                        Production AIO is an independent software tool and is not affiliated with,
-                                        endorsed by, or sponsored by Blackmagic Design, Microsoft, or any other
-                                        third-party hardware or software manufacturer. All product names, trademarks,
-                                        and brand names are the property of their respective owners and are referenced
-                                        solely to describe compatibility.
                                     </div>
                                 </div>
                             )}

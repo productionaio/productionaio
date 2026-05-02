@@ -8,12 +8,12 @@
 function StreamOutputPanel({ streamOutputs, onStart, onStop, captureDevices }) {
     const [showAdd, setShowAdd] = React.useState(false);
 
-    // Build initial source: prefer first capture device if available, else decklink
+    // Build initial source: prefer first capture device if available
     const defaultSource = React.useMemo(() => {
         if (captureDevices && captureDevices.length > 0 && captureDevices[0].streamId) {
             return captureDevices[0].streamId;
         }
-        return 'decklink-program';
+        return '';
     }, [captureDevices]);
 
     const [form, setForm] = React.useState({
@@ -38,7 +38,7 @@ function StreamOutputPanel({ streamOutputs, onStart, onStop, captureDevices }) {
         { label: 'Twitch', url: 'rtmp://live.twitch.tv/app' },
     ];
 
-    // Build sources: capture devices first, then DeckLink options
+    // Build sources from connected capture devices
     const SOURCES = React.useMemo(() => {
         const sources = [];
         if (captureDevices && captureDevices.length > 0) {
@@ -48,8 +48,6 @@ function StreamOutputPanel({ streamOutputs, onStart, onStop, captureDevices }) {
                 }
             });
         }
-        sources.push({ value: 'decklink-program', label: 'Program (DeckLink)' });
-        sources.push({ value: 'decklink-multiview', label: 'Multiview (DeckLink)' });
         return sources;
     }, [captureDevices]);
 
@@ -162,7 +160,9 @@ function StreamOutputPanel({ streamOutputs, onStart, onStop, captureDevices }) {
                         value: form.source,
                         onChange: (e) => setForm(prev => ({ ...prev, source: e.target.value })),
                     },
-                        SOURCES.map(s => React.createElement('option', { key: s.value, value: s.value }, s.label))
+                        SOURCES.length === 0
+                            ? React.createElement('option', { value: '' }, 'No sources configured')
+                            : SOURCES.map(s => React.createElement('option', { key: s.value, value: s.value }, s.label))
                     ),
                 ),
                 React.createElement('div', { className: 'stream-form-row' },
