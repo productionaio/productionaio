@@ -1574,14 +1574,6 @@ app.whenReady().then(() => {
                         }
                     }
                 },
-                {
-                    label: 'Setup Wizard...',
-                    click: () => {
-                        if (mainWindow && !mainWindow.isDestroyed()) {
-                            mainWindow.webContents.send('menu-action', 'redo-setup');
-                        }
-                    }
-                },
                 { type: 'separator' },
                 {
                     label: 'Disconnect',

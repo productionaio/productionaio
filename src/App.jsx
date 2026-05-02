@@ -112,7 +112,7 @@ function App() {
     const [currentView, setCurrentView] = React.useState(VIEW.LOADING);
     const [profiles, setProfiles] = React.useState([]);
     const [lastConnectedProfile, setLastConnectedProfile] = React.useState(null);
-    const [showWizard, setShowWizard] = React.useState(false);
+
     const [showFirstLaunchSetup, setShowFirstLaunchSetup] = React.useState(false);
     const [licenseStatus, setLicenseStatus] = React.useState(null);
     const [bridgeStatus, setBridgeStatus] = React.useState(null);
@@ -1789,46 +1789,14 @@ function App() {
         startup();
     }, []);
 
-    // Setup wizard completion handler
-    const handleWizardComplete = async (profileData) => {
-        setShowWizard(false);
 
-        // Save the profile (best effort — CONNECT_CHURCH also auto-saves as fallback)
-        try {
-            await handleCommand('SAVE_PROFILE', { profile: profileData });
-        } catch (e) {
-            console.warn('SAVE_PROFILE failed, will auto-save on connect:', e.message || e);
-        }
-
-        // Connect with the new profile
-        setIsConnecting(true);
-        setCurrentView(VIEW.CONTROL);
-        try {
-            const response = await handleCommand('CONNECT_CHURCH', profileData);
-            if (response.status === 'ok') {
-                handleConnect(profileData, response);
-                toast.success('Connected', `Connected to ${profileData.name}`);
-            } else {
-                setIsConnecting(false);
-                setCurrentView(VIEW.HOME);
-            }
-        } catch (e) {
-            setIsConnecting(false);
-            setCurrentView(VIEW.HOME);
-            toast.error('Connection Failed', 'Could not connect to devices');
-        }
-
-        // Refresh profiles list
-        refreshProfiles();
-    };
-
-    // First-launch setup completion — write flag, save profile, connect
-    const handleFirstLaunchComplete = async (profileData) => {
+    // First-launch setup completion — write flag, then open project drawer
+    const handleFirstLaunchComplete = async () => {
         setShowFirstLaunchSetup(false);
         try {
             await ipcRenderer.invoke('complete-setup');
         } catch (e) { /* best effort */ }
-        await handleWizardComplete(profileData);
+        setIsModalOpen(true);
     };
 
     // First-launch setup skipped — write flag so it won't show again
@@ -1839,12 +1807,6 @@ function App() {
         } catch (e) { /* best effort */ }
     };
 
-    // Remote wizard complete — operator pushes config to bridge via relay
-    const handleRemoteWizardComplete = async (profileData) => {
-        setShowWizard(false);
-        toast.info('Pushing Config', `Sending configuration to ${connectedChurch?.name || 'bridge'}...`);
-        await handlePushConfig(profileData);
-    };
 
     // Refresh profiles and operator bridges from backend
     const refreshProfiles = async () => {
@@ -1978,12 +1940,12 @@ function App() {
                             setProfiles(resp.profiles);
                             toast.info('Select Project', `"${result.bridgeName}" has ${resp.profiles.length} project(s) — choose one to connect`);
                         } else {
-                            // No projects at all — show wizard for remote config
-                            setShowWizard(true);
+                            // No projects at all — open project drawer for remote config
+                            setIsModalOpen(true);
                             toast.info('Remote Setup', `"${result.bridgeName}" needs configuration`);
                         }
                     }).catch(() => {
-                        setShowWizard(true);
+                        setIsModalOpen(true);
                         toast.info('Remote Setup', `"${result.bridgeName}" needs configuration`);
                     });
                     return;
@@ -2051,7 +2013,7 @@ function App() {
                     cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'connected' }; return acc; }, {}),
                 });
 
-                setShowWizard(false);
+                setIsModalOpen(false);
                 setStatus(`Remote: ${updatedChurch.name}`);
                 toast.success('Setup Complete', `${updatedChurch.name} configured and connected`);
 
@@ -2317,7 +2279,7 @@ function App() {
                             ) : (
                                 <div className="remote-picker-empty">No projects found on this bridge.</div>
                             )}
-                            <button className="btn-secondary" onClick={() => setShowWizard(true)} style={{marginTop: '12px'}}>
+                            <button className="btn-secondary" onClick={() => setIsModalOpen(true)} style={{marginTop: '12px'}}>
                                 + New Project
                             </button>
                         </div>
@@ -2538,7 +2500,7 @@ function App() {
             {/* Gamepad Controller — always mounted when in control view */}
             {currentView === VIEW.CONTROL && connectedChurch && (
                 <GamepadController
-                    enabled={!isModalOpen && !isWorkspaceSettingsOpen && !showWizard && !showGlobalSettings}
+                    enabled={!isModalOpen && !isWorkspaceSettingsOpen && !showGlobalSettings}
                     atemInputCount={connectedChurch?.atem_ip ? 8 : 0}
                     currentPreview={atemState?.mes?.['0']?.preview}
                     currentME={gamepadME}
@@ -2633,14 +2595,6 @@ function App() {
                 />
             )}
 
-            {/* Setup Wizard — overlay on any view */}
-            {showWizard && (
-                <SetupWizard
-                    onComplete={connectedChurch?._relay ? handleRemoteWizardComplete : handleWizardComplete}
-                    onCancel={() => setShowWizard(false)}
-                    isRemote={!!connectedChurch?._relay}
-                />
-            )}
 
             {showAiMappingModal && (
                 <MicCameraMappingModal
