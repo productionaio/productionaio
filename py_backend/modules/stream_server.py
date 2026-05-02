@@ -14,6 +14,7 @@ WebRTC signaling endpoint (used by VideoPlayer.jsx):
 
 from __future__ import annotations
 
+import atexit
 import io
 import json as _json
 import os
@@ -231,6 +232,8 @@ def _write_go2rtc_config(port: int, streams: Optional[Dict[str, str]] = None) ->
         lines = [
             'api:',
             f'  listen: ":{port}"',
+            'rtsp:',
+            '  listen: ":8554"',
             'webrtc:',
             '  ice_servers:',
             '    - urls: ["stun:stun.l.google.com:19302"]',
@@ -374,6 +377,18 @@ def stop_stream_server():
             print("  🔌 go2rtc stream server stopped", flush=True)
         _process = None
         _streams.clear()
+
+
+# Ensure go2rtc is killed when Python exits for any reason (crash, SIGKILL, dev
+# mode Ctrl+C) — without this the go2rtc process can become an orphan that holds
+# camera resources after the app closes.
+def _atexit_stop():
+    try:
+        stop_stream_server()
+    except Exception:
+        pass
+
+atexit.register(_atexit_stop)
 
 
 def add_stream(camera_id: str, source_url: str) -> bool:

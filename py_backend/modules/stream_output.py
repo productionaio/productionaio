@@ -30,6 +30,8 @@ from typing import Dict, Optional, Any
 
 from modules.stream_server import GO2RTC_PORT
 
+GO2RTC_RTSP_PORT = 8554  # go2rtc RTSP output port (configured in go2rtc.yaml)
+
 _streams: Dict[str, Dict[str, Any]] = {}  # id → { proc, config, started_at, ... }
 _lock = threading.Lock()
 
@@ -86,14 +88,19 @@ def start_stream(stream_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
     if not url:
         return {"status": "error", "message": "No destination URL provided"}
 
-    # Build input from go2rtc RTSP
-    input_url = f"http://localhost:{GO2RTC_PORT}/api/stream.mp4?src={source}"
+    # Build input: pull from go2rtc RTSP output (much more reliable for re-streaming
+    # than the HTTP MP4 endpoint — RTSP delivers native real-time packetized video).
+    input_url = f"rtsp://localhost:{GO2RTC_RTSP_PORT}/{source}"
 
-    # Build ffmpeg command
-    cmd = [ffmpeg, '-re']
-
-    # Input
-    cmd += ['-i', input_url]
+    # Build ffmpeg command.
+    # -rtsp_transport tcp   — avoids UDP packet loss on local loopback
+    # -use_wallclock_as_timestamps 1 — fixes DTS/PTS gaps when go2rtc restarts
+    cmd = [
+        ffmpeg,
+        '-rtsp_transport', 'tcp',
+        '-use_wallclock_as_timestamps', '1',
+        '-i', input_url,
+    ]
 
     # Video encoding
     cmd += [
