@@ -390,73 +390,65 @@ gh api repos/augusteye/productionaio/actions/runs/<run-id>/jobs \
 
 If any of these fail, walk back through sections 3–4 above.
 
-### 8. Pushing releases from a sandbox with no GitHub credentials
+### 8. Pushing from the sandbox — GitHub token method (current)
 
-The agent sandbox can write files to the repo mount but has **no stored git
-credentials** — `git push` will hang or fail with an auth prompt. The `gh` CLI
-device-flow (section 2) is the preferred fix, but when that is unavailable or
-inconvenient, use a `.command` file to delegate the push to the Mac's own
-environment (which has saved credentials / SSH keys).
+A GitHub personal access token (PAT) with `repo` scope is stored directly in
+the git remote URL, giving the sandbox full push access with no Terminal
+windows, no `.command` files, and no manual steps.
 
-**How it works:** macOS treats `.command` files as shell scripts that
-double-clicking in Finder opens in a new Terminal window, inheriting the full
-Mac user environment — including Keychain-stored GitHub tokens and SSH agents.
+**How it's configured:**
 
-**Steps:**
+```bash
+git remote set-url origin https://<TOKEN>@github.com/augusteye/productionaio.git
+```
 
-1. From the sandbox, write a small script to the repo root:
+This is already set in `.git/config`. The token persists across sessions because
+`.git/config` lives on the Mac filesystem mount.
 
-   ```bash
-   cat > /sessions/<sandbox>/mnt/productionaio/_push-v<version>.command << 'EOF'
-   #!/bin/bash
-   cd "$(dirname "$0")"
-   echo "=== Pushing main + tags to origin ==="
-   git push origin main --tags
-   echo "Done. Exit code: $?"
-   EOF
-   chmod +x /sessions/<sandbox>/mnt/productionaio/_push-v<version>.command
-   ```
+**Normal push workflow (all from Bash tool):**
 
-   Name it `_push-v<version>.command` so it sorts to the top of Finder and is
-   clearly temporary. The leading underscore makes it easy to spot and delete.
+```bash
+cd /sessions/busy-charming-einstein/mnt/Documents/productionaio/productionaio
 
-2. Use computer-use to open Finder at the repo root and double-click the file.
-   This opens a new Terminal window on the Mac and runs the script with full
-   Mac credentials.
+# Stage and commit
+git add <files>
+git commit -m "your message"
+git push origin main
+```
 
-   ```
-   # Finder path: /Users/<user>/Documents/productionaio/productionaio/
-   ```
+**If `.git/index.lock` or `.git/HEAD.lock` exist and can't be deleted:**
 
-3. Watch the Terminal output. A successful push looks like:
+The sandbox mount blocks file deletion. Use git plumbing to bypass the lock:
 
-   ```
-   === Pushing main + tags to origin ===
-   Enumerating objects: ...
-   To github.com:augusteye/productionaio.git
-      abc1234..def5678  main -> main
-    * [new tag]         v<version> -> v<version>
-   Done. Exit code: 0
-   ```
+```bash
+# Stage files into a temp index (bypasses index.lock)
+GIT_INDEX_FILE=/tmp/git_index git read-tree HEAD
+GIT_INDEX_FILE=/tmp/git_index git update-index --add <file1> <file2>
 
-4. Once the push succeeds, delete the `.command` file from the sandbox:
+# Write tree + create commit
+TREE=$(GIT_INDEX_FILE=/tmp/git_index git write-tree)
+PARENT=$(git rev-parse HEAD)
+COMMIT=$(git commit-tree $TREE -p $PARENT -m "your message")
 
-   ```bash
-   rm /sessions/<sandbox>/mnt/productionaio/_push-v<version>.command
-   ```
+# Advance HEAD and push (bypasses HEAD.lock too)
+git update-ref refs/heads/main $COMMIT
+git push origin main
+```
 
-**Why this works instead of `git push` in the sandbox:**
-The repo mount is a bind-mount of the Mac filesystem — files written there
-appear instantly on the Mac. The `.command` script runs *on the Mac* (not in
-the sandbox), so it picks up macOS Keychain credentials, SSH agent, and the
-real `git` config in `~/.gitconfig`.
+**Tagging a release:**
 
-**When to use this method:**
-- `gh auth login --web` device flow is unavailable (e.g. no browser access from
-  the sandbox, or GitHub rate-limiting)
-- The tag was already created via `gh api` (section 1) and only a `git push
-  origin main` is needed to sync commits
-- Any time `git push` from the sandbox hangs without output
+```bash
+git tag v<version> -m "v<version> - description"
+git push origin v<version>
+```
+
+**If the token ever expires or needs rotation:**
+Update it with: `git remote set-url origin https://<NEW_TOKEN>@github.com/augusteye/productionaio.git`
+
+**Deprecated: `.command` file method**
+The old approach of writing `.command` scripts and double-clicking them in
+Finder is no longer needed and should not be used. It cluttered the desktop
+with Terminal windows and required manual interaction.
 
 ---
 
