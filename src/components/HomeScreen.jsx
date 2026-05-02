@@ -179,10 +179,7 @@ function HomeScreen({
             {/* Header */}
             <div className="home-header">
                 <div className="home-title">
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="12" cy="12" r="10" />
-                        <polygon points="10,8 16,12 10,16" fill="currentColor" stroke="none" />
-                    </svg>
+                    <span className="home-brand-mark"><span/><span/><span/><span/></span>
                     <h1>ProductionAIO</h1>
                 </div>
             </div>
