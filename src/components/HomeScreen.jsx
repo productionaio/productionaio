@@ -176,11 +176,20 @@ function HomeScreen({
 
     return (
         <div className="home-screen">
-            {/* Header */}
-            <div className="home-header">
-                <div className="home-title">
-                    <span className="home-brand-mark"><span/><span/><span/><span/></span>
-                    <h1>ProductionAIO</h1>
+            {/* Header — matches workspace two-row structure exactly */}
+            <div className="v1-titlebar">
+                <div className="v1-traffic" style={{ visibility: 'hidden' }}>
+                    <span /><span /><span />
+                </div>
+                <div className="v1-title">Production AIO — Project Select</div>
+                <div style={{ width: 33, visibility: 'hidden' }} />
+            </div>
+            <div className="v1-toolbar">
+                <div className="v1-brand-row">
+                    <div className="v1-brand-mark">
+                        <span /><span /><span /><span />
+                    </div>
+                    <span className="v1-brand-name">PRODUCTION AIO</span>
                 </div>
             </div>
 
