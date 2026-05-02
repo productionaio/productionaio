@@ -852,6 +852,8 @@ def dispatch_command(cmd_type, data):
                 register_devices_as_streams(devices)
                 ensure_streams_registered()
                 print(f"  📷 Registered capture sources for streaming", flush=True)
+                # Give go2rtc a moment to start/reload with the new source
+                time.sleep(1.5)
             except Exception as e:
                 print(f"  ⚠️ Could not register capture source: {e}", flush=True)
         result = stream_start(stream_id, data)

@@ -127,6 +127,7 @@ function App() {
     const machineIdRef = React.useRef(null);
     const [streamOutputs, setStreamOutputs] = React.useState({}); // { stream_id: { active, dest, uptime } }
     const [captureDevices, setCaptureDevices] = React.useState([]); // auto-scanned USB/webcam sources
+    const streamPollRef = React.useRef(null); // interval handle for stream status polling
     const [activeSdiTab, setActiveSdiTab] = React.useState(0); // Index into active DeckLink inputs
 
     // Connection health states
@@ -902,6 +903,31 @@ function App() {
     };
 
     // Clear animation timers on unmount to prevent PTZ commands firing after teardown
+    // Poll stream status every 3s while any stream is active — catches silent ffmpeg crashes
+    React.useEffect(() => {
+        const hasActive = Object.values(streamOutputs).some(s => s.active);
+        if (!hasActive || !connectedChurch || connectedChurch._relay) {
+            if (streamPollRef.current) {
+                clearInterval(streamPollRef.current);
+                streamPollRef.current = null;
+            }
+            return;
+        }
+        if (!streamPollRef.current) {
+            streamPollRef.current = setInterval(() => {
+                handleCommand('STREAM_STATUS').then(s => {
+                    if (s?.streams) setStreamOutputs(s.streams);
+                }).catch(() => {});
+            }, 3000);
+        }
+        return () => {
+            if (streamPollRef.current) {
+                clearInterval(streamPollRef.current);
+                streamPollRef.current = null;
+            }
+        };
+    }, [streamOutputs, connectedChurch]);
+
     React.useEffect(() => {
         return () => {
             appMountedRef.current = false;
