@@ -7,24 +7,27 @@ const { ipcRenderer } = require('electron');
  *  1. Welcome / Profile Name
  *  2. Network Scan (auto-detect devices)
  *  3. PTZ Cameras configuration + test
- *  4. ATEM Switcher configuration + test
- *  5. Review & Save
+ *  4. Video & Audio Sources
+ *  5. Switcher (ATEM or Virtual)
+ *  6. Review & Save
  */
 
 const WIZARD_STEPS_LOCAL = [
     { id: 'welcome',  label: 'Welcome',  icon: '1' },
     { id: 'scan',     label: 'Scan',     icon: '2' },
     { id: 'cameras',  label: 'Cameras',  icon: '3' },
-    { id: 'atem',     label: 'Switcher', icon: '4' },
-    { id: 'review',   label: 'Review',   icon: '5' },
+    { id: 'sources',  label: 'Sources',  icon: '4' },
+    { id: 'atem',     label: 'Switcher', icon: '5' },
+    { id: 'review',   label: 'Review',   icon: '6' },
 ];
 
 // Remote operators can't scan the bridge's local network
 const WIZARD_STEPS_REMOTE = [
     { id: 'welcome',  label: 'Welcome',  icon: '1' },
     { id: 'cameras',  label: 'Cameras',  icon: '2' },
-    { id: 'atem',     label: 'Switcher', icon: '3' },
-    { id: 'review',   label: 'Review',   icon: '4' },
+    { id: 'sources',  label: 'Sources',  icon: '3' },
+    { id: 'atem',     label: 'Switcher', icon: '4' },
+    { id: 'review',   label: 'Review',   icon: '5' },
 ];
 
 function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile = null }) {
@@ -43,6 +46,9 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
     const [cameraTestResults, setCameraTestResults] = React.useState({});
     const [cameraTesting, setCameraTesting] = React.useState({});
 
+    // Switcher type state
+    const [switcherType, setSwitcherType] = React.useState(existingProfile?.switcher_type || 'atem');
+
     // ATEM state
     const [atemIp, setAtemIp] = React.useState(existingProfile?.atem_ip || '');
     const [atemTestResult, setAtemTestResult] = React.useState(null);
@@ -53,6 +59,17 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
     const [deviceInterface, setDeviceInterface] = React.useState(existingProfile?.device_interface || null);
     const [internetInterface, setInternetInterface] = React.useState(existingProfile?.internet_interface || null);
     const [loadingInterfaces, setLoadingInterfaces] = React.useState(false);
+
+    // Video sources state
+    const [videoSources, setVideoSources] = React.useState(existingProfile?.video_sources || []);
+    const [captureDevices, setCaptureDevices] = React.useState([]);
+    const [loadingCapture, setLoadingCapture] = React.useState(false);
+    const [addSourceType, setAddSourceType] = React.useState('usb');
+
+    // Audio source state
+    const [audioSource, setAudioSource] = React.useState(
+        existingProfile?.audio_source || { type: 'built-in', name: '', av_delay: 0 }
+    );
 
     // ─── Network Interfaces ───────────────────────────────────────────
 
@@ -75,10 +92,14 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
         }
     };
 
-    // Load interfaces when entering the scan step
+    // Load interfaces when entering the scan step; detect capture devices on sources step
     React.useEffect(() => {
-        if (WIZARD_STEPS[currentStep]?.id === 'scan' && networkInterfaces.length === 0) {
+        const stepId = WIZARD_STEPS[currentStep]?.id;
+        if (stepId === 'scan' && networkInterfaces.length === 0) {
             loadNetworkInterfaces();
+        }
+        if (stepId === 'sources' && captureDevices.length === 0) {
+            loadCaptureDevices();
         }
     }, [currentStep]);
 
@@ -132,6 +153,65 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
             setAtemIp(device.ip);
             if (window.showToast) window.showToast(`ATEM set to ${device.ip}`, 'success');
         }
+    };
+
+    // ─── Capture Device Detection ────────────────────────────────────
+
+    const loadCaptureDevices = async () => {
+        setLoadingCapture(true);
+        try {
+            const response = await ipcRenderer.invoke('send-command', {
+                type: 'LIST_CAPTURE_DEVICES',
+                data: {}
+            });
+            if (response?.status === 'ok' && Array.isArray(response.devices)) {
+                setCaptureDevices(response.devices);
+            }
+        } catch (e) {
+            console.warn('Could not list capture devices:', e);
+        } finally {
+            setLoadingCapture(false);
+        }
+    };
+
+    // ─── Video Source Management ─────────────────────────────────────
+
+    const addVideoSource = () => {
+        const id = `source_${Date.now()}`;
+        const base = { id, type: addSourceType, name: '' };
+        if (addSourceType === 'usb') {
+            base.device_index = captureDevices.length > 0 ? captureDevices[0].index : 0;
+            base.device_name = captureDevices.length > 0 ? captureDevices[0].name : '';
+        } else if (addSourceType === 'ndi') {
+            base.ndi_source = '';
+        } else if (addSourceType === 'rtsp') {
+            base.url = '';
+        }
+        setVideoSources(prev => [...prev, base]);
+    };
+
+    const addCaptureDeviceAsSource = (dev) => {
+        const already = videoSources.find(s => s.type === 'usb' && s.device_index === dev.index);
+        if (already) return;
+        setVideoSources(prev => [...prev, {
+            id: `source_${Date.now()}`,
+            type: 'usb',
+            name: dev.name,
+            device_index: dev.index,
+            device_name: dev.name,
+        }]);
+    };
+
+    const updateVideoSource = (idx, field, value) => {
+        setVideoSources(prev => {
+            const updated = [...prev];
+            updated[idx] = { ...updated[idx], [field]: value };
+            return updated;
+        });
+    };
+
+    const removeVideoSource = (idx) => {
+        setVideoSources(prev => prev.filter((_, i) => i !== idx));
     };
 
     // ─── Device Testing ──────────────────────────────────────────────
@@ -193,9 +273,12 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
         const profile = {
             name: profileName,
             cameras: cameras.filter(c => c.ip),
-            atem_ip: atemIp,
+            switcher_type: switcherType,
+            atem_ip: switcherType === 'atem' ? atemIp : '',
             atem_id: 'atem1',
             decklink: { enabled: false },
+            video_sources: videoSources.filter(s => s.name || s.type === 'usb'),
+            audio_source: audioSource,
         };
         if (deviceInterface) profile.device_interface = deviceInterface;
         if (internetInterface) profile.internet_interface = internetInterface;
@@ -216,7 +299,8 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
             case 'welcome': return profileName.trim().length > 0;
             case 'scan': return true; // Scan is optional
             case 'cameras': return true; // Cameras optional
-            case 'atem': return true; // ATEM optional
+            case 'sources': return true; // Sources optional
+            case 'atem': return true; // Switcher optional
             case 'review': return true;
             default: return true;
         }
@@ -483,40 +567,277 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
         </div>
     );
 
+    const SOURCE_TYPE_LABELS = { usb: 'USB / Built-in', ndi: 'NDI', rtsp: 'RTSP / IP' };
+
+    const renderSources = () => (
+        <div className="wizard-step-content">
+            <h2>Video &amp; Audio Sources</h2>
+            <p>Configure the video inputs available in your workspace. Each source will appear as a feed you can monitor or stream.</p>
+
+            {/* Detected USB / built-in capture devices */}
+            <div className="wizard-sources-detected">
+                <div className="wizard-sources-detected-header">
+                    <span className="wizard-section-label">Detected USB / Built-in Devices</span>
+                    <button
+                        className="wizard-btn wizard-btn-small wizard-btn-secondary"
+                        onClick={loadCaptureDevices}
+                        disabled={loadingCapture}
+                    >
+                        {loadingCapture ? 'Scanning...' : 'Refresh'}
+                    </button>
+                </div>
+                {loadingCapture && (
+                    <div className="wizard-scanning" style={{ padding: '8px 0' }}>
+                        <div className="wizard-spinner"></div>
+                        <span>Detecting capture devices...</span>
+                    </div>
+                )}
+                {!loadingCapture && captureDevices.length === 0 && (
+                    <p className="wizard-hint" style={{ margin: '4px 0 8px' }}>No USB/built-in capture devices detected. Make sure your camera or capture card is connected.</p>
+                )}
+                {captureDevices.length > 0 && (
+                    <div className="wizard-capture-device-list">
+                        {captureDevices.map((dev, idx) => {
+                            const alreadyAdded = videoSources.some(s => s.type === 'usb' && s.device_index === dev.index);
+                            return (
+                                <div key={idx} className="wizard-capture-device-row">
+                                    <span className="wizard-capture-device-name">{dev.name}</span>
+                                    <button
+                                        className={`wizard-btn wizard-btn-small ${alreadyAdded ? 'wizard-btn-ghost' : 'wizard-btn-secondary'}`}
+                                        onClick={() => addCaptureDeviceAsSource(dev)}
+                                        disabled={alreadyAdded}
+                                    >
+                                        {alreadyAdded ? 'Added' : '+ Add'}
+                                    </button>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+            </div>
+
+            {/* Configured sources list */}
+            {videoSources.length > 0 && (
+                <div style={{ marginTop: '16px' }}>
+                    <span className="wizard-section-label">Configured Sources</span>
+                    {videoSources.map((src, idx) => (
+                        <div key={src.id} className="wizard-camera-card" style={{ marginTop: '8px' }}>
+                            <div className="wizard-camera-header">
+                                <span className="wizard-camera-label">
+                                    <span className="wizard-source-type-badge">{SOURCE_TYPE_LABELS[src.type] || src.type}</span>
+                                </span>
+                                <button
+                                    className="wizard-btn-icon"
+                                    onClick={() => removeVideoSource(idx)}
+                                    title="Remove source"
+                                >
+                                    &times;
+                                </button>
+                            </div>
+                            <div className="wizard-form-row">
+                                <div className="wizard-form-group wizard-flex-1">
+                                    <label>Display Name</label>
+                                    <input
+                                        type="text"
+                                        className="wizard-input"
+                                        value={src.name}
+                                        onChange={(e) => updateVideoSource(idx, 'name', e.target.value)}
+                                        placeholder={src.type === 'usb' ? (src.device_name || 'Camera 1') : src.type === 'ndi' ? 'Stage Camera' : 'Sanctuary Feed'}
+                                    />
+                                </div>
+                                {src.type === 'usb' && captureDevices.length > 0 && (
+                                    <div className="wizard-form-group wizard-flex-1">
+                                        <label>Device</label>
+                                        <select
+                                            className="wizard-select"
+                                            value={src.device_index}
+                                            onChange={(e) => {
+                                                const dev = captureDevices[parseInt(e.target.value)];
+                                                updateVideoSource(idx, 'device_index', parseInt(e.target.value));
+                                                if (dev) updateVideoSource(idx, 'device_name', dev.name);
+                                            }}
+                                        >
+                                            {captureDevices.map((dev, di) => (
+                                                <option key={di} value={dev.index}>{dev.name}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
+                                {src.type === 'ndi' && (
+                                    <div className="wizard-form-group wizard-flex-1">
+                                        <label>NDI Source Name</label>
+                                        <input
+                                            type="text"
+                                            className="wizard-input"
+                                            value={src.ndi_source || ''}
+                                            onChange={(e) => updateVideoSource(idx, 'ndi_source', e.target.value)}
+                                            placeholder="CAMERA1 (NDI HX)"
+                                        />
+                                    </div>
+                                )}
+                                {src.type === 'rtsp' && (
+                                    <div className="wizard-form-group wizard-flex-1">
+                                        <label>RTSP URL</label>
+                                        <input
+                                            type="text"
+                                            className="wizard-input"
+                                            value={src.url || ''}
+                                            onChange={(e) => updateVideoSource(idx, 'url', e.target.value)}
+                                            placeholder="rtsp://192.168.1.50:554/live"
+                                        />
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            {/* Add source manually */}
+            <div className="wizard-add-source-row" style={{ marginTop: '16px', display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <select
+                    className="wizard-select"
+                    value={addSourceType}
+                    onChange={(e) => setAddSourceType(e.target.value)}
+                    style={{ width: 'auto' }}
+                >
+                    <option value="usb">USB / Built-in</option>
+                    <option value="ndi">NDI</option>
+                    <option value="rtsp">RTSP / IP</option>
+                </select>
+                <button className="wizard-btn wizard-btn-add" style={{ margin: 0 }} onClick={addVideoSource}>
+                    + Add Source
+                </button>
+            </div>
+
+            {/* Audio Source */}
+            <div style={{ marginTop: '24px', borderTop: '1px solid var(--border-color)', paddingTop: '16px' }}>
+                <span className="wizard-section-label">Audio Source</span>
+                <p className="wizard-hint" style={{ margin: '4px 0 12px' }}>The audio feed sent to streams. Video and audio will be mixed at the selected delay offset.</p>
+                <div className="wizard-form-row">
+                    <div className="wizard-form-group wizard-flex-1">
+                        <label>Source Type</label>
+                        <select
+                            className="wizard-select"
+                            value={audioSource.type}
+                            onChange={(e) => setAudioSource(prev => ({ ...prev, type: e.target.value }))}
+                        >
+                            <option value="built-in">Built-in / Default</option>
+                            <option value="usb">USB Audio Device</option>
+                            <option value="none">No Audio</option>
+                        </select>
+                    </div>
+                    {audioSource.type !== 'none' && (
+                        <div className="wizard-form-group wizard-flex-1">
+                            <label>Device Name (optional)</label>
+                            <input
+                                type="text"
+                                className="wizard-input"
+                                value={audioSource.name}
+                                onChange={(e) => setAudioSource(prev => ({ ...prev, name: e.target.value }))}
+                                placeholder="e.g. Focusrite USB"
+                            />
+                        </div>
+                    )}
+                </div>
+                {audioSource.type !== 'none' && (
+                    <div className="wizard-form-group" style={{ marginTop: '8px' }}>
+                        <label>A/V Delay: {audioSource.av_delay}ms</label>
+                        <input
+                            type="range"
+                            min="0"
+                            max="2000"
+                            step="10"
+                            value={audioSource.av_delay}
+                            onChange={(e) => setAudioSource(prev => ({ ...prev, av_delay: parseInt(e.target.value) }))}
+                            style={{ width: '100%', marginTop: '4px' }}
+                        />
+                        <span className="wizard-hint">Add delay to audio if it arrives ahead of video (common with capture cards)</span>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+
     const renderAtem = () => (
         <div className="wizard-step-content">
-            <h2>ATEM Video Switcher</h2>
-            <p>Configure your Blackmagic ATEM switcher. Skip if you don't have one.</p>
+            <h2>Video Switcher</h2>
+            <p>Choose how program video is switched. You can use a physical ATEM or let ProductionAIO handle switching in software.</p>
 
-            <div className="wizard-form-group">
-                <label>ATEM IP Address</label>
-                <input
-                    type="text"
-                    className="wizard-input"
-                    placeholder="e.g. 192.168.1.240"
-                    value={atemIp}
-                    onChange={(e) => setAtemIp(e.target.value)}
-                />
-            </div>
-
-            <div className="wizard-test-row">
-                <button
-                    className="wizard-btn wizard-btn-secondary"
-                    onClick={testAtem}
-                    disabled={!atemIp || atemTesting}
+            {/* Switcher type selector */}
+            <div className="wizard-switcher-type-group">
+                <div
+                    className={`wizard-switcher-type-card ${switcherType === 'atem' ? 'selected' : ''}`}
+                    onClick={() => setSwitcherType('atem')}
                 >
-                    {atemTesting ? 'Testing...' : 'Test Connection'}
-                </button>
-                <TestBadge result={atemTestResult} testing={atemTesting} />
+                    <div className="wizard-switcher-type-icon">⬛</div>
+                    <div className="wizard-switcher-type-info">
+                        <strong>Physical ATEM</strong>
+                        <span>Blackmagic ATEM Mini, Pro, or Studio — connected over network</span>
+                    </div>
+                    <div className="wizard-switcher-type-radio">
+                        <div className={`radio-dot ${switcherType === 'atem' ? 'active' : ''}`}></div>
+                    </div>
+                </div>
+                <div
+                    className={`wizard-switcher-type-card ${switcherType === 'virtual' ? 'selected' : ''}`}
+                    onClick={() => setSwitcherType('virtual')}
+                >
+                    <div className="wizard-switcher-type-icon">🖥</div>
+                    <div className="wizard-switcher-type-info">
+                        <strong>Virtual Switcher</strong>
+                        <span>Cut between your video sources directly in ProductionAIO — no hardware required</span>
+                    </div>
+                    <div className="wizard-switcher-type-radio">
+                        <div className={`radio-dot ${switcherType === 'virtual' ? 'active' : ''}`}></div>
+                    </div>
+                </div>
             </div>
+
+            {/* ATEM IP input — only shown for physical */}
+            {switcherType === 'atem' && (
+                <div style={{ marginTop: '20px' }}>
+                    <div className="wizard-form-group">
+                        <label>ATEM IP Address</label>
+                        <input
+                            type="text"
+                            className="wizard-input"
+                            placeholder="e.g. 192.168.1.240"
+                            value={atemIp}
+                            onChange={(e) => setAtemIp(e.target.value)}
+                        />
+                    </div>
+                    <div className="wizard-test-row">
+                        <button
+                            className="wizard-btn wizard-btn-secondary"
+                            onClick={testAtem}
+                            disabled={!atemIp || atemTesting}
+                        >
+                            {atemTesting ? 'Testing...' : 'Test Connection'}
+                        </button>
+                        <TestBadge result={atemTestResult} testing={atemTesting} />
+                    </div>
+                </div>
+            )}
+
+            {/* Virtual switcher info */}
+            {switcherType === 'virtual' && (
+                <div className="wizard-virtual-switcher-info" style={{ marginTop: '20px' }}>
+                    <p>ProductionAIO will switch between your configured video sources using software cuts. Audio stays constant — only the video feed changes.</p>
+                    <p className="wizard-hint">Make sure you've configured your video sources in the previous step.</p>
+                </div>
+            )}
         </div>
     );
 
     const renderReview = () => {
         const profile = buildProfile();
         const configuredDevices = [];
-        if (profile.cameras.length > 0) configuredDevices.push(`${profile.cameras.length} Camera(s)`);
-        if (profile.atem_ip) configuredDevices.push(`ATEM at ${profile.atem_ip}`);
+        if (profile.cameras.length > 0) configuredDevices.push(`${profile.cameras.length} PTZ Camera(s)`);
+        if (profile.video_sources.length > 0) configuredDevices.push(`${profile.video_sources.length} Video Source(s)`);
+        if (profile.switcher_type === 'atem' && profile.atem_ip) configuredDevices.push(`ATEM at ${profile.atem_ip}`);
+        if (profile.switcher_type === 'virtual') configuredDevices.push('Virtual Switcher');
+        if (profile.audio_source?.type !== 'none') configuredDevices.push(`Audio: ${profile.audio_source?.type || 'built-in'}${profile.audio_source?.av_delay ? ` (+${profile.audio_source.av_delay}ms delay)` : ''}`);
         if (profile.device_interface) configuredDevices.push(`Device Network: ${getInterfaceLabel(profile.device_interface)}`);
         if (profile.internet_interface) configuredDevices.push(`Internet Network: ${getInterfaceLabel(profile.internet_interface)}`);
 
@@ -540,6 +861,18 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
                     )}
                 </div>
 
+                {profile.video_sources.length > 0 && (
+                    <div className="wizard-review-sources">
+                        <span className="wizard-section-label" style={{ display: 'block', marginBottom: '6px' }}>Video Sources</span>
+                        {profile.video_sources.map((src, idx) => (
+                            <div key={idx} className="wizard-review-source-row">
+                                <span className="wizard-source-type-badge">{SOURCE_TYPE_LABELS[src.type] || src.type}</span>
+                                <span>{src.name || src.device_name || src.ndi_source || src.url || '—'}</span>
+                            </div>
+                        ))}
+                    </div>
+                )}
+
                 <div className="wizard-review-actions">
                     <p className="wizard-hint">Click "Save & Connect" to save this profile and connect to your devices.</p>
                 </div>
@@ -552,6 +885,7 @@ function SetupWizard({ onComplete, onCancel, isRemote = false, existingProfile =
             case 'welcome':  return renderWelcome();
             case 'scan':     return renderScan();
             case 'cameras':  return renderCameras();
+            case 'sources':  return renderSources();
             case 'atem':     return renderAtem();
             case 'review':   return renderReview();
             default:         return null;

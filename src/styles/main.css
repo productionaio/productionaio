@@ -2593,6 +2593,155 @@ select option { background: var(--void); color: var(--text); }
   text-align: center;
 }
 
+.wizard-review-sources {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: var(--bg-mid);
+  border-radius: var(--radius);
+  border: 1px solid var(--metal-border);
+}
+.wizard-review-source-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* ── Wizard Section Label ─────────────────────────────────────────── */
+.wizard-section-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+/* ── Wizard Source Type Badge ─────────────────────────────────────── */
+.wizard-source-type-badge {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border-radius: 8px;
+  background: var(--water-dim, rgba(6,182,212,0.12));
+  color: var(--water, #06b6d4);
+  border: 1px solid rgba(6,182,212,0.25);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ── Wizard Sources Step ──────────────────────────────────────────── */
+.wizard-sources-detected {
+  background: var(--bg-mid);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+}
+.wizard-sources-detected-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.wizard-capture-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+.wizard-capture-device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  background: var(--card);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius-sm);
+}
+.wizard-capture-device-name {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* ── Wizard Switcher Type Cards ───────────────────────────────────── */
+.wizard-switcher-type-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wizard-switcher-type-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  background: var(--card);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+  background-image: var(--metal);
+}
+.wizard-switcher-type-card:hover {
+  border-color: var(--water, #06b6d4);
+}
+.wizard-switcher-type-card.selected {
+  border-color: var(--water, #06b6d4);
+  background: rgba(6,182,212,0.07);
+}
+.wizard-switcher-type-icon {
+  font-size: 1.4rem;
+  flex-shrink: 0;
+  width: 28px;
+  text-align: center;
+}
+.wizard-switcher-type-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.wizard-switcher-type-info strong {
+  font-size: 12px;
+  color: var(--text);
+}
+.wizard-switcher-type-info span {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+.wizard-switcher-type-radio {
+  flex-shrink: 0;
+}
+.radio-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--metal-border);
+  background: transparent;
+  transition: border-color 0.12s, background 0.12s;
+}
+.radio-dot.active {
+  border-color: var(--water, #06b6d4);
+  background: var(--water, #06b6d4);
+  box-shadow: 0 0 0 3px rgba(6,182,212,0.15);
+}
+.wizard-virtual-switcher-info {
+  background: var(--bg-mid);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+.wizard-virtual-switcher-info p {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 0 0 6px;
+}
+.wizard-virtual-switcher-info p:last-child {
+  margin-bottom: 0;
+}
+
 /* ── Wizard Remote Badge ──────────────────────────────────────────── */
 .badge-remote, .badge-remote-small {
   background: var(--purple-dim);

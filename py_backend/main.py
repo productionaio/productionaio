@@ -829,12 +829,16 @@ def dispatch_command(cmd_type, data):
             from modules.video_capture import refresh_capture_devices
             refresh_capture_devices()
             devices = list_capture_devices()
-            # Auto-register each device as a generic `capture_{N}` go2rtc
-            # stream so the UI can subscribe without per-device config.
-            devices = register_devices_as_streams(devices)
-            ensure_streams_registered()
             response["devices"] = devices
             response["message"] = f"Found {len(devices)} capture device(s)"
+            # Best-effort: register with go2rtc if it's already running.
+            # This may fail if called from the setup wizard before connecting
+            # to a church (go2rtc not yet started) — that's fine.
+            try:
+                devices = register_devices_as_streams(devices)
+                ensure_streams_registered()
+            except Exception:
+                pass
         except Exception as e:
             response["devices"] = []
             response["message"] = f"Device scan error: {str(e)}"
