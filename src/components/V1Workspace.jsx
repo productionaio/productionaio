@@ -868,33 +868,36 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
                         <strong>No NDI sources configured</strong>
                         <span>Add NDI streams in Settings to see them here.</span>
                     </div>
-                ) : mode === 'grid' ? (
-                    <div className="video-grid">
-                        {gridTiles.map(t => renderTile(t, false))}
-                    </div>
                 ) : (
-                    <div className="video-single">
-                        <div className="video-single-stage">
-                            {focusedFeed && (
-                                <div className={`feed-scene ${focusedFeed.scene || 'scene-black'}`}>
-                                    <span className="feed-info">{focusedFeed.label}</span>
-                                    <span className="feed-tc">{tc}</span>
-                                </div>
-                            )}
-                            {focusedFeed?.streamId && (
-                                <VideoPlayer
-                                    key={focusedFeed.streamId}
-                                    streamUrl={focusedFeed.streamUrl || `go2rtc://${focusedFeed.streamId}`}
-                                    cameraId={focusedFeed.streamId}
-                                    label={focusedFeed.label}
-                                    isRemote={isRemote}
-                                />
-                            )}
+                    // Both views are always mounted — toggled with display:none instead of
+                    // conditional rendering so VideoPlayer streams never unmount on view switch.
+                    <>
+                        <div className="video-grid" style={{ display: mode === 'grid' ? '' : 'none' }}>
+                            {gridTiles.map(t => renderTile(t, false))}
                         </div>
-                        <div className="video-single-strip">
-                            {(feeds.length ? feeds : gridTiles).map(t => renderTile(t, true))}
+                        <div className="video-single" style={{ display: mode === 'focus' ? '' : 'none' }}>
+                            <div className="video-single-stage">
+                                {focusedFeed && (
+                                    <div className={`feed-scene ${focusedFeed.scene || 'scene-black'}`}>
+                                        <span className="feed-info">{focusedFeed.label}</span>
+                                        <span className="feed-tc">{tc}</span>
+                                    </div>
+                                )}
+                                {focusedFeed?.streamId && (
+                                    <VideoPlayer
+                                        key={focusedFeed.streamId}
+                                        streamUrl={focusedFeed.streamUrl || `go2rtc://${focusedFeed.streamId}`}
+                                        cameraId={focusedFeed.streamId}
+                                        label={focusedFeed.label}
+                                        isRemote={isRemote}
+                                    />
+                                )}
+                            </div>
+                            <div className="video-single-strip">
+                                {(feeds.length ? feeds : gridTiles).map(t => renderTile(t, true))}
+                            </div>
                         </div>
-                    </div>
+                    </>
                 )}
             </div>
         </div>
@@ -1022,10 +1025,15 @@ function V1MixerCard({ mixerState, mixerConnected, meterLevels, onCommand, mixer
 
     const renderStrip = (s, idx, isMaster = false) => {
         const fader = isMaster ? (main.fader || 0) : s.fader;
-        const meterLevel = s.meterKey ? (meterLevels?.[s.meterKey] || 0) : fader;
+        // In demo/disconnected mode meterLevels is empty, so fall back to fader value
+        // so meters visually track the fader position instead of showing dead silence.
+        const meterLevel = s.meterKey ? (meterLevels?.[s.meterKey] || fader) : fader;
         const meterH = wobble(meterLevel, idx) * 100;
         const meterH2 = wobble(meterLevel * 0.92, idx + 7) * 100;
-        const capTop = (1 - fader) * 88; // leave headroom for the cap
+        // Position the cap so its bottom edge is flush with the track bottom at fader=0.
+        // calc((1-fader)*100% - (1-fader)*14px) = calc((1-fader) * (100% - 14px))
+        // At fader=0: top = calc(100% - 14px) → cap bottom sits exactly at 100% ✓
+        // At fader=1: top = 0 → cap sits at the top of the track ✓
         return (
             <div key={isMaster ? 'master' : s.key} className={`strip${isMaster ? ' master' : ''}`}>
                 <div className="strip-num">{isMaster ? 'LR' : s.num}</div>
@@ -1040,7 +1048,7 @@ function V1MixerCard({ mixerState, mixerConnected, meterLevels, onCommand, mixer
                     <div className="fader-track">
                         <div
                             className="fader-cap"
-                            style={{ top: `${capTop}%` }}
+                            style={{ top: `calc(${(1 - fader) * 100}% - ${(1 - fader) * 14}px)` }}
                             onMouseDown={(e) => startFaderDrag(e, isMaster ? 'main' : s.target, isMaster ? null : s.index, fader)}
                         />
                     </div>

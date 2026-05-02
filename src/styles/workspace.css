@@ -200,6 +200,7 @@
     transition: transform .25s cubic-bezier(.5,1.5,.5,1);
     border: 1px solid #1f5cd1;
     pointer-events: none;
+    z-index: 1;
 }
 .joystick-knob.active { transition: none; }
 
