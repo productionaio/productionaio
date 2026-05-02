@@ -7204,3 +7204,153 @@ select option { background: var(--void); color: var(--text); }
   margin-top: 8px;
   cursor: pointer;
 }
+
+/* ── Video Sources Card (SystemSetupDrawer) ───────────────────────── */
+.video-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.video-source-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  background: var(--bg-mid);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius-sm);
+}
+
+.video-source-type-badge {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--water-dim, rgba(6,182,212,0.15));
+  color: var(--water, #06b6d4);
+  flex-shrink: 0;
+  min-width: 32px;
+  text-align: center;
+}
+
+.video-source-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.video-source-device {
+  width: 160px;
+  flex-shrink: 0;
+}
+
+.video-source-fps {
+  width: 80px;
+  flex-shrink: 0;
+}
+
+.video-source-remove {
+  flex-shrink: 0;
+  opacity: 0.5;
+  transition: opacity 0.12s;
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 2px 4px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.video-source-remove:hover {
+  opacity: 1;
+  color: var(--red, #ef4444);
+}
+
+.video-source-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.video-source-add-row select {
+  flex: 1;
+}
+
+.video-source-audio-section {
+  border-top: 1px solid var(--metal-border);
+  margin-top: 14px;
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.video-source-audio-section .form-row {
+  margin-bottom: 0;
+}
+
+.av-delay-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.av-delay-row input[type="range"] {
+  flex: 1;
+}
+
+.av-delay-value {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 48px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Switcher type toggle in ATEM card */
+.switcher-type-toggle {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.switcher-type-btn {
+  flex: 1;
+  padding: 8px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg-mid);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius-sm);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+  text-align: center;
+}
+
+.switcher-type-btn:hover {
+  border-color: var(--water, #06b6d4);
+  color: var(--text);
+}
+
+.switcher-type-btn.active {
+  border-color: var(--water, #06b6d4);
+  background: rgba(6,182,212,0.1);
+  color: var(--water, #06b6d4);
+}
+
+.virtual-switcher-note {
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--bg-mid);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  line-height: 1.5;
+}

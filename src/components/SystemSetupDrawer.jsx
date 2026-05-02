@@ -1,198 +1,30 @@
 const { ipcRenderer } = require('electron');
 
 const DEVICE_TYPES = [
-    { key: 'atem', label: 'Video Switcher', icon: 'ATEM' },
-    { key: 'video_sources', label: 'Video Sources', icon: 'SRC' },
-    { key: 'cameras', label: 'PTZ Cameras', icon: 'PTZ' },
-    { key: 'decklink', label: 'Video Capture', icon: 'SDI' },
-    { key: 'mixer', label: 'Audio Mixer', icon: 'MIX' }
+    { key: 'atem',          label: 'Video Switcher', icon: 'ATEM' },
+    { key: 'video_sources', label: 'Video Sources',  icon: 'SRC'  },
+    { key: 'cameras',       label: 'PTZ Cameras',    icon: 'PTZ'  },
+    { key: 'mixer',         label: 'Audio Mixer',    icon: 'MIX'  },
 ];
 
-const DEFAULT_DECKLINK = {
-    enabled: false,
-    device: '',
-    framerate: 29.97,
-    inputs: [
-        { index: 0, label: 'Input 1', type: 'multiview', active: false, device_index: -1 },
-        { index: 1, label: 'Input 2', type: 'program', active: false, device_index: -1 },
-    ],
-};
-
-// Capture device card — each input picks a video device from a dropdown
-function CaptureDeviceCard({ formData, setFormData, expanded, onToggle, onRemove, summary }) {
-    const [detectedDevices, setDetectedDevices] = React.useState([]);
-    const [scanning, setScanning] = React.useState(false);
-
-    const scanDevices = async () => {
-        setScanning(true);
-        try {
-            const response = await ipcRenderer.invoke('send-command', {
-                type: 'LIST_CAPTURE_DEVICES', data: {}
-            });
-            if (response.status === 'ok' && response.devices) {
-                setDetectedDevices(response.devices);
-            }
-        } catch (e) {
-            console.error('Device scan failed:', e);
-        } finally {
-            setScanning(false);
-        }
-    };
-
-    // Auto-scan when card expands
-    React.useEffect(() => {
-        if (expanded && detectedDevices.length === 0) {
-            scanDevices();
-        }
-    }, [expanded]);
-
-    const updateInput = (idx, updates) => {
-        const inputs = [...(formData.decklink?.inputs || DEFAULT_DECKLINK.inputs)];
-        inputs[idx] = { ...inputs[idx], ...updates };
-        setFormData(prev => ({
-            ...prev,
-            decklink: { ...prev.decklink, inputs }
-        }));
-    };
-
-    const addInput = () => {
-        const inputs = [...(formData.decklink?.inputs || DEFAULT_DECKLINK.inputs)];
-        const nextIdx = inputs.length;
-        inputs.push({ index: nextIdx, label: `Input ${nextIdx + 1}`, type: 'camera_iso', active: true, device_index: -1 });
-        setFormData(prev => ({
-            ...prev,
-            decklink: { ...prev.decklink, inputs }
-        }));
-    };
-
-    const removeInput = (idx) => {
-        const inputs = (formData.decklink?.inputs || DEFAULT_DECKLINK.inputs).filter((_, i) => i !== idx);
-        setFormData(prev => ({
-            ...prev,
-            decklink: { ...prev.decklink, inputs }
-        }));
-    };
-
-    return (
-        <div className={`device-card ${expanded ? 'expanded' : ''}`}>
-            <div className="device-card-header" onClick={onToggle}>
-                <span className="device-card-icon">CAP</span>
-                <div className="device-card-info">
-                    <div className="device-card-title">Video Capture</div>
-                    {!expanded && <div className="device-card-summary">{summary}</div>}
-                </div>
-                <button className="btn-remove" onClick={(e) => { e.stopPropagation(); onRemove(); }} type="button">&times;</button>
-            </div>
-            {expanded && (
-                <div className="device-card-body">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px' }}>
-                        <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', flex: '0 0 auto' }}>
-                            Video Inputs
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginLeft: 'auto' }}>
-                            <label style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>FPS</label>
-                            <select
-                                value={formData.decklink?.framerate ?? 29.97}
-                                onChange={(e) => setFormData(prev => ({
-                                    ...prev,
-                                    decklink: { ...prev.decklink, framerate: parseFloat(e.target.value) }
-                                }))}
-                                style={{ padding: '2px 6px', fontSize: '11px', height: '24px' }}
-                                title="Must match your SDI signal framerate — Decklink via AVFoundation is strict"
-                            >
-                                <option value={23.98}>23.98</option>
-                                <option value={24}>24</option>
-                                <option value={25}>25</option>
-                                <option value={29.97}>29.97</option>
-                                <option value={30}>30</option>
-                                <option value={50}>50</option>
-                                <option value={59.94}>59.94</option>
-                                <option value={60}>60</option>
-                            </select>
-                            <button className="btn-secondary btn-small" onClick={scanDevices} disabled={scanning} type="button">
-                                {scanning ? 'Scanning...' : 'Rescan'}
-                            </button>
-                        </div>
-                    </div>
-
-                    <div className="decklink-inputs">
-                        {(formData.decklink?.inputs || DEFAULT_DECKLINK.inputs).map((input, idx) => {
-                            const isActive = input.active !== false;
-                            return (
-                                <div key={idx} className={`decklink-sdi-row ${isActive ? 'active' : 'inactive'}`}>
-                                    <label className="sdi-toggle" title={isActive ? 'Disable' : 'Enable'}>
-                                        <input
-                                            type="checkbox"
-                                            checked={isActive}
-                                            onChange={(e) => updateInput(idx, { active: e.target.checked })}
-                                        />
-                                        <span className="sdi-toggle-slider"></span>
-                                    </label>
-                                    {isActive ? (
-                                        <>
-                                            <select
-                                                value={input.device_index != null ? input.device_index : -1}
-                                                onChange={(e) => {
-                                                    const devIdx = parseInt(e.target.value);
-                                                    const dev = detectedDevices.find(d => d.index === devIdx);
-                                                    updateInput(idx, {
-                                                        device_index: devIdx,
-                                                        index: devIdx,
-                                                        device_path: dev ? (dev.path || String(devIdx)) : String(devIdx)
-                                                    });
-                                                }}
-                                            >
-                                                <option value={-1}>Select device...</option>
-                                                {detectedDevices.map((dev) => (
-                                                    <option key={dev.index} value={dev.index}>
-                                                        [{dev.index}] {dev.name}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                            <input
-                                                type="text"
-                                                placeholder="Label"
-                                                value={input.label}
-                                                onChange={(e) => updateInput(idx, { label: e.target.value })}
-                                            />
-                                            <select
-                                                value={input.type}
-                                                onChange={(e) => updateInput(idx, { type: e.target.value })}
-                                            >
-                                                <option value="multiview">Multiview</option>
-                                                <option value="program">Program</option>
-                                                <option value="camera_iso">Camera ISO</option>
-                                            </select>
-                                            <button className="btn-remove" onClick={() => removeInput(idx)} type="button" style={{ flexShrink: 0 }}>&times;</button>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <span className="sdi-disabled-label">{input.label || `Input ${idx + 1}`} — Disabled</span>
-                                            <button className="btn-remove" onClick={() => removeInput(idx)} type="button" style={{ flexShrink: 0 }}>&times;</button>
-                                        </>
-                                    )}
-                                </div>
-                            );
-                        })}
-                    </div>
-                    <button className="btn-add" onClick={addInput} type="button" style={{ marginTop: '6px' }}>+ Add Input</button>
-
-                    <div className="drawer-hint" style={{ marginTop: '6px' }}>
-                        Select a video device for each input. DeckLink SDI, USB capture cards, and webcams all appear in the list. FPS must match your SDI signal (29.97 is standard NTSC broadcast).
-                    </div>
-                </div>
-            )}
-        </div>
-    );
-}
-
 // ── Video Sources Card ─────────────────────────────────────────────────────
+// Unified card for all capture inputs: USB/built-in, SDI/DeckLink, NDI, RTSP.
+// Audio source + A/V delay live here too since they're capture-side settings.
+
+const SOURCE_TYPES = [
+    { value: 'usb',  label: 'USB / Built-in' },
+    { value: 'sdi',  label: 'SDI / DeckLink'  },
+    { value: 'ndi',  label: 'NDI'             },
+    { value: 'rtsp', label: 'RTSP / IP'       },
+];
+
 function VideoSourcesCard({ formData, setFormData, expanded, onToggle, onRemove, summary }) {
     const [captureDevices, setCaptureDevices] = React.useState([]);
-    const [scanning, setScanning] = React.useState(false);
-    const [addType, setAddType] = React.useState('usb');
+    const [scanning, setScanning]             = React.useState(false);
+    const [addType, setAddType]               = React.useState('usb');
 
-    const sources = formData.video_sources || [];
+    const sources    = formData.video_sources || [];
+    const audioSrc   = formData.audio_source  || { type: 'built-in', name: '', av_delay: 0 };
 
     const scanDevices = async () => {
         setScanning(true);
@@ -207,13 +39,18 @@ function VideoSourcesCard({ formData, setFormData, expanded, onToggle, onRemove,
         if (expanded && captureDevices.length === 0) scanDevices();
     }, [expanded]);
 
-    const setSources = (fn) => setFormData(prev => ({ ...prev, video_sources: fn(prev.video_sources || []) }));
+    const setSources = (fn) =>
+        setFormData(prev => ({ ...prev, video_sources: fn(prev.video_sources || []) }));
+
+    const setAudio = (updates) =>
+        setFormData(prev => ({ ...prev, audio_source: { ...(prev.audio_source || {}), ...updates } }));
 
     const addSource = () => {
         const base = { id: `src_${Date.now()}`, type: addType, name: '' };
-        if (addType === 'usb') {
+        if (addType === 'usb' || addType === 'sdi') {
             base.device_index = captureDevices.length > 0 ? captureDevices[0].index : 0;
-            base.device_name = captureDevices.length > 0 ? captureDevices[0].name : '';
+            base.device_name  = captureDevices.length > 0 ? captureDevices[0].name  : '';
+            if (addType === 'sdi') base.framerate = 29.97;
         } else if (addType === 'ndi') {
             base.ndi_source = '';
         } else {
@@ -222,13 +59,13 @@ function VideoSourcesCard({ formData, setFormData, expanded, onToggle, onRemove,
         setSources(prev => [...prev, base]);
     };
 
-    const updateSource = (idx, updates) => {
+    const updateSource = (idx, updates) =>
         setSources(prev => { const a = [...prev]; a[idx] = { ...a[idx], ...updates }; return a; });
-    };
 
-    const removeSource = (idx) => setSources(prev => prev.filter((_, i) => i !== idx));
+    const removeSource = (idx) =>
+        setSources(prev => prev.filter((_, i) => i !== idx));
 
-    const SOURCE_LABELS = { usb: 'USB', ndi: 'NDI', rtsp: 'RTSP' };
+    const typeLabel = (t) => SOURCE_TYPES.find(s => s.value === t)?.label || t;
 
     return (
         <div className={`device-card ${expanded ? 'expanded' : ''}`}>
@@ -240,88 +77,134 @@ function VideoSourcesCard({ formData, setFormData, expanded, onToggle, onRemove,
                 </div>
                 <button className="btn-remove" onClick={(e) => { e.stopPropagation(); onRemove(); }} type="button">&times;</button>
             </div>
+
             {expanded && (
                 <div className="device-card-body">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                        <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Capture Sources</div>
-                        <button className="btn-secondary btn-small" onClick={scanDevices} disabled={scanning} type="button">{scanning ? 'Scanning...' : 'Rescan'}</button>
-                    </div>
 
+                    {/* Source list */}
                     {sources.length === 0 && (
-                        <div className="drawer-hint" style={{ marginBottom: '8px' }}>No sources added. Add USB/built-in cameras, NDI sources, or RTSP streams.</div>
+                        <div className="drawer-hint" style={{ marginBottom: '10px' }}>
+                            Add the video inputs you want to use — USB cameras, capture cards, NDI, or RTSP streams.
+                        </div>
                     )}
 
                     {sources.map((src, idx) => (
-                        <div key={src.id} className="decklink-sdi-row active" style={{ flexWrap: 'wrap', gap: '4px', marginBottom: '4px' }}>
-                            <span style={{ fontSize: '9px', fontWeight: 700, textTransform: 'uppercase', padding: '2px 5px', borderRadius: '6px', background: 'rgba(6,182,212,0.12)', color: 'var(--water, #06b6d4)', border: '1px solid rgba(6,182,212,0.25)', flexShrink: 0 }}>
-                                {SOURCE_LABELS[src.type] || src.type}
-                            </span>
+                        <div key={src.id} className="video-source-row">
+                            {/* Type pill */}
+                            <span className="video-source-type-badge">{typeLabel(src.type)}</span>
+
+                            {/* Name */}
                             <input
                                 type="text"
-                                placeholder="Display name"
+                                className="video-source-name"
+                                placeholder="Label"
                                 value={src.name}
                                 onChange={(e) => updateSource(idx, { name: e.target.value })}
-                                style={{ flex: 1, minWidth: '80px' }}
                             />
-                            {src.type === 'usb' && captureDevices.length > 0 && (
+
+                            {/* Device-specific field */}
+                            {(src.type === 'usb' || src.type === 'sdi') && (
+                                captureDevices.length > 0 ? (
+                                    <select
+                                        className="video-source-device"
+                                        value={src.device_index ?? 0}
+                                        onChange={(e) => {
+                                            const dev = captureDevices.find(d => d.index === parseInt(e.target.value));
+                                            updateSource(idx, { device_index: parseInt(e.target.value), device_name: dev?.name || '' });
+                                        }}
+                                    >
+                                        {captureDevices.map(d => (
+                                            <option key={d.index} value={d.index}>[{d.index}] {d.name}</option>
+                                        ))}
+                                    </select>
+                                ) : (
+                                    <span className="drawer-hint" style={{ flex: 1 }}>
+                                        {scanning ? 'Scanning...' : 'No devices detected'}
+                                    </span>
+                                )
+                            )}
+                            {src.type === 'sdi' && (
                                 <select
-                                    value={src.device_index ?? 0}
-                                    onChange={(e) => {
-                                        const dev = captureDevices.find(d => d.index === parseInt(e.target.value));
-                                        updateSource(idx, { device_index: parseInt(e.target.value), device_name: dev?.name || '' });
-                                    }}
-                                    style={{ flex: 1, minWidth: '100px' }}
+                                    className="video-source-fps"
+                                    value={src.framerate ?? 29.97}
+                                    onChange={(e) => updateSource(idx, { framerate: parseFloat(e.target.value) })}
+                                    title="Frame rate must match your SDI signal"
                                 >
-                                    {captureDevices.map(d => <option key={d.index} value={d.index}>[{d.index}] {d.name}</option>)}
+                                    {[23.98, 24, 25, 29.97, 30, 50, 59.94, 60].map(fps => (
+                                        <option key={fps} value={fps}>{fps} fps</option>
+                                    ))}
                                 </select>
                             )}
                             {src.type === 'ndi' && (
-                                <input type="text" placeholder="NDI source name" value={src.ndi_source || ''} onChange={(e) => updateSource(idx, { ndi_source: e.target.value })} style={{ flex: 1, minWidth: '120px' }} />
+                                <input
+                                    type="text"
+                                    className="video-source-device"
+                                    placeholder="NDI source name"
+                                    value={src.ndi_source || ''}
+                                    onChange={(e) => updateSource(idx, { ndi_source: e.target.value })}
+                                />
                             )}
                             {src.type === 'rtsp' && (
-                                <input type="text" placeholder="rtsp://..." value={src.url || ''} onChange={(e) => updateSource(idx, { url: e.target.value })} style={{ flex: 2, minWidth: '140px' }} />
+                                <input
+                                    type="text"
+                                    className="video-source-device"
+                                    placeholder="rtsp://192.168.1.x:554/live"
+                                    value={src.url || ''}
+                                    onChange={(e) => updateSource(idx, { url: e.target.value })}
+                                />
                             )}
-                            <button className="btn-remove" onClick={() => removeSource(idx)} type="button" style={{ flexShrink: 0 }}>&times;</button>
+
+                            <button className="btn-remove" onClick={() => removeSource(idx)} type="button">&times;</button>
                         </div>
                     ))}
 
-                    <div style={{ display: 'flex', gap: '6px', marginTop: '8px', alignItems: 'center' }}>
-                        <select value={addType} onChange={(e) => setAddType(e.target.value)} style={{ flex: 1 }}>
-                            <option value="usb">USB / Built-in</option>
-                            <option value="ndi">NDI</option>
-                            <option value="rtsp">RTSP / IP</option>
+                    {/* Add source row */}
+                    <div className="video-source-add-row">
+                        <select value={addType} onChange={(e) => setAddType(e.target.value)}>
+                            {SOURCE_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
                         </select>
-                        <button className="btn-add" onClick={addSource} type="button" style={{ margin: 0 }}>+ Add Source</button>
+                        <button className="btn-add" onClick={addSource} type="button">+ Add</button>
+                        <button className="btn-secondary btn-small" onClick={scanDevices} disabled={scanning} type="button">
+                            {scanning ? 'Scanning...' : 'Rescan Devices'}
+                        </button>
                     </div>
 
-                    {/* Audio source A/V delay */}
-                    <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border-color)' }}>
-                        <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px' }}>Audio Source</div>
-                        <div className="form-group" style={{ marginBottom: '6px' }}>
+                    {/* Audio source */}
+                    <div className="video-source-audio-section">
+                        <div className="drawer-section-title" style={{ marginBottom: '8px', fontSize: '10px' }}>Audio Source</div>
+                        <div style={{ display: 'flex', gap: '6px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
                             <select
-                                value={formData.audio_source?.type || 'built-in'}
-                                onChange={(e) => setFormData(prev => ({ ...prev, audio_source: { ...(prev.audio_source || {}), type: e.target.value } }))}
+                                value={audioSrc.type}
+                                onChange={(e) => setAudio({ type: e.target.value })}
+                                style={{ flex: '0 0 auto' }}
                             >
                                 <option value="built-in">Built-in / Default</option>
                                 <option value="usb">USB Audio Device</option>
                                 <option value="none">No Audio</option>
                             </select>
+                            {audioSrc.type !== 'none' && (
+                                <input
+                                    type="text"
+                                    placeholder="Device name (optional)"
+                                    value={audioSrc.name || ''}
+                                    onChange={(e) => setAudio({ name: e.target.value })}
+                                    style={{ flex: 1, minWidth: '120px' }}
+                                />
+                            )}
                         </div>
-                        {(formData.audio_source?.type || 'built-in') !== 'none' && (
-                            <>
-                                <div className="form-group" style={{ marginBottom: '6px' }}>
-                                    <input type="text" placeholder="Device name (optional)" value={formData.audio_source?.name || ''} onChange={(e) => setFormData(prev => ({ ...prev, audio_source: { ...(prev.audio_source || {}), name: e.target.value } }))} />
-                                </div>
-                                <div className="form-group">
-                                    <label>A/V Delay: {formData.audio_source?.av_delay || 0}ms</label>
-                                    <input type="range" min="0" max="2000" step="10"
-                                        value={formData.audio_source?.av_delay || 0}
-                                        onChange={(e) => setFormData(prev => ({ ...prev, audio_source: { ...(prev.audio_source || {}), av_delay: parseInt(e.target.value) } }))}
-                                        style={{ width: '100%', marginTop: '4px' }}
-                                    />
-                                    <div className="drawer-hint">Add delay if audio arrives ahead of video (common with capture cards)</div>
-                                </div>
-                            </>
+                        {audioSrc.type !== 'none' && (
+                            <div style={{ marginTop: '8px' }}>
+                                <label style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                                    A/V Delay: {audioSrc.av_delay || 0}ms
+                                </label>
+                                <input
+                                    type="range" min="0" max="2000" step="10"
+                                    value={audioSrc.av_delay || 0}
+                                    onChange={(e) => setAudio({ av_delay: parseInt(e.target.value) })}
+                                    style={{ width: '100%', marginTop: '4px' }}
+                                />
+                                <div className="drawer-hint">Delay audio if it arrives ahead of video (common with capture cards)</div>
+                            </div>
                         )}
                     </div>
                 </div>
@@ -329,6 +212,8 @@ function VideoSourcesCard({ formData, setFormData, expanded, onToggle, onRemove,
         </div>
     );
 }
+
+// ── Main Drawer ────────────────────────────────────────────────────────────
 
 function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnected, editProfile, onSaved }) {
     const { MODE } = PAIO;
@@ -340,41 +225,48 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         switcher_type: 'atem',
         video_sources: [],
         audio_source: { type: 'built-in', name: '', av_delay: 0 },
-        decklink: { ...DEFAULT_DECKLINK },
         mixer_ip: '',
         mixer_type: 'behringer',
         mixer_bus: '',
         mixer_show_main: false
     });
     const [visibleSections, setVisibleSections] = React.useState({
-        atem: false, video_sources: false, cameras: false, decklink: false, mixer: false
+        atem: false, video_sources: false, cameras: false, mixer: false
     });
-    const [expandedSection, setExpandedSection] = React.useState(null);
-    const [showAddDevice, setShowAddDevice] = React.useState(false);
-    const [loading, setLoading] = React.useState(false);
+    const [expandedSection, setExpandedSection]     = React.useState(null);
+    const [showAddDevice, setShowAddDevice]         = React.useState(false);
+    const [loading, setLoading]                     = React.useState(false);
     const [showNetworkSelector, setShowNetworkSelector] = React.useState(false);
     const [selectedNetworkInterface, setSelectedNetworkInterface] = React.useState(null);
-
 
     // Load profile data when drawer opens
     React.useEffect(() => {
         if (isOpen) {
             setLoading(false);
             if (editProfile) {
-                // Editing existing project
+                // Editing existing project — migrate legacy decklink field into video_sources
+                let video_sources = editProfile.video_sources || [];
+                if (video_sources.length === 0 && editProfile.decklink?.enabled) {
+                    video_sources = (editProfile.decklink.inputs || [])
+                        .filter(i => i.active !== false && i.device_index >= 0)
+                        .map((inp, n) => ({
+                            id: `src_${n}`,
+                            type: 'sdi',
+                            name: inp.label || `SDI ${n + 1}`,
+                            device_index: inp.device_index,
+                            device_name: '',
+                            framerate: editProfile.decklink.framerate || 29.97,
+                        }));
+                }
                 setFormData({
                     name: editProfile.name || '',
                     persistent_id: editProfile.persistent_id || undefined,
-                    cameras: (editProfile.cameras || []).map(c => ({
-                        ...c,
-                        atem_input: c.atem_input || '',
-                    })),
+                    cameras: (editProfile.cameras || []).map(c => ({ ...c, atem_input: c.atem_input || '' })),
                     atem_ip: editProfile.atem_ip || '',
                     atem_id: editProfile.atem_id || 'atem1',
                     switcher_type: editProfile.switcher_type || 'atem',
-                    video_sources: editProfile.video_sources || [],
+                    video_sources,
                     audio_source: editProfile.audio_source || { type: 'built-in', name: '', av_delay: 0 },
-                    decklink: editProfile.decklink || { ...DEFAULT_DECKLINK },
                     mixer_ip: editProfile.mixer_ip || '',
                     mixer_type: editProfile.mixer_type || 'behringer',
                     mixer_bus: editProfile.mixer_bus || '',
@@ -382,17 +274,13 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                 });
                 setVisibleSections({
                     atem: !!editProfile.atem_ip || editProfile.switcher_type === 'virtual',
-                    video_sources: (editProfile.video_sources || []).length > 0,
+                    video_sources: video_sources.length > 0,
                     cameras: (editProfile.cameras || []).length > 0,
-                    decklink: !!editProfile.decklink?.enabled,
                     mixer: !!editProfile.mixer_ip
                 });
                 const iface = editProfile.network_interface || editProfile.device_interface;
-                if (iface) {
-                    setSelectedNetworkInterface(iface);
-                }
+                if (iface) setSelectedNetworkInterface(iface);
             } else {
-                // New project
                 setFormData({
                     name: '',
                     cameras: [],
@@ -400,10 +288,9 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                     switcher_type: 'atem',
                     video_sources: [],
                     audio_source: { type: 'built-in', name: '', av_delay: 0 },
-                    decklink: { ...DEFAULT_DECKLINK },
                     mixer_ip: '', mixer_type: 'behringer', mixer_bus: '', mixer_show_main: false
                 });
-                setVisibleSections({ atem: false, video_sources: false, cameras: false, decklink: false, mixer: false });
+                setVisibleSections({ atem: false, video_sources: false, cameras: false, mixer: false });
                 setSelectedNetworkInterface(null);
             }
             setExpandedSection(null);
@@ -411,9 +298,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         }
     }, [isOpen, editProfile]);
 
-    const handleInputChange = (field, value) => {
+    const handleInputChange = (field, value) =>
         setFormData(prev => ({ ...prev, [field]: value }));
-    };
 
     const handleCameraChange = (index, field, value) => {
         setFormData(prev => {
@@ -423,19 +309,14 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         });
     };
 
-    const addCamera = () => {
+    const addCamera = () =>
         setFormData(prev => ({
             ...prev,
             cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381, atem_input: '' }]
         }));
-    };
 
-    const removeCamera = (index) => {
-        setFormData(prev => {
-            const cameras = prev.cameras.filter((_, i) => i !== index);
-            return { ...prev, cameras };
-        });
-    };
+    const removeCamera = (index) =>
+        setFormData(prev => ({ ...prev, cameras: prev.cameras.filter((_, i) => i !== index) }));
 
     const handleAddDevice = (deviceType) => {
         setVisibleSections(prev => ({ ...prev, [deviceType]: true }));
@@ -447,36 +328,32 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                 cameras: [{ id: 'cam1', ip: '', port: 52381, atem_input: '' }]
             }));
         }
-        if (deviceType === 'decklink') {
-            setFormData(prev => ({
-                ...prev,
-                decklink: { ...prev.decklink, enabled: true }
-            }));
-        }
     };
 
     const handleRemoveDevice = (deviceType) => {
         setVisibleSections(prev => ({ ...prev, [deviceType]: false }));
         if (expandedSection === deviceType) setExpandedSection(null);
         if (deviceType === 'atem') {
-            setFormData(prev => ({ ...prev, atem_ip: '', atem_id: 'atem1' }));
+            setFormData(prev => ({ ...prev, atem_ip: '', atem_id: 'atem1', switcher_type: 'atem' }));
+        } else if (deviceType === 'video_sources') {
+            setFormData(prev => ({ ...prev, video_sources: [], audio_source: { type: 'built-in', name: '', av_delay: 0 } }));
         } else if (deviceType === 'cameras') {
             setFormData(prev => ({ ...prev, cameras: [] }));
-        } else if (deviceType === 'video_sources') {
-            setFormData(prev => ({ ...prev, video_sources: [] }));
-        } else if (deviceType === 'decklink') {
-            setFormData(prev => ({
-                ...prev,
-                decklink: { ...prev.decklink, enabled: false }
-            }));
         } else if (deviceType === 'mixer') {
             setFormData(prev => ({ ...prev, mixer_ip: '', mixer_type: 'behringer', mixer_bus: '', mixer_show_main: false }));
         }
     };
 
-    const toggleSection = (section) => {
+    const toggleSection = (section) =>
         setExpandedSection(prev => prev === section ? null : section);
-    };
+
+    const buildProfileData = () => ({
+        ...formData,
+        network_interface: selectedNetworkInterface,
+        device_interface: selectedNetworkInterface,
+        persistent_id: formData.persistent_id || undefined,
+        last_used: new Date().toISOString(),
+    });
 
     const handleSave = async (closeAfter = true) => {
         if (!formData.name) {
@@ -485,16 +362,9 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         }
         setLoading(true);
         try {
-            const profileData = {
-                ...formData,
-                network_interface: selectedNetworkInterface,
-                device_interface: selectedNetworkInterface,
-                persistent_id: formData.persistent_id || undefined,
-                last_used: new Date().toISOString(),
-            };
             const response = await ipcRenderer.invoke('send-command', {
                 type: 'SAVE_PROFILE',
-                data: { profile: profileData }
+                data: { profile: buildProfileData() }
             });
             if (response.status === 'ok') {
                 toast.success('Saved', `${formData.name} saved`);
@@ -517,17 +387,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         setLoading(true);
         if (onConnecting) onConnecting();
         try {
-            const connectionData = {
-                ...formData,
-                network_interface: selectedNetworkInterface,
-                device_interface: selectedNetworkInterface
-            };
             const response = await ipcRenderer.invoke('send-command', {
                 type: 'CONNECT_CHURCH',
-                data: connectionData
+                data: buildProfileData()
             });
             if (response.status === 'ok') {
-                if (onConnect) onConnect(connectionData, response);
+                if (onConnect) onConnect(buildProfileData(), response);
                 onClose();
             } else {
                 toast.error('Connection Failed', response.message || 'Could not connect to the hardware');
@@ -555,54 +420,39 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
             mixer_show_main: true,
             _demo: true
         };
-        // Wait for backend to fully initialize simulators before switching to control view
         let response = { status: 'ok' };
         try {
-            response = await ipcRenderer.invoke('send-command', {
-                type: 'CONNECT_CHURCH', data: demoData
-            });
-        } catch (e) {
-            // Backend not ready — still enter demo mode with default state
-        }
+            response = await ipcRenderer.invoke('send-command', { type: 'CONNECT_CHURCH', data: demoData });
+        } catch (e) { /* Backend not ready */ }
         if (onConnect) onConnect(demoData, response);
         onClose();
         setLoading(false);
     };
 
-    // Determine which device types can still be added
     const availableDeviceTypes = DEVICE_TYPES.filter(dt => !visibleSections[dt.key]);
     const hasAnyDevice = Object.values(visibleSections).some(Boolean);
 
-    // Summary helpers
+    // ── Summary helpers ────────────────────────────────────────────────────
     const atemSummary = () => {
         if (formData.switcher_type === 'virtual') return 'Virtual Switcher';
-        if (!formData.atem_ip) return 'Not configured';
-        return formData.atem_ip;
-    };
-
-    const camerasSummary = () => {
-        const count = formData.cameras.length;
-        if (count === 0) return 'No cameras';
-        const names = formData.cameras.map(c => c.id).join(', ');
-        return `${count} camera${count > 1 ? 's' : ''} \u2022 ${names}`;
-    };
-
-    const decklinkSummary = () => {
-        const inputs = formData.decklink?.inputs || DEFAULT_DECKLINK.inputs;
-        const activeCount = inputs.filter(i => i.active !== false).length;
-        const device = formData.decklink?.device || DEFAULT_DECKLINK.device;
-        return `${device} \u2022 ${activeCount} input${activeCount !== 1 ? 's' : ''}`;
+        return formData.atem_ip || 'Not configured';
     };
 
     const videoSourcesSummary = () => {
         const srcs = formData.video_sources || [];
         if (srcs.length === 0) return 'No sources';
-        return `${srcs.length} source${srcs.length > 1 ? 's' : ''} • ${srcs.map(s => s.name || s.type).join(', ')}`;
+        return `${srcs.length} source${srcs.length !== 1 ? 's' : ''} • ${srcs.map(s => s.name || s.type).join(', ')}`;
+    };
+
+    const camerasSummary = () => {
+        const count = formData.cameras.length;
+        if (count === 0) return 'No cameras';
+        return `${count} camera${count > 1 ? 's' : ''} • ${formData.cameras.map(c => c.id).join(', ')}`;
     };
 
     const mixerSummary = () => {
         if (!formData.mixer_ip) return 'Not configured';
-        const bus = formData.mixer_bus ? ` \u2022 Bus ${formData.mixer_bus}` : ' \u2022 Main';
+        const bus = formData.mixer_bus ? ` • Bus ${formData.mixer_bus}` : ' • Main';
         return `${formData.mixer_ip}${bus}`;
     };
 
@@ -619,6 +469,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
 
                 <div className="drawer-body">
                     <div className="drawer-right drawer-right-full">
+
                         {/* Project Name */}
                         <div className="form-group">
                             <label>Project Name</label>
@@ -634,20 +485,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                         <div className="network-selector-section">
                             <div className="network-selector-header">
                                 <label>Network Interface</label>
-                                <button
-                                    className="btn-network-select"
-                                    onClick={() => setShowNetworkSelector(true)}
-                                    type="button"
-                                >
-                                    Select
-                                </button>
+                                <button className="btn-network-select" onClick={() => setShowNetworkSelector(true)} type="button">Select</button>
                             </div>
                             {selectedNetworkInterface ? (
                                 <div className="selected-network-info">
                                     <span className="network-name">{selectedNetworkInterface.name}</span>
-                                    <span className="network-ip">
-                                        {selectedNetworkInterface.addresses?.[0]?.address || 'No IP'}
-                                    </span>
+                                    <span className="network-ip">{selectedNetworkInterface.addresses?.[0]?.address || 'No IP'}</span>
                                 </div>
                             ) : (
                                 <div className="drawer-hint">Select the NIC connected to your production network.</div>
@@ -657,7 +500,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                         {/* Devices */}
                         <div className="drawer-section-title" style={{ marginTop: '12px' }}>Devices</div>
 
-                        {/* ATEM Card */}
+                        {/* ATEM / Switcher */}
                         {visibleSections.atem && (
                             <div className={`device-card ${expandedSection === 'atem' ? 'expanded' : ''}`}>
                                 <div className="device-card-header" onClick={() => toggleSection('atem')}>
@@ -670,14 +513,11 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                 </div>
                                 {expandedSection === 'atem' && (
                                     <div className="device-card-body">
-                                        {/* Switcher type */}
                                         <div className="form-group" style={{ marginBottom: '10px' }}>
                                             <label style={{ marginBottom: '6px', display: 'block' }}>Switcher Type</label>
                                             <div style={{ display: 'flex', gap: '6px' }}>
                                                 {[{ v: 'atem', label: 'Physical ATEM' }, { v: 'virtual', label: 'Virtual Switcher' }].map(opt => (
-                                                    <button
-                                                        key={opt.v}
-                                                        type="button"
+                                                    <button key={opt.v} type="button"
                                                         onClick={() => handleInputChange('switcher_type', opt.v)}
                                                         style={{
                                                             flex: 1, padding: '6px 10px', fontSize: '11px', borderRadius: '6px', border: '1px solid',
@@ -690,21 +530,20 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                                 ))}
                                             </div>
                                         </div>
-                                        {formData.switcher_type !== 'virtual' && (
+                                        {formData.switcher_type !== 'virtual' ? (
                                             <div className="form-group">
                                                 <label>ATEM IP Address</label>
                                                 <input type="text" value={formData.atem_ip} onChange={(e) => handleInputChange('atem_ip', e.target.value)} placeholder="192.168.1.200" />
                                             </div>
-                                        )}
-                                        {formData.switcher_type === 'virtual' && (
-                                            <div className="drawer-hint">ProductionAIO will cut between your Video Sources in software. Add sources using the Video Sources device card.</div>
+                                        ) : (
+                                            <div className="drawer-hint">ProductionAIO will cut between your Video Sources in software. Add your camera feeds using the Video Sources card.</div>
                                         )}
                                     </div>
                                 )}
                             </div>
                         )}
 
-                        {/* Video Sources Card */}
+                        {/* Video Sources */}
                         {visibleSections.video_sources && (
                             <VideoSourcesCard
                                 formData={formData}
@@ -716,7 +555,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                             />
                         )}
 
-                        {/* PTZ Cameras Card */}
+                        {/* PTZ Cameras */}
                         {visibleSections.cameras && (
                             <div className={`device-card ${expandedSection === 'cameras' ? 'expanded' : ''}`}>
                                 <div className="device-card-header" onClick={() => toggleSection('cameras')}>
@@ -753,19 +592,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                             </div>
                         )}
 
-                        {/* Video Capture Card */}
-                        {visibleSections.decklink && (
-                            <CaptureDeviceCard
-                                formData={formData}
-                                setFormData={setFormData}
-                                expanded={expandedSection === 'decklink'}
-                                onToggle={() => toggleSection('decklink')}
-                                onRemove={() => handleRemoveDevice('decklink')}
-                                summary={decklinkSummary()}
-                            />
-                        )}
-
-                        {/* Audio Mixer Card */}
+                        {/* Audio Mixer */}
                         {visibleSections.mixer && (
                             <div className={`device-card ${expandedSection === 'mixer' ? 'expanded' : ''}`}>
                                 <div className="device-card-header" onClick={() => toggleSection('mixer')}>
@@ -780,53 +607,32 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                     <div className="device-card-body">
                                         <div className="form-group">
                                             <label>Mixer IP Address</label>
-                                            <input
-                                                type="text"
-                                                value={formData.mixer_ip}
-                                                onChange={(e) => handleInputChange('mixer_ip', e.target.value)}
-                                                placeholder="192.168.1.20 or SIM"
-                                            />
+                                            <input type="text" value={formData.mixer_ip} onChange={(e) => handleInputChange('mixer_ip', e.target.value)} placeholder="192.168.1.20 or SIM" />
                                             <div className="drawer-hint">Enter the X32/M32 IP address, or "SIM" for simulator mode.</div>
                                         </div>
                                         <div className="form-group">
                                             <label>Mixer Type</label>
-                                            <select
-                                                value={formData.mixer_type || 'behringer'}
-                                                onChange={(e) => handleInputChange('mixer_type', e.target.value)}
-                                            >
+                                            <select value={formData.mixer_type || 'behringer'} onChange={(e) => handleInputChange('mixer_type', e.target.value)}>
                                                 <option value="behringer">Behringer X32 / Midas M32</option>
                                             </select>
                                         </div>
                                         <div className="form-group">
                                             <label>Stream Mix Bus</label>
-                                            <select
-                                                value={formData.mixer_bus || ''}
-                                                onChange={(e) => handleInputChange('mixer_bus', e.target.value)}
-                                            >
+                                            <select value={formData.mixer_bus || ''} onChange={(e) => handleInputChange('mixer_bus', e.target.value)}>
                                                 <option value="">None (Main mix only)</option>
                                                 {Array.from({ length: 16 }, (_, i) => (
-                                                    <option key={i + 1} value={String(i + 1).padStart(2, '0')}>
-                                                        Bus {i + 1}
-                                                    </option>
+                                                    <option key={i + 1} value={String(i + 1).padStart(2, '0')}>Bus {i + 1}</option>
                                                 ))}
                                             </select>
-                                            <div className="drawer-hint">
-                                                Select the bus assigned to your stream feed. Faders will control send levels to this bus.
-                                            </div>
+                                            <div className="drawer-hint">Select the bus assigned to your stream feed.</div>
                                         </div>
                                         {formData.mixer_bus && (
                                             <div className="form-group">
                                                 <label className="mixer-checkbox-label">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={formData.mixer_show_main || false}
-                                                        onChange={(e) => handleInputChange('mixer_show_main', e.target.checked)}
-                                                    />
+                                                    <input type="checkbox" checked={formData.mixer_show_main || false} onChange={(e) => handleInputChange('mixer_show_main', e.target.checked)} />
                                                     Allow FOH / Main mix access
                                                 </label>
-                                                <div className="drawer-hint">
-                                                    When enabled, a Stream/FOH toggle appears in the mixer panel. Disable to restrict remote operators to stream mix only.
-                                                </div>
+                                                <div className="drawer-hint">When enabled, a Stream/FOH toggle appears in the mixer panel.</div>
                                             </div>
                                         )}
                                     </div>
@@ -834,7 +640,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                             </div>
                         )}
 
-                        {/* Empty state or Add Device */}
+                        {/* Empty state */}
                         {!hasAnyDevice && !showAddDevice && (
                             <div className="device-empty-state">
                                 <div className="device-empty-icon">+</div>
@@ -842,18 +648,14 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                             </div>
                         )}
 
+                        {/* Add Device picker */}
                         {availableDeviceTypes.length > 0 && (
                             showAddDevice ? (
                                 <div className="add-device-picker">
                                     <div className="add-device-picker-label">Select device type</div>
                                     <div className="add-device-options">
                                         {availableDeviceTypes.map(dt => (
-                                            <button
-                                                key={dt.key}
-                                                className="add-device-option"
-                                                onClick={() => handleAddDevice(dt.key)}
-                                                type="button"
-                                            >
+                                            <button key={dt.key} className="add-device-option" onClick={() => handleAddDevice(dt.key)} type="button">
                                                 <span className="add-device-option-icon">{dt.icon}</span>
                                                 <span>{dt.label}</span>
                                             </button>
@@ -867,46 +669,21 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                 </button>
                             )
                         )}
+
                         {/* Footer */}
                         <div className="drawer-footer">
-                            <button
-                                className="btn-demo"
-                                onClick={handleDemoMode}
-                                disabled={loading || isConnected}
-                                type="button"
-                                title="Connect with simulated hardware for testing"
-                            >
+                            <button className="btn-demo" onClick={handleDemoMode} disabled={loading || isConnected} type="button" title="Connect with simulated hardware for testing">
                                 Demo Mode
                             </button>
                             <div className="drawer-footer-right">
                                 <button className="btn-secondary" onClick={onClose} type="button">Cancel</button>
                                 {isConnected ? (
-                                    <button
-                                        className="btn-primary"
-                                        onClick={handleSave}
-                                        disabled={loading || !formData.name}
-                                        type="button"
-                                    >
-                                        Save
-                                    </button>
+                                    <button className="btn-primary" onClick={handleSave} disabled={loading || !formData.name} type="button">Save</button>
                                 ) : (
                                     <>
-                                        <button
-                                            className="btn-primary"
-                                            onClick={handleSave}
-                                            disabled={loading || !formData.name}
-                                            type="button"
-                                        >
-                                            Save
-                                        </button>
-                                        <button
-                                            className="btn-primary btn-connect"
-                                            onClick={async () => { const ok = await handleSave(false); if (ok) handleConnect(); }}
-                                            disabled={loading || !formData.name}
-                                            type="button"
-                                            title="Save and connect to hardware"
-                                        >
-                                            Save & Connect
+                                        <button className="btn-primary" onClick={handleSave} disabled={loading || !formData.name} type="button">Save</button>
+                                        <button className="btn-primary btn-connect" onClick={async () => { const ok = await handleSave(false); if (ok) handleConnect(); }} disabled={loading || !formData.name} type="button">
+                                            Save &amp; Connect
                                         </button>
                                     </>
                                 )}
