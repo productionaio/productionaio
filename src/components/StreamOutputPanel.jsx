@@ -5,18 +5,32 @@
  * Sits inside the I/O tab.
  */
 
-function StreamOutputPanel({ streamOutputs, onStart, onStop }) {
+function StreamOutputPanel({ streamOutputs, onStart, onStop, captureDevices }) {
     const [showAdd, setShowAdd] = React.useState(false);
+
+    // Build initial source: prefer first capture device if available, else decklink
+    const defaultSource = React.useMemo(() => {
+        if (captureDevices && captureDevices.length > 0 && captureDevices[0].streamId) {
+            return captureDevices[0].streamId;
+        }
+        return 'decklink-program';
+    }, [captureDevices]);
+
     const [form, setForm] = React.useState({
         name: '',
         url: '',
         key: '',
-        source: 'decklink-program',
+        source: defaultSource,
         protocol: 'rtmp',
         bitrate: '5M',
         resolution: '1920x1080',
     });
     const [starting, setStarting] = React.useState(null);
+
+    // Update default source if captureDevices loads after mount
+    React.useEffect(() => {
+        setForm(prev => ({ ...prev, source: defaultSource }));
+    }, [defaultSource]);
 
     const PRESETS = [
         { label: 'YouTube Live', url: 'rtmp://a.rtmp.youtube.com/live2' },
@@ -24,10 +38,20 @@ function StreamOutputPanel({ streamOutputs, onStart, onStop }) {
         { label: 'Twitch', url: 'rtmp://live.twitch.tv/app' },
     ];
 
-    const SOURCES = [
-        { value: 'decklink-program', label: 'Program (DeckLink)' },
-        { value: 'decklink-multiview', label: 'Multiview (DeckLink)' },
-    ];
+    // Build sources: capture devices first, then DeckLink options
+    const SOURCES = React.useMemo(() => {
+        const sources = [];
+        if (captureDevices && captureDevices.length > 0) {
+            captureDevices.forEach(dev => {
+                if (dev.streamId) {
+                    sources.push({ value: dev.streamId, label: dev.name || dev.streamId });
+                }
+            });
+        }
+        sources.push({ value: 'decklink-program', label: 'Program (DeckLink)' });
+        sources.push({ value: 'decklink-multiview', label: 'Multiview (DeckLink)' });
+        return sources;
+    }, [captureDevices]);
 
     const handlePreset = (preset) => {
         setForm(prev => ({ ...prev, url: preset.url, name: preset.label }));

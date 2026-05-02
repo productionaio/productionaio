@@ -126,6 +126,7 @@ function App() {
     const hostnameRef = React.useRef('ProductionAIO');
     const machineIdRef = React.useRef(null);
     const [streamOutputs, setStreamOutputs] = React.useState({}); // { stream_id: { active, dest, uptime } }
+    const [captureDevices, setCaptureDevices] = React.useState([]); // auto-scanned USB/webcam sources
     const [activeSdiTab, setActiveSdiTab] = React.useState(0); // Index into active DeckLink inputs
 
     // Connection health states
@@ -203,6 +204,11 @@ function App() {
         // Seed mixer state from connect response (if mixer connected)
         if (response?.mixer) {
             setMixerState(response.mixer);
+        }
+
+        // Store auto-scanned capture devices (webcam/USB sources)
+        if (Array.isArray(response?.capture_devices)) {
+            setCaptureDevices(response.capture_devices);
         }
 
         // Load per-project scenes
@@ -2222,6 +2228,7 @@ function App() {
                     onAiSetMode={connectedChurch && !connectedChurch._relay ? handleAiSetMode : undefined}
                     onAiSetHoldTime={connectedChurch && !connectedChurch._relay ? handleAiSetHoldTime : undefined}
                     streamOutputs={connectedChurch && !connectedChurch._relay ? streamOutputs : undefined}
+                    captureDevices={connectedChurch && !connectedChurch._relay ? captureDevices : []}
                     onStreamStart={connectedChurch && !connectedChurch._relay ? (id, config) =>
                         handleCommand('START_STREAM', { stream_id: id, ...config })
                             .then(r => { if (r?.status === 'ok') handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; })

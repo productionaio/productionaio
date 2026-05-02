@@ -1132,7 +1132,7 @@ function V1Shell({
     aiEnabled, aiMode, aiHoldTime,
     onAiToggleEnabled, onAiSetMode, onAiSetHoldTime,
     // Streaming — optional. When provided, renders a Go Live pill in the toolbar.
-    streamOutputs, onStreamStart, onStreamStop,
+    streamOutputs, onStreamStart, onStreamStop, captureDevices,
     children,
 }) {
     const operators = connectedOperators?.length || 0;
@@ -1432,6 +1432,7 @@ function V1Shell({
                                     <div className="v1-scenes-pop-head">STREAM OUTPUT</div>
                                     <StreamOutputPanel
                                         streamOutputs={streamOutputs}
+                                        captureDevices={captureDevices || []}
                                         onStart={async (id, config) => {
                                             const r = await onStreamStart(id, config);
                                             return r;

@@ -136,8 +136,11 @@ def start_stream(stream_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
         time.sleep(0.5)
         if proc.poll() is not None:
             stderr = proc.stderr.read().decode('utf-8', errors='replace')
-            print(f"  ❌ Stream [{stream_id}] exited immediately: {stderr[:200]}", flush=True)
-            return {"status": "error", "message": f"ffmpeg exited: {stderr[:200]}"}
+            # Skip ffmpeg version/build banner lines to surface the real error
+            lines = [l for l in stderr.splitlines() if l.strip() and not l.startswith(('ffmpeg version', 'built with', 'configuration:', 'lib', 'Copyright'))]
+            error_text = ' | '.join(lines[-6:]) if lines else stderr[:300]
+            print(f"  ❌ Stream [{stream_id}] exited immediately: {error_text}", flush=True)
+            return {"status": "error", "message": f"ffmpeg exited: {error_text}"}
 
         with _lock:
             _streams[stream_id] = {

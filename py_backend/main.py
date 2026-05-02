@@ -296,6 +296,18 @@ def dispatch_command(cmd_type, data):
             # No DeckLink — start go2rtc now with any RTSP streams
             ensure_streams_registered()
 
+        # Auto-register USB/webcam capture devices so they're immediately
+        # available in go2rtc without needing a manual scan in Settings.
+        capture_devices = []
+        try:
+            from modules.video_capture import refresh_capture_devices, register_devices_as_streams
+            refresh_capture_devices()
+            capture_devices = register_devices_as_streams()
+            ensure_streams_registered()
+            print(f"  📷 Registered {len(capture_devices)} capture device(s)")
+        except Exception as e:
+            print(f"  ⚠️ Capture device auto-scan failed: {e}", flush=True)
+
         atem_ip = data.get('atem_ip', '').strip()
         atem_id = data.get('atem_id', 'atem1')
         atem_success = False
@@ -332,6 +344,7 @@ def dispatch_command(cmd_type, data):
         response["cameras"] = visca_successes
         response["atem_connected"] = atem_success
         response["mixer_connected"] = mixer_connected
+        response["capture_devices"] = capture_devices
         if mixer_state:
             response["mixer"] = mixer_state
 
