@@ -2221,6 +2221,15 @@ function App() {
                     onAiToggleEnabled={connectedChurch && !connectedChurch._relay ? handleAiToggleEnabled : undefined}
                     onAiSetMode={connectedChurch && !connectedChurch._relay ? handleAiSetMode : undefined}
                     onAiSetHoldTime={connectedChurch && !connectedChurch._relay ? handleAiSetHoldTime : undefined}
+                    streamOutputs={connectedChurch && !connectedChurch._relay ? streamOutputs : undefined}
+                    onStreamStart={connectedChurch && !connectedChurch._relay ? (id, config) =>
+                        handleCommand('START_STREAM', { stream_id: id, ...config })
+                            .then(r => { if (r?.status === 'ok') handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; })
+                        : undefined}
+                    onStreamStop={connectedChurch && !connectedChurch._relay ? (id) =>
+                        handleCommand('STOP_STREAM', { stream_id: id })
+                            .then(r => { handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; })
+                        : undefined}
                 >
                     {/* ─── Remote Project Picker (operator, no project loaded) ─── */}
                     {connectedChurch?._relay && !connectedChurch.atem_ip && cameras.length === 0 && !connectedChurch.mixer_ip && !showWizard ? (

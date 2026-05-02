@@ -1111,6 +1111,12 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .ws-status-on { color: var(--green, #4ade80); }
 .ws-status-off { color: var(--text-dim); }
 .ws-actions-row { gap: 8px; justify-content: flex-start; padding-top: 8px; }
+.ws-disclaimer {
+  margin-top: 12px; padding: 8px 10px;
+  background: rgba(255,255,255,0.03); border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 9.5px; line-height: 1.55; color: var(--text-dim);
+}
 .ws-operator-list { padding: 4px 0 0; }
 .ws-operator-row {
   display: flex; align-items: center; gap: 6px;

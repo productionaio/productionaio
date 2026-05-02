@@ -466,6 +466,46 @@
     font-size: 9px; padding: 1px 3px; text-align: center; outline: none;
 }
 
+/* ── Go Live toolbar pill ── */
+.v1-go-live-wrap { position: relative; }
+.v1-go-live-btn {
+    display: flex; align-items: center; gap: 5px;
+    padding: 0 8px; height: 22px;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+    font-family: var(--mono-v1); font-size: 10px; font-weight: 700;
+    letter-spacing: 0.10em; color: var(--fg-muted);
+    cursor: pointer; white-space: nowrap;
+    transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.v1-go-live-btn:hover { color: var(--fg); border-color: var(--fg-muted); }
+.v1-go-live-btn.live {
+    color: var(--program); border-color: var(--program);
+    background: rgba(229,62,62,0.12);
+}
+.go-live-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--fg-dim); flex-shrink: 0;
+}
+.go-live-dot.pulse {
+    background: var(--program);
+    animation: live-pulse 1.4s ease-in-out infinite;
+}
+@keyframes live-pulse {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: 0.3; }
+}
+.v1-go-live-pop {
+    position: absolute; top: calc(100% + 6px); right: 0;
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.55);
+    padding: 10px 12px 12px;
+    z-index: 50; min-width: 300px;
+}
+
 /* Preset slot record button (hover reveal, overlay on still-preset tile) */
 .preset-slot-wrap { position: relative; }
 .preset-slot-rec {

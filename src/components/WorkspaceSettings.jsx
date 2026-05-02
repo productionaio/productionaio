@@ -284,6 +284,13 @@ function WorkspaceSettings({
                                             Check for Updates
                                         </button>
                                     </div>
+                                    <div className="ws-disclaimer">
+                                        Production AIO is an independent software tool and is not affiliated with,
+                                        endorsed by, or sponsored by Blackmagic Design, Microsoft, or any other
+                                        third-party hardware or software manufacturer. All product names, trademarks,
+                                        and brand names are the property of their respective owners and are referenced
+                                        solely to describe compatibility.
+                                    </div>
                                 </div>
                             )}
                         </div>

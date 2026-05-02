@@ -482,7 +482,7 @@ function V1PTZCard({
                                         title={isRec ? 'Stop recording' : `Record animation for slot ${slot}`}
                                         type="button"
                                     >{isRec ? '⏹' : '⏺'}</button>
-                                    <span className="preset-anim-icon">{isPlay ? '■' : ''}</span>
+
                                 </div>
                             );
                         })}
@@ -1131,6 +1131,8 @@ function V1Shell({
     // AI pill button with enable/mode/hold-time popover.
     aiEnabled, aiMode, aiHoldTime,
     onAiToggleEnabled, onAiSetMode, onAiSetHoldTime,
+    // Streaming — optional. When provided, renders a Go Live pill in the toolbar.
+    streamOutputs, onStreamStart, onStreamStop,
     children,
 }) {
     const operators = connectedOperators?.length || 0;
@@ -1170,6 +1172,30 @@ function V1Shell({
         document.addEventListener('mousedown', onDocClick);
         return () => document.removeEventListener('mousedown', onDocClick);
     }, [aiPanelOpen]);
+
+    const [goLiveOpen, setGoLiveOpen] = React.useState(false);
+    const goLiveRef = React.useRef(null);
+    React.useEffect(() => {
+        if (!goLiveOpen) return;
+        const onDocClick = (e) => {
+            if (goLiveRef.current && !goLiveRef.current.contains(e.target)) setGoLiveOpen(false);
+        };
+        document.addEventListener('mousedown', onDocClick);
+        return () => document.removeEventListener('mousedown', onDocClick);
+    }, [goLiveOpen]);
+
+    const activeStreams = Object.entries(streamOutputs || {}).filter(([, s]) => s.active);
+    const isLive = activeStreams.length > 0;
+    const liveUptime = isLive
+        ? Math.max(...activeStreams.map(([, s]) => s.uptime || 0))
+        : 0;
+    const formatUptime = (sec) => {
+        if (!sec) return '';
+        const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
+        if (h > 0) return ` ${h}h${m}m`;
+        if (m > 0) return ` ${m}m${s}s`;
+        return ` ${s}s`;
+    };
 
     // Aggregate device statuses for status bar
     const atemEntries = Object.entries(deviceStatus.atem || {});
@@ -1386,6 +1412,34 @@ function V1Shell({
                                             <span style={{ fontSize: 10, color: 'var(--fg-dim)' }}>ms</span>
                                         </div>
                                     </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                    {(onStreamStart || isLive) && (
+                        <div className="v1-go-live-wrap" ref={goLiveRef} style={{ position: 'relative' }}>
+                            <button
+                                className={`v1-go-live-btn${isLive ? ' live' : ''}`}
+                                onClick={() => setGoLiveOpen(v => !v)}
+                                type="button"
+                                title={isLive ? 'Streaming — click to manage' : 'Go Live'}
+                            >
+                                <span className={`go-live-dot${isLive ? ' pulse' : ''}`} />
+                                {isLive ? `LIVE${formatUptime(liveUptime)}` : 'GO LIVE'}
+                            </button>
+                            {goLiveOpen && (
+                                <div className="v1-go-live-pop">
+                                    <div className="v1-scenes-pop-head">STREAM OUTPUT</div>
+                                    <StreamOutputPanel
+                                        streamOutputs={streamOutputs}
+                                        onStart={async (id, config) => {
+                                            const r = await onStreamStart(id, config);
+                                            return r;
+                                        }}
+                                        onStop={(id) => {
+                                            if (onStreamStop) onStreamStop(id);
+                                        }}
+                                    />
                                 </div>
                             )}
                         </div>
