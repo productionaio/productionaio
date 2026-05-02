@@ -7223,6 +7223,33 @@ select option { background: var(--void); color: var(--text); }
   border-radius: var(--radius-sm);
 }
 
+/* Style all inputs and selects inside the video source components */
+.video-source-row input,
+.video-source-row select,
+.video-source-add-row select,
+.video-source-audio-section input,
+.video-source-audio-section select {
+  padding: 5px 8px;
+  background: var(--void);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 11px;
+  transition: border-color 0.12s;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.video-source-row input:focus,
+.video-source-row select:focus,
+.video-source-add-row select:focus,
+.video-source-audio-section input:focus,
+.video-source-audio-section select:focus {
+  outline: none;
+  border-color: var(--water-mid, #22d3ee);
+  box-shadow: var(--focus);
+}
+
 .video-source-type-badge {
   font-size: 9px;
   font-weight: 700;
