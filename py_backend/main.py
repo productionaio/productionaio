@@ -1,5 +1,6 @@
 import sys
 import io
+import ipaddress
 import json
 import os
 import time
@@ -191,8 +192,11 @@ def _is_valid_ip(ip):
     """Return True if ip is a real address worth connecting to."""
     if not ip or not isinstance(ip, str):
         return False
-    ip = ip.strip()
-    return ip != '' and ip != '0.0.0.0' and ip != '0' and ip.upper() != 'NONE'
+    try:
+        addr = ipaddress.ip_address(ip.strip())
+        return not addr.is_unspecified
+    except ValueError:
+        return False
 
 
 def _is_safe_project_path(path):

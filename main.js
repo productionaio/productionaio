@@ -215,6 +215,7 @@ function createLicenseGateWindow() {
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
+            devTools: !app.isPackaged,
         },
     });
     if (typeof licenseGateWindow.removeMenu === 'function') {
@@ -1265,7 +1266,8 @@ function createWindow() {
         minHeight: 700,
         webPreferences: {
             nodeIntegration: true,
-            contextIsolation: false // Simplifies IPC for MVP
+            contextIsolation: false, // Simplifies IPC for MVP
+            devTools: !app.isPackaged,
         }
     });
     
@@ -1637,7 +1639,7 @@ app.whenReady().then(() => {
                 { type: 'separator' },
                 { role: 'reload' },
                 { role: 'forceReload' },
-                { role: 'toggleDevTools' },
+                ...(!app.isPackaged ? [{ role: 'toggleDevTools' }] : []),
             ]
         },
         // Window
