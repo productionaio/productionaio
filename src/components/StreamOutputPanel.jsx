@@ -123,8 +123,9 @@ function StreamOutputPanel({ streamOutputs, onStart, onStop, captureDevices }) {
             ),
 
             React.createElement('div', { className: 'stream-form-row' },
-                React.createElement('label', null, 'Name'),
+                React.createElement('label', { htmlFor: 'stream-name' }, 'Name'),
                 React.createElement('input', {
+                    id: 'stream-name',
                     type: 'text',
                     value: form.name,
                     onChange: (e) => setForm(prev => ({ ...prev, name: e.target.value })),
@@ -134,29 +135,32 @@ function StreamOutputPanel({ streamOutputs, onStart, onStop, captureDevices }) {
             ),
 
             React.createElement('div', { className: 'stream-form-row' },
-                React.createElement('label', null, 'URL'),
+                React.createElement('label', { htmlFor: 'stream-url' }, 'URL'),
                 React.createElement('input', {
+                    id: 'stream-url',
                     type: 'text',
                     value: form.url,
                     onChange: (e) => setForm(prev => ({ ...prev, url: e.target.value })),
-                    placeholder: 'rtmp://...',
+                    placeholder: 'rtmp://live.example.com/app',
                 }),
             ),
 
             React.createElement('div', { className: 'stream-form-row' },
-                React.createElement('label', null, 'Stream Key'),
+                React.createElement('label', { htmlFor: 'stream-key' }, 'Stream Key'),
                 React.createElement('input', {
+                    id: 'stream-key',
                     type: 'password',
                     value: form.key,
                     onChange: (e) => setForm(prev => ({ ...prev, key: e.target.value })),
-                    placeholder: 'xxxx-xxxx-xxxx-xxxx',
+                    placeholder: 'Paste from your platform',
                 }),
             ),
 
             React.createElement('div', { className: 'stream-form-row-group' },
                 React.createElement('div', { className: 'stream-form-row' },
-                    React.createElement('label', null, 'Source'),
+                    React.createElement('label', { htmlFor: 'stream-source' }, 'Source'),
                     React.createElement('select', {
+                        id: 'stream-source',
                         value: form.source,
                         onChange: (e) => setForm(prev => ({ ...prev, source: e.target.value })),
                     },
@@ -166,8 +170,9 @@ function StreamOutputPanel({ streamOutputs, onStart, onStop, captureDevices }) {
                     ),
                 ),
                 React.createElement('div', { className: 'stream-form-row' },
-                    React.createElement('label', null, 'Bitrate'),
+                    React.createElement('label', { htmlFor: 'stream-bitrate' }, 'Bitrate'),
                     React.createElement('select', {
+                        id: 'stream-bitrate',
                         value: form.bitrate,
                         onChange: (e) => setForm(prev => ({ ...prev, bitrate: e.target.value })),
                     },
@@ -177,8 +182,9 @@ function StreamOutputPanel({ streamOutputs, onStart, onStop, captureDevices }) {
                     ),
                 ),
                 React.createElement('div', { className: 'stream-form-row' },
-                    React.createElement('label', null, 'Resolution'),
+                    React.createElement('label', { htmlFor: 'stream-resolution' }, 'Resolution'),
                     React.createElement('select', {
+                        id: 'stream-resolution',
                         value: form.resolution,
                         onChange: (e) => setForm(prev => ({ ...prev, resolution: e.target.value })),
                     },

@@ -14,7 +14,6 @@ function WorkspaceSettings({
     onResetAll,
     onGoHome,
 }) {
-    const appVersion = window.require?.('electron')?.remote?.app?.getVersion?.() || null;
     const [expandedSection, setExpandedSection] = React.useState(null);
 
     const toggleSection = (section) => {

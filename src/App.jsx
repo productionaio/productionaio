@@ -1902,6 +1902,11 @@ function App() {
                 };
 
                 setConnectionMode(MODE.RELAY);
+                // Clear any stale local bridgeStatus so the home screen's "Your Relay Code"
+                // never displays the joined bridge's code. Once we're in relay mode the
+                // local Python backend (and its host join_code) is gone — re-mounting home
+                // would otherwise leave the last polled value visible.
+                setBridgeStatus(null);
 
                 // Save this bridge for future reconnection (persisted via backend)
                 try {
@@ -2029,9 +2034,13 @@ function App() {
         }
     };
 
-    // Poll bridge status periodically (role select, dashboard, and control screens)
+    // Poll bridge status periodically (role select, dashboard, and control screens).
+    // Only poll in LOCAL mode — when we're connected as a relay operator, send-command
+    // routes through the remote bridge socket, so GET_JOIN_CODE would return the *joined*
+    // bridge's code and overwrite the host's "Your Relay Code" display with the typed code.
     React.useEffect(() => {
         if (currentView !== VIEW.HOME && currentView !== VIEW.CONTROL) return;
+        if (connectionMode !== MODE.LOCAL) return;
         const pollBridge = async () => {
             try {
                 const resp = await handleCommand('GET_JOIN_CODE', {});
@@ -2048,7 +2057,7 @@ function App() {
         pollBridge();
         const interval = setInterval(pollBridge, POLL.BRIDGE);
         return () => clearInterval(interval);
-    }, [currentView]);
+    }, [currentView, connectionMode]);
 
     const handleLicenseActivated = async () => {
         try {
@@ -2346,19 +2355,8 @@ function App() {
                                 sourceLabels={sourceLabels}
                                 onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
                                 decklink={connectedChurch?.decklink}
-                                ndi={null}
-                                ptzCameras={cameras}
                                 isRemote={!!connectedChurch?._relay}
                                 videoSources={connectedChurch?.video_sources || []}
-                                onAddVideoSource={(device) => {
-                                    if (!connectedChurch) return;
-                                    const updated = {
-                                        ...connectedChurch,
-                                        video_sources: [...(connectedChurch.video_sources || []), device],
-                                    };
-                                    setConnectedChurch(updated);
-                                    handleCommand('SAVE_PROFILE', { profile: updated }).catch(() => {});
-                                }}
                             />
 
                             {/* ATEM Card */}

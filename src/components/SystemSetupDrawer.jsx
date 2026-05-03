@@ -21,6 +21,7 @@ const SOURCE_TYPES = [
 function VideoSourcesCard({ formData, setFormData, expanded, onToggle, onRemove, summary }) {
     const [captureDevices, setCaptureDevices] = React.useState([]);
     const [scanning, setScanning]             = React.useState(false);
+    const [scanError, setScanError]           = React.useState(null);
     const [addType, setAddType]               = React.useState('usb');
 
     const sources    = formData.video_sources || [];
@@ -28,16 +29,41 @@ function VideoSourcesCard({ formData, setFormData, expanded, onToggle, onRemove,
 
     const scanDevices = async () => {
         setScanning(true);
+        setScanError(null);
         try {
             const resp = await ipcRenderer.invoke('send-command', { type: 'LIST_CAPTURE_DEVICES', data: {} });
-            if (resp?.status === 'ok' && resp.devices) setCaptureDevices(resp.devices);
-        } catch (e) { console.warn('Device scan failed:', e); }
+            if (resp?.status === 'ok' && Array.isArray(resp.devices)) {
+                setCaptureDevices(resp.devices);
+            } else {
+                setScanError(resp?.message || 'Scan failed — backend did not return a device list');
+            }
+        } catch (e) {
+            console.warn('Device scan failed:', e);
+            setScanError(e?.message || 'Scan failed — backend unreachable');
+        }
         finally { setScanning(false); }
     };
 
     React.useEffect(() => {
         if (expanded && captureDevices.length === 0) scanDevices();
     }, [expanded]);
+
+    // Add the first detected USB/SDI device as a source so the Scan result is
+    // immediately useful — previously, scanning populated state but rendered
+    // nothing visible until the user manually added a source.
+    const addDetectedDevice = (device) => {
+        const isDecklink = (device.name || '').toLowerCase().includes('decklink')
+            || (device.name || '').toLowerCase().includes('blackmagic');
+        const base = {
+            id: `src_${Date.now()}_${device.index}`,
+            type: isDecklink ? 'sdi' : 'usb',
+            name: device.name || '',
+            device_index: device.index,
+            device_name: device.name || '',
+        };
+        if (isDecklink) base.framerate = 29.97;
+        setSources(prev => [...prev, base]);
+    };
 
     const setSources = (fn) =>
         setFormData(prev => ({ ...prev, video_sources: fn(prev.video_sources || []) }));
@@ -165,8 +191,37 @@ function VideoSourcesCard({ formData, setFormData, expanded, onToggle, onRemove,
                         </select>
                         <button className="btn-add" onClick={addSource} type="button">+ Add</button>
                         <button className="btn-secondary btn-small" onClick={scanDevices} disabled={scanning} type="button">
-                            {scanning ? 'Scanning...' : 'Rescan Devices'}
+                            {scanning ? 'Scanning...' : 'Scan'}
                         </button>
+                    </div>
+
+                    {/* Detected-devices feedback — always visible after a scan so the
+                        Scan button has visible effect even when no source is added yet. */}
+                    <div className="video-source-detected" style={{ marginTop: '8px', padding: '8px 10px', background: 'var(--bg-elev)', border: '1px solid var(--line)', borderRadius: '6px', fontSize: '11px' }}>
+                        <div style={{ color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 700, fontSize: '10px', marginBottom: '4px' }}>
+                            Detected devices {captureDevices.length > 0 ? `(${captureDevices.length})` : ''}
+                        </div>
+                        {scanError ? (
+                            <div style={{ color: 'var(--danger, #c0392b)' }}>{scanError}</div>
+                        ) : scanning ? (
+                            <div style={{ color: 'var(--text-muted)' }}>Scanning…</div>
+                        ) : captureDevices.length === 0 ? (
+                            <div style={{ color: 'var(--text-muted)' }}>None — plug in a capture device or webcam, then press Scan.</div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                {captureDevices.map(d => (
+                                    <div key={d.index} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                        <span>[{d.index}] {d.name}</span>
+                                        <button
+                                            className="btn-secondary btn-small"
+                                            onClick={() => addDetectedDevice(d)}
+                                            type="button"
+                                            title="Add this device as a video source"
+                                        >+ Add</button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
 
                     {/* Audio source */}

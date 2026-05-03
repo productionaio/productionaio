@@ -502,9 +502,7 @@ function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemCo
     const preview = me.preview;
     const ftbActive = !!me.ftb;
     const [trans, setTrans] = React.useState('mix');
-    // Transition duration in frames at 29.97fps. Backend
-    // SET_TRANSITION_DURATION isn't wired yet; UI sends the command anyway so
-    // it lights up when the handler lands. Default 30f ≈ 1.0s.
+    // Transition duration in frames at 29.97fps. Default 30f ≈ 1.0s.
     const [fadeFrames, setFadeFrames] = React.useState(30);
 
     const sourceLabelFor = (n) => sourceLabels[n] || `IN ${n}`;
@@ -602,15 +600,15 @@ function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemCo
 // ────────────────────────────────────────────────────────────────────────────
 const SCENE_PRESETS = ['scene-wide', 'scene-pulpit', 'scene-choir', 'scene-prop', 'scene-media', 'scene-black'];
 
-function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCameras, isRemote, videoSources, onAddVideoSource }) {
-    const [source, setSource] = React.useState('capture');
+function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, isRemote, videoSources }) {
+    // NDI and PTZ-RTSP tabs were removed — capture is the only in-workspace
+    // source. NDI/PTZ are configured via project settings, not the live card.
+    const source = 'capture';
     const [mode, setMode] = React.useState('grid');
     const [focused, setFocused] = React.useState(0);
     const [captureDevices, setCaptureDevices] = React.useState([]);
     const [captureLoading, setCaptureLoading] = React.useState(false);
     const [captureError, setCaptureError] = React.useState(null);
-    // showPicker: opens scan+select overlay so user can add a device to the project
-    const [showPicker, setShowPicker] = React.useState(false);
 
     const me = atemState?.mes?.['0'] || {};
     const program = me.program;
@@ -651,38 +649,20 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
         if (source === 'capture' && videoSources == null) refreshCaptureDevices();
     }, [source, refreshCaptureDevices, videoSources]);
 
-    // Build feed list per source. A `streamId` on a feed means we'll render a real
+    // Build feed list. A `streamId` on a feed means we'll render a real
     // VideoPlayer; absence falls back to the CSS scene placeholder.
-    let feeds = [];
-    if (source === 'capture') {
-        // videoSources defined → only show project-configured sources.
-        // videoSources undefined → legacy auto-discover from captureDevices scan.
-        const srcList = videoSources != null ? videoSources : captureDevices;
-        feeds = srcList.map((dev, i) => ({
-            key: `cap-${dev.index ?? i}`,
-            label: dev.name || `Capture ${dev.index ?? i}`,
-            subtitle: dev.subtitle || '',
-            input: i + 1, // map capture slot to ATEM input number
-            scene: SCENE_PRESETS[i % SCENE_PRESETS.length],
-            streamId: dev.streamId || `capture_${dev.index ?? i}`,
-            streamUrl: `go2rtc://${dev.streamId || `capture_${dev.index ?? i}`}`,
-        }));
-    } else if (source === 'ndi') {
-        feeds = [];
-    } else if (source === 'ptz') {
-        feeds = (ptzCameras || []).map((c, i) => {
-            const rtsp = (c.rtsp_url || '').trim();
-            return {
-                key: `ptz-${c.id}`,
-                label: c.id.toUpperCase(),
-                input: i + 1,
-                scene: SCENE_PRESETS[i % SCENE_PRESETS.length],
-                // go2rtc registers each camera under cam.id; missing rtsp_url ⇒ no live feed.
-                streamId: rtsp ? c.id : null,
-                streamUrl: rtsp || null,
-            };
-        });
-    }
+    // videoSources defined → only show project-configured sources.
+    // videoSources undefined → legacy auto-discover from captureDevices scan.
+    const srcList = videoSources != null ? videoSources : captureDevices;
+    const feeds = srcList.map((dev, i) => ({
+        key: `cap-${dev.index ?? i}`,
+        label: dev.name || `Capture ${dev.index ?? i}`,
+        subtitle: dev.subtitle || '',
+        input: i + 1, // map capture slot to ATEM input number
+        scene: SCENE_PRESETS[i % SCENE_PRESETS.length],
+        streamId: dev.streamId || `capture_${dev.index ?? i}`,
+        streamUrl: `go2rtc://${dev.streamId || `capture_${dev.index ?? i}`}`,
+    }));
 
     // In grid mode, slice to the first 4 tiles; otherwise show all detected.
     const gridTiles = feeds.slice(0, 4);
@@ -746,14 +726,9 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
 
     const focusedFeed = feeds.find(f => f.input === focused) || feeds[0] || gridTiles[0];
 
-    // The video card has no single device IP (it muxes capture devices, NDI,
-    // and PTZ RTSP). Show the active source + feed count so the head still
-    // carries the same kind of "what's plugged in" signal the other cards do.
-    const headSubtitle = source === 'capture'
-        ? `CAPTURE · ${videoSources != null ? videoSources.length : captureDevices.length}`
-        : source === 'ptz'
-            ? `PTZ · ${(ptzCameras || []).filter(c => (c.rtsp_url || '').trim()).length}`
-            : 'NDI';
+    // Capture is the only in-workspace source now (NDI/PTZ live in project settings).
+    const captureCount = videoSources != null ? videoSources.length : captureDevices.length;
+    const headSubtitle = `CAPTURE · ${captureCount}`;
 
     return (
         <div className="v1-card video-card">
@@ -764,110 +739,26 @@ function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, ndi, ptzCam
                 </div>
                 <div className="v1-card-actions">
                     <span className="v1-label-dim">{headSubtitle}</span>
-                </div>
-            </div>
-            <div className="video-tabs">
-                <div className="video-tab-group">
-                    <button
-                        className={`video-tab${source === 'capture' ? ' active' : ''}`}
-                        onClick={() => setSource('capture')}
-                        type="button"
-                    >
-                        <span className={`v1-tdot${captureDevices.length > 0 ? '' : ' lost'}`} />
-                        CAPTURE
-                    </button>
-                    <button
-                        className={`video-tab${source === 'ndi' ? ' active' : ''}`}
-                        onClick={() => setSource('ndi')}
-                        type="button"
-                    >
-                        <span className="v1-tdot lost" />
-                        NDI
-                    </button>
-                    <button
-                        className={`video-tab${source === 'ptz' ? ' active' : ''}`}
-                        onClick={() => setSource('ptz')}
-                        type="button"
-                    >
-                        <span className={`v1-tdot${ptzCameras.length > 0 ? '' : ' lost'}`} />
-                        PTZ RTSP
-                    </button>
-                </div>
-                <div className="video-mode">
-                    {source === 'capture' && (
-                        <button
-                            onClick={videoSources != null
-                                ? () => { setShowPicker(true); refreshCaptureDevices(); }
-                                : refreshCaptureDevices}
-                            disabled={captureLoading}
-                            title={videoSources != null ? 'Add video source to project' : 'Re-scan capture devices'}
-                        >
-                            {captureLoading ? '…' : videoSources != null ? '+' : '↻'}
-                        </button>
-                    )}
-                    <button className={mode === 'grid' ? 'active' : ''} onClick={() => setMode('grid')}>GRID</button>
-                    <button className={mode === 'focus' ? 'active' : ''} onClick={() => setMode('focus')}>FOCUS</button>
+                    <div className="video-mode" style={{ display: 'inline-flex', gap: 4, marginLeft: 8 }}>
+                        <button className={mode === 'grid' ? 'active' : ''} onClick={() => setMode('grid')}>GRID</button>
+                        <button className={mode === 'focus' ? 'active' : ''} onClick={() => setMode('focus')}>FOCUS</button>
+                    </div>
                 </div>
             </div>
             <div className="video-stage">
-                {/* Device picker overlay — shown when user clicks + to add a source to the project */}
-                {showPicker && (
-                    <div className="device-picker-overlay">
-                        <div className="device-picker">
-                            <div className="device-picker-head">Add Video Source to Project</div>
-                            {captureLoading ? (
-                                <span className="v1-label-dim" style={{ padding: '8px 0', fontSize: 10.5 }}>Scanning for devices…</span>
-                            ) : captureDevices.length === 0 ? (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
-                                    <span className="v1-label-dim" style={{ fontSize: 10.5 }}>No USB/HDMI capture devices found.</span>
-                                    <span className="v1-label-dim" style={{ fontSize: 10, color: 'var(--fg-muted)' }}>Connect a capture card and rescan, or add NDI/RTSP sources via project settings.</span>
-                                    <button onClick={refreshCaptureDevices} style={{ background: 'var(--card-2)', border: '1px solid var(--line)', borderRadius: 3, color: 'var(--fg-muted)', padding: '3px 10px', fontFamily: 'var(--mono-v1)', fontSize: 10, cursor: 'pointer' }}>↻ Rescan</button>
-                                </div>
-                            ) : (
-                                <div className="device-picker-list">
-                                    {captureDevices.map((dev) => {
-                                        const alreadyAdded = (videoSources || []).some(s => (s.index ?? s.name) === (dev.index ?? dev.name));
-                                        return (
-                                            <div
-                                                key={dev.index ?? dev.name}
-                                                className={`device-picker-item${alreadyAdded ? ' added' : ''}`}
-                                                onClick={() => {
-                                                    if (alreadyAdded || !onAddVideoSource) return;
-                                                    onAddVideoSource(dev);
-                                                    setShowPicker(false);
-                                                }}
-                                            >
-                                                <span>{dev.name || `Capture ${dev.index}`}</span>
-                                                <span className="device-picker-badge">{alreadyAdded ? '✓ Added' : '+ Add'}</span>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            )}
-                            <div className="device-picker-footer">
-                                <button onClick={() => setShowPicker(false)}>Cancel</button>
-                            </div>
-                        </div>
-                    </div>
-                )}
-                {source === 'capture' && feeds.length === 0 ? (
+                {feeds.length === 0 ? (
                     <div className="v1-empty">
                         {videoSources != null ? (
                             <>
                                 <strong>No video sources configured</strong>
-                                <span>Click <strong>+</strong> to add capture devices to this project.</span>
+                                <span>Add capture devices in Project Settings.</span>
                             </>
                         ) : (
                             <>
                                 <strong>{captureLoading ? 'Scanning for capture devices…' : 'No capture devices found'}</strong>
-                                <span>{captureError || 'Plug in a USB webcam, HDMI capture, or DeckLink and click ↻ to re-scan.'}</span>
+                                <span>{captureError || 'Plug in a USB webcam, HDMI capture, or DeckLink and re-scan from Project Settings.'}</span>
                             </>
                         )}
-                    </div>
-                ) : source === 'ndi' && feeds.length === 0 ? (
-                    <div className="v1-empty">
-                        <strong>No NDI sources configured</strong>
-                        <span>Add NDI streams in Settings to see them here.</span>
                     </div>
                 ) : (
                     // Both views are always mounted — toggled with display:none instead of
