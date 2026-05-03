@@ -70,7 +70,7 @@ function App() {
     const [presetLabels, setPresetLabels] = React.useState({}); // { presetId: "Label" }
     const [lastRecalledPreset, setLastRecalledPreset] = React.useState({}); // { cameraId: presetId }
     const [ptzSpeed, setPtzSpeed] = React.useState(1.0);
-    const [zoomSpeed, setZoomSpeed] = React.useState(4); // VISCA zoom speed 1-7
+    const [zoomSpeed, setZoomSpeed] = React.useState(7); // VISCA zoom speed 1-7 (max)
     const [sceneNames, setSceneNames] = React.useState({}); // { sceneId: "Name" }
     const [storedSceneIds, setStoredSceneIds] = React.useState([]); // IDs of scenes that have data
     const [deviceStatus, setDeviceStatus] = React.useState({
@@ -107,6 +107,7 @@ function App() {
     // pressed mid-recording reach the current handler with current state.
     const ptzMoveRef = React.useRef();
     const ptzStopRef = React.useRef();
+    const ptzSpeedRef = React.useRef(1.0);
 
     // View state machine
     const [currentView, setCurrentView] = React.useState(VIEW.LOADING);
@@ -180,7 +181,7 @@ function App() {
         setSourceLabels(churchData.source_labels || {});
         setPresetLabels(churchData.preset_labels || {});
         setPtzSpeed(churchData.ptz_speed || 1.0);
-        setZoomSpeed(churchData.zoom_speed || 4);
+        setZoomSpeed(churchData.zoom_speed || 7);
         setSceneNames(churchData.scene_names || {});
         setAnimationPresets(churchData.animation_presets || {});
 
@@ -769,6 +770,7 @@ function App() {
     // Keep handler refs current so the keydown listener always calls the latest version.
     ptzMoveRef.current = handlePTZMoveWithRecording;
     ptzStopRef.current = handlePTZStopWithRecording;
+    ptzSpeedRef.current = ptzSpeed;
 
     const handleStoreScene = async (sceneId) => {
         setSceneLoading({ type: 'store', id: sceneId });
@@ -1490,7 +1492,10 @@ function App() {
     React.useEffect(() => {
         // Compute combined VISCA pan/tilt move from the currently-held arrow keys.
         // Returns null if no arrows are held. Up/down are inverted so that ArrowUp
-        // moves the view up (VISCA tilt down on the body).
+        // moves the view up (VISCA tilt down on the body). Pan/tilt magnitude is
+        // derived from the user's configured ptzSpeed (same multiplier the
+        // on-screen joystick applies at full deflection) so keyboard moves match
+        // the speed slider instead of the old hard-coded "5".
         const computePtzMoveFromHeldKeys = () => {
             const keys = ptzKeysHeld.current;
             let panDir = null, tiltDir = null;
@@ -1498,17 +1503,19 @@ function App() {
             else if (keys.has('ArrowRight')) panDir = 'right';
             if (keys.has('ArrowUp')) tiltDir = 'down';
             else if (keys.has('ArrowDown')) tiltDir = 'up';
+            const scale = ptzSpeedRef.current || 1.0;
+            const v = Math.max(1, Math.min(24, Math.floor(24 * scale)));
             if (panDir && tiltDir) {
                 return {
                     direction: 'pantilt',
                     pan_direction: panDir,
                     tilt_direction: tiltDir,
-                    pan_speed: 5,
-                    tilt_speed: 5,
+                    pan_speed: v,
+                    tilt_speed: v,
                 };
             }
-            if (panDir) return { direction: panDir, speed: 5 };
-            if (tiltDir) return { direction: tiltDir, speed: 5 };
+            if (panDir) return { direction: panDir, pan_speed: v };
+            if (tiltDir) return { direction: tiltDir, tilt_speed: v };
             return null;
         };
 
@@ -2391,6 +2398,7 @@ function App() {
                                     atemState={atemState}
                                     sourceLabels={sourceLabels}
                                     atemConnected={!!atemState && Object.values(deviceStatus.atem || {}).some(v => v.status === 'connected')}
+                                    inputCount={atemState?.input_count || connectedChurch?.atem_inputs}
                                     onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
                                 />
                             ) : (
@@ -2524,7 +2532,7 @@ function App() {
             {currentView === VIEW.CONTROL && connectedChurch && (
                 <GamepadController
                     enabled={!isModalOpen && !isWorkspaceSettingsOpen && !showGlobalSettings}
-                    atemInputCount={connectedChurch?.atem_ip ? 8 : 0}
+                    atemInputCount={connectedChurch?.atem_ip ? (atemState?.input_count || connectedChurch?.atem_inputs || 8) : 0}
                     currentPreview={atemState?.mes?.['0']?.preview}
                     currentME={gamepadME}
                     maxME={1}
@@ -2570,7 +2578,7 @@ function App() {
                         if (zoomDir === 'zoom_stop') {
                             handlePTZMoveWithRecording(selectedCamera, { direction: 'stop' });
                         } else {
-                            handlePTZMoveWithRecording(selectedCamera, { direction: zoomDir, speed: 4 });
+                            handlePTZMoveWithRecording(selectedCamera, { direction: zoomDir, speed: zoomSpeed });
                         }
                     }}
                     onPTZHome={() => {

@@ -101,7 +101,7 @@ class AtemSimulator:
     def snapshot(self) -> Dict[str, Any]:
         """Return a JSON-serializable snapshot of state."""
         with self._lock:
-            out: Dict[str, Any] = {"name": self.name, "mes": {}}
+            out: Dict[str, Any] = {"name": self.name, "mes": {}, "input_count": 8}
             for me, st in self.state_by_me.items():
                 out["mes"][str(me)] = {
                     "connected": st.connected,
@@ -274,6 +274,64 @@ def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
         return False
 
 
+def _detect_input_count(switcher) -> int:
+    """Detect the number of physical video inputs on a connected ATEM.
+
+    Walks several PyATEMMax topology accessors before falling back to
+    iterating inputProperties. ATEM models range from 4 inputs (Mini) to
+    40 (Constellation). Returns 8 if detection fails so callers always
+    have a reasonable default to render with.
+    """
+    # Try topology-style attributes first — fastest and most accurate
+    try:
+        topo = getattr(switcher, 'topology', None) or getattr(switcher, 'atemTopology', None)
+        if topo is not None:
+            for attr in ('sources', 'videoSources', 'inputs', 'inputCount'):
+                v = getattr(topo, attr, None)
+                if isinstance(v, int) and 1 <= v <= 40:
+                    return v
+                # Some PyATEMMax versions wrap values in objects with .value
+                inner = getattr(v, 'value', None)
+                if isinstance(inner, int) and 1 <= inner <= 40:
+                    return inner
+    except Exception:
+        pass
+
+    # Fallback: walk inputProperties for indices 1..40, count entries that
+    # report as available external video inputs. Indices > N typically
+    # become unavailable or expose internal sources (ColorBars, MediaPlayers,
+    # SuperSource, AUX) which we want to skip.
+    last_real = 0
+    misses_in_a_row = 0
+    try:
+        for i in range(1, 41):
+            try:
+                prop = switcher.inputProperties[i]
+            except (IndexError, KeyError, AttributeError, TypeError):
+                misses_in_a_row += 1
+                if last_real and misses_in_a_row >= 2:
+                    break
+                continue
+            if prop is None:
+                misses_in_a_row += 1
+                if last_real and misses_in_a_row >= 2:
+                    break
+                continue
+            short = str(getattr(prop, 'shortName', '') or '').strip()
+            long_ = str(getattr(prop, 'longName', '') or '').strip()
+            if short or long_:
+                last_real = i
+                misses_in_a_row = 0
+            else:
+                misses_in_a_row += 1
+                if last_real and misses_in_a_row >= 2:
+                    break
+    except Exception:
+        pass
+
+    return last_real if last_real > 0 else 8
+
+
 def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
     """Return a state snapshot if connected and supported."""
     if atem_id not in _atem_clients:
@@ -290,7 +348,11 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
 
     # Real PyATEMMax hardware — read live state
     try:
-        out: Dict[str, Any] = {"name": atem_id, "mes": {}}
+        out: Dict[str, Any] = {
+            "name": atem_id,
+            "mes": {},
+            "input_count": _detect_input_count(switcher),
+        }
         # PyATEMMax: switcher.programInput[me].videoSource.value
         for me in range(4):  # ATEMs have up to 4 MEs
             try:
@@ -312,7 +374,7 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
         return out
     except Exception as e:
         print(f"  ⚠️  ATEM state read failed for {atem_id}: {e}")
-        return {"name": atem_id, "mes": {}}
+        return {"name": atem_id, "mes": {}, "input_count": 8}
 
 
 def _read_program_input(switcher, me: int) -> Optional[int]:

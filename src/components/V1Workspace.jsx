@@ -370,8 +370,15 @@ function V1PTZCard({
                                 <div
                                     key={n}
                                     className={`preset-anim-row${isActive ? ' active' : ''}${isFlashing ? ' recording' : ''}${!label ? ' empty' : ''}`}
-                                    onClick={() => { if (!cam) return; onPTZRecallPreset(cam.id, n); }}
-                                    title={label ? `${label} — click recall · click name to rename` : `Empty — click ⏺ to store`}
+                                    onClick={() => {
+                                        if (!cam) return;
+                                        // A still preset must override any animation in flight —
+                                        // otherwise the loop's next keyframe immediately drives the
+                                        // camera off the preset position the user just selected.
+                                        if (playState && onAnimStopPlayback) onAnimStopPlayback(cam.id);
+                                        onPTZRecallPreset(cam.id, n);
+                                    }}
+                                    title={label ? `${label} — click recall · double-click name to rename` : `Empty — click ⏺ to store`}
                                 >
                                     <span className={`preset-anim-dot${isActive ? ' active' : ''}`} />
                                     <span className="preset-anim-n">{n}</span>
@@ -398,8 +405,8 @@ function V1PTZCard({
                                     ) : (
                                         <span
                                             className="preset-anim-name"
-                                            onClick={(e) => { e.stopPropagation(); setRenaming({ type: 'still', slot: n, value: label || '' }); }}
-                                            title="Click to rename"
+                                            onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ type: 'still', slot: n, value: label || '' }); }}
+                                            title="Double-click to rename"
                                         >{label || `P${n}`}</span>
                                     )}
                                     <button
@@ -443,7 +450,7 @@ function V1PTZCard({
                                         else if (!playState) onAnimStartRecording(slot, cam.id);
                                     }}
                                     title={preset
-                                        ? `Click play · right-click re-record · click name to rename`
+                                        ? `Click play · right-click re-record · double-click name to rename`
                                         : 'Right-click to record'}
                                 >
                                     <span className={`preset-anim-dot${isPlay ? ' active' : ''}`} />
@@ -491,8 +498,8 @@ function V1PTZCard({
                                     ) : (
                                         <span
                                             className="preset-anim-name"
-                                            onClick={(e) => { e.stopPropagation(); setRenaming({ type: 'anim', slot, value: preset?.label || '' }); }}
-                                            title="Click to rename"
+                                            onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ type: 'anim', slot, value: preset?.label || '' }); }}
+                                            title="Double-click to rename"
                                         >{name}</span>
                                     )}
                                     <button
@@ -520,7 +527,7 @@ function V1PTZCard({
 // ────────────────────────────────────────────────────────────────────────────
 // V1ATEMCard
 // ────────────────────────────────────────────────────────────────────────────
-function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemConnected }) {
+function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemConnected, inputCount }) {
     const me = atemState?.mes?.['0'] || {};
     const program = me.program;
     const preview = me.preview;
@@ -530,7 +537,11 @@ function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemCo
     const [fadeFrames, setFadeFrames] = React.useState(30);
 
     const sourceLabelFor = (n) => sourceLabels[n] || `IN ${n}`;
-    const inputs = [1, 2, 3, 4, 5, 6, 7, 8];
+    // Render the actual number of inputs the connected ATEM exposes
+    // (Mini=4, Television Studio=8, 2 M/E=20, Constellation=40). Falls
+    // back to 8 until the backend reports a count.
+    const resolvedCount = Math.max(1, Math.min(40, inputCount || atemState?.input_count || 8));
+    const inputs = Array.from({ length: resolvedCount }, (_, i) => i + 1);
     const subtitle = atemIp ? `ME1 · ${atemIp}` : 'ME1';
     const fadeSeconds = (fadeFrames / 29.97).toFixed(1);
 
@@ -551,7 +562,7 @@ function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemCo
                         <span>PROGRAM</span>
                         <span style={{ color: 'var(--fg-dim)' }}>{`PGM ${program ?? '–'} · PVW ${preview ?? '–'}`}</span>
                     </div>
-                    <div className="input-row">
+                    <div className="input-row" style={{ gridTemplateColumns: `repeat(${Math.min(resolvedCount, 10)}, 1fr)` }}>
                         {inputs.map((n) => (
                             <button
                                 key={n}
@@ -567,7 +578,7 @@ function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemCo
                 </div>
                 <div className="atem-section">
                     <div className="atem-section-label">PREVIEW</div>
-                    <div className="input-row">
+                    <div className="input-row" style={{ gridTemplateColumns: `repeat(${Math.min(resolvedCount, 10)}, 1fr)` }}>
                         {inputs.map((n) => (
                             <button
                                 key={n}
