@@ -202,7 +202,6 @@ body {
   color: var(--glow);
   font-weight: 600;
   font-size: 11px;
-  text-shadow: 0 0 8px rgba(0, 170, 255, 0.3);
 }
 
 .church-name { color: var(--text-muted); font-size: 11px; }
@@ -521,7 +520,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .mv-source:hover .mv-feed { border-color: var(--water-mid); }
 .mv-source.selected .mv-feed {
   border-color: var(--water);
-  box-shadow: 0 0 8px rgba(0, 170, 255, 0.1);
+  box-shadow: 0 0 8px rgba(37, 99, 235, 0.1);
 }
 .mv-source.selected .mv-label.src {
   background: var(--water-faint);
@@ -607,7 +606,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   border-color: var(--water);
   background: var(--water-faint);
   color: var(--glow);
-  box-shadow: 0 0 6px rgba(0, 170, 255, 0.1);
+  box-shadow: 0 0 6px rgba(37, 99, 235, 0.1);
 }
 
 .ptz-active-control {
@@ -650,13 +649,13 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   background: var(--hover);
   border-color: var(--water-mid);
   color: var(--glow);
-  box-shadow: 0 0 6px rgba(0, 170, 255, 0.1);
+  box-shadow: 0 0 6px rgba(37, 99, 235, 0.1);
 }
 .preset-btn.stored {
   border-color: var(--water);
   color: var(--glow);
   background: var(--water-faint);
-  box-shadow: 0 0 6px rgba(0, 170, 255, 0.15);
+  box-shadow: 0 0 6px rgba(37, 99, 235, 0.15);
 }
 .preset-store-dot {
   background: none; border: none; cursor: pointer;
@@ -927,7 +926,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   height: 26px;
   background: var(--water);
   border-radius: 999px;
-  box-shadow: 0 0 12px rgba(0, 170, 255, 0.35), 0 2px 8px rgba(0,0,0,0.4);
+  box-shadow: 0 0 12px rgba(37, 99, 235, 0.35), 0 2px 8px rgba(0,0,0,0.4);
 }
 
 /* ────────────────────── Modals ────────────────────── */
@@ -1924,7 +1923,7 @@ select option { background: var(--card-2); color: var(--fg); }
 
 .atem-tbar.active::-webkit-slider-thumb {
   background: var(--water);
-  box-shadow: 0 0 8px rgba(0, 170, 255, 0.3);
+  box-shadow: 0 0 8px rgba(37, 99, 235, 0.3);
 }
 
 .atem-tbar::-moz-range-thumb {
@@ -1936,7 +1935,7 @@ select option { background: var(--card-2); color: var(--fg); }
 
 .atem-tbar.active::-moz-range-thumb {
   background: var(--water);
-  box-shadow: 0 0 8px rgba(0, 170, 255, 0.3);
+  box-shadow: 0 0 8px rgba(37, 99, 235, 0.3);
 }
 
 /* ATEM header controls */
@@ -1993,7 +1992,7 @@ select option { background: var(--card-2); color: var(--fg); }
   border-color: var(--water);
   background: var(--water-faint);
   color: var(--glow);
-  box-shadow: 0 0 6px rgba(0, 170, 255, 0.08);
+  box-shadow: 0 0 6px rgba(37, 99, 235, 0.08);
 }
 .scene-recall-btn.empty { opacity: 0.35; cursor: not-allowed; }
 
@@ -2202,7 +2201,7 @@ select option { background: var(--card-2); color: var(--fg); }
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: var(--shadow), 0 0 40px rgba(0, 170, 255, 0.03);
+  box-shadow: var(--shadow), 0 0 40px rgba(37, 99, 235, 0.03);
   background-image: var(--metal);
 }
 
@@ -3077,7 +3076,6 @@ select option { background: var(--card-2); color: var(--fg); }
   margin: 20px 0;
   border: 1px solid var(--metal-border);
   user-select: all;
-  text-shadow: 0 0 12px rgba(0, 170, 255, 0.3);
 }
 
 .remote-help-hint {
@@ -3107,7 +3105,7 @@ select option { background: var(--card-2); color: var(--fg); }
   display: flex; align-items: center; justify-content: center; gap: 10px;
   padding: 5px 16px;
   background: #0d2a42;
-  border-bottom: 1px solid rgba(0, 150, 255, 0.35);
+  border-bottom: 1px solid rgba(37, 99, 235, 0.35);
   font-size: 11px; color: var(--glow);
   flex-shrink: 0;
   position: relative;
@@ -3119,7 +3117,7 @@ select option { background: var(--card-2); color: var(--fg); }
 }
 
 .update-banner button {
-  background: none; border: 1px solid rgba(0, 150, 255, 0.3); border-radius: var(--radius);
+  background: none; border: 1px solid rgba(37, 99, 235, 0.3); border-radius: var(--radius);
   color: var(--glow); font-size: 10px; font-weight: 600; cursor: pointer;
   padding: 2px 8px; transition: all 0.12s;
 }
@@ -5855,7 +5853,7 @@ select option { background: var(--card-2); color: var(--fg); }
   border-color: var(--water);
   background: var(--water-faint);
   color: var(--glow);
-  box-shadow: 0 0 6px rgba(0, 170, 255, 0.1);
+  box-shadow: 0 0 6px rgba(37, 99, 235, 0.1);
 }
 
 /* Fader strip container */
@@ -6516,7 +6514,7 @@ select option { background: var(--card-2); color: var(--fg); }
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: var(--shadow), 0 0 60px rgba(0, 170, 255, 0.04);
+  box-shadow: var(--shadow), 0 0 60px rgba(37, 99, 235, 0.04);
   background-image: var(--metal);
 }
 
