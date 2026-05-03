@@ -19,6 +19,7 @@ import io
 import json as _json
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -246,7 +247,15 @@ def _write_go2rtc_config(port: int, streams: Optional[Dict[str, str]] = None) ->
         # Add pre-configured streams
         if streams:
             lines.append('streams:')
+            _rtsp_re = re.compile(r'^rtsp://[^\n\r"\\]+$')
             for name, source in streams.items():
+                # Reject obviously bogus sources to prevent YAML injection
+                if not isinstance(source, str) or any(c in source for c in ('\n', '\r', '\t')):
+                    print(f"  ⚠️  Skipping stream '{name}': invalid characters in source URL", flush=True)
+                    continue
+                if not _rtsp_re.match(source):
+                    print(f"  ⚠️  Skipping stream '{name}': source URL must match rtsp://...", flush=True)
+                    continue
                 # Quote the source URL to handle special chars in YAML
                 escaped = source.replace('\\', '\\\\').replace('"', '\\"')
                 lines.append(f'  {name}: "{escaped}"')
