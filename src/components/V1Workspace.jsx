@@ -40,9 +40,9 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
             panDir = x > 0 ? 'right' : 'left';
             panSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(x) * 24 * speedScale)));
         }
-        if (Math.abs(-y) > threshold) {
-            // Screen y grows downward; flip so up = +
-            tiltDir = -y > 0 ? 'up' : 'down';
+        if (Math.abs(y) > threshold) {
+            // VISCA convention: joystick up sends 'down' so the camera physically tilts up.
+            tiltDir = y > 0 ? 'up' : 'down';
             tiltSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(y) * 24 * speedScale)));
         }
 
