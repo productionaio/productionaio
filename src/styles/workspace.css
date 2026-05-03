@@ -4,13 +4,13 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Geist:wght@300;400;500;600;700&display=swap');
 
 :root {
-    --desk:        #0b0d10;
-    --card:        #14171c;
-    --card-2:      #1a1e24;
-    --card-3:      #20252c;
-    --line:        #262b33;
-    --line-strong: #323843;
-    --fg:          #e8eaed;
+    --desk:        #0a0c0f;
+    --card:        #0f1216;
+    --card-2:      #161a20;
+    --card-3:      #1d2128;
+    --line:        #232830;
+    --line-strong: #2e343d;
+    --fg:          #e6e8eb;
     --fg-muted:    #8a929c;
     --fg-dim:      #5b626c;
     --program:     #c0392b;

@@ -24,12 +24,12 @@
   /* ── Primary tokens — aligned with workspace.css so legacy and workspace
         screens render identical surfaces, borders, and text colors. ── */
   --bg: #0a0c0f;
-  --bg-1: #14171c;
-  --bg-2: #1a1e24;
-  --bg-3: #20252c;
-  --line: #262b33;
-  --line-strong: #323843;
-  --fg: #e8eaed;
+  --bg-1: #0f1216;
+  --bg-2: #161a20;
+  --bg-3: #1d2128;
+  --line: #232830;
+  --line-strong: #2e343d;
+  --fg: #e6e8eb;
   --fg-muted: #8a929c;
   --fg-dim: #5b626c;
 
