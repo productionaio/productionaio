@@ -191,14 +191,29 @@ function App() {
             toast.info('Demo Mode', 'Virtual soundcheck active — all hardware simulated');
         }
 
-        // Seed device status from connection response
+        // Seed device status conservatively. Demo mode is fully simulated so it
+        // reports 'connected'. Otherwise, trust the connect response's device
+        // states if present (relay bridge path); fall back to 'disconnected'
+        // until the backend health-check pushes the real status — the cards
+        // must never optimistically claim 'connected' before the backend has
+        // reached the hardware.
         const isSim = churchData._demo;
+        const respCams = (response && response.cameras) || {};
+        const seedAtemStatus = isSim
+            ? 'connected'
+            : (response && 'atem_connected' in response)
+                ? (response.atem_connected ? 'connected' : 'disconnected')
+                : 'disconnected';
         setDeviceStatus({
             atem: churchData.atem_ip ? {
-                [churchData.atem_id || 'atem1']: { status: 'connected', sim: isSim }
+                [churchData.atem_id || 'atem1']: { status: seedAtemStatus, sim: isSim }
             } : {},
             cameras: validCameras.reduce((acc, cam) => {
-                acc[cam.id] = { status: 'connected', sim: isSim };
+                const respStatus = respCams[cam.id]?.status;
+                acc[cam.id] = {
+                    status: isSim ? 'connected' : (respStatus || 'disconnected'),
+                    sim: isSim,
+                };
                 return acc;
             }, {}),
         });
@@ -1997,10 +2012,12 @@ function App() {
                 setCameras(validCameras);
                 if (validCameras.length > 0) setSelectedCamera(validCameras[0].id);
 
-                // Seed device status from metadata
+                // Seed device status as 'disconnected'. The bridge will push
+                // the real status via the device-status channel once the relay
+                // session is up — until then, cards must show offline.
                 setDeviceStatus({
-                    atem: virtualChurch.atem_ip ? { [virtualChurch.atem_id]: { status: 'connected' } } : {},
-                    cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'connected' }; return acc; }, {}),
+                    atem: virtualChurch.atem_ip ? { [virtualChurch.atem_id]: { status: 'disconnected' } } : {},
+                    cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'disconnected' }; return acc; }, {}),
                 });
 
                 setCurrentView(VIEW.CONTROL);
@@ -2045,8 +2062,8 @@ function App() {
                 if (validCameras.length > 0) setSelectedCamera(validCameras[0].id);
 
                 setDeviceStatus({
-                    atem: updatedChurch.atem_ip ? { [updatedChurch.atem_id]: { status: 'connected' } } : {},
-                    cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'connected' }; return acc; }, {}),
+                    atem: updatedChurch.atem_ip ? { [updatedChurch.atem_id]: { status: 'disconnected' } } : {},
+                    cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'disconnected' }; return acc; }, {}),
                 });
 
                 setIsModalOpen(false);
@@ -2222,8 +2239,6 @@ function App() {
                     bridgeStatus={bridgeStatus}
                     mixerConnected={mixerConnected}
                     go2rtcRunning={go2rtcRunning}
-                    cameras={cameras}
-                    atemConnected={!!atemState}
                     hasMixer={!!connectedChurch?.mixer_ip}
                     hasGo2rtc={!!(connectedChurch?.decklink?.enabled || (connectedChurch?.cameras || []).length > 0)}
                     connectedOperators={connectedOperators}
@@ -2295,8 +2310,8 @@ function App() {
                                                         setCameras(validCams);
                                                         if (validCams.length > 0) setSelectedCamera(validCams[0].id);
                                                         setDeviceStatus({
-                                                            atem: p.atem_ip ? { [p.atem_id || 'atem1']: { status: 'connected' } } : {},
-                                                            cameras: validCams.reduce((acc, cam) => { acc[cam.id] = { status: 'connected' }; return acc; }, {}),
+                                                            atem: p.atem_ip ? { [p.atem_id || 'atem1']: { status: 'disconnected' } } : {},
+                                                            cameras: validCams.reduce((acc, cam) => { acc[cam.id] = { status: 'disconnected' }; return acc; }, {}),
                                                         });
                                                         if (resp.mixer) setMixerState(resp.mixer);
                                                         setStatus(`Remote: ${p.name}`);

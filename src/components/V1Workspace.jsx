@@ -172,8 +172,12 @@ function V1PTZCard({
 
     const cam = cameras.find(c => c.id === selectedCamera) || cameras[0];
     const camStatus = cam ? deviceStatus.cameras?.[cam.id]?.status : null;
-    const camDotClass = camStatus === 'connected' ? '' : (camStatus === 'reconnecting' || camStatus === 'connecting') ? 'warn' : 'lost';
+    const camConnected = camStatus === 'connected';
+    const camDotClass = camConnected ? '' : (camStatus === 'reconnecting' || camStatus === 'connecting') ? 'warn' : 'lost';
     const camIp = cam?.ip || '';
+    const camStatusLabel = camConnected
+        ? camIp
+        : camStatus === 'reconnecting' || camStatus === 'connecting' ? 'CONNECTING' : 'OFFLINE';
 
     const selectAfMode = (mode) => {
         if (!cam) return;
@@ -210,14 +214,14 @@ function V1PTZCard({
     const lastRecalled = cam ? lastRecalledPreset[cam.id] : null;
 
     return (
-        <div className="v1-card ptz-card">
+        <div className={`v1-card ptz-card${camConnected ? '' : ' offline'}`}>
             <div className="v1-card-head">
                 <div className="v1-card-title">
                     <span className={`v1-conn-dot${camDotClass ? ' ' + camDotClass : ''}`} />
                     <span>PTZ</span>
                     {cam && (
                         <span className="v1-label-dim" style={{ marginLeft: 6 }}>
-                            {cam.id.toUpperCase()}{camIp ? ` · ${camIp}` : ''}
+                            {cam.id.toUpperCase()}{camStatusLabel ? ` · ${camStatusLabel}` : ''}
                         </span>
                     )}
                 </div>
@@ -527,7 +531,7 @@ function V1PTZCard({
 // ────────────────────────────────────────────────────────────────────────────
 // V1ATEMCard
 // ────────────────────────────────────────────────────────────────────────────
-function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemConnected, inputCount }) {
+function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected, inputCount }) {
     const me = atemState?.mes?.['0'] || {};
     const program = me.program;
     const preview = me.preview;
@@ -542,11 +546,13 @@ function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemCo
     // back to 8 until the backend reports a count.
     const resolvedCount = Math.max(1, Math.min(40, inputCount || atemState?.input_count || 8));
     const inputs = Array.from({ length: resolvedCount }, (_, i) => i + 1);
-    const subtitle = atemIp ? `ME1 · ${atemIp}` : 'ME1';
+    const subtitle = atemConnected
+        ? (atemIp ? `ME1 · ${atemIp}` : 'ME1')
+        : (atemIp ? `OFFLINE · ${atemIp}` : 'OFFLINE');
     const fadeSeconds = (fadeFrames / 29.97).toFixed(1);
 
     return (
-        <div className="v1-card atem-card">
+        <div className={`v1-card atem-card${atemConnected ? '' : ' offline'}`}>
             <div className="v1-card-head">
                 <div className="v1-card-title">
                     <span className={`v1-conn-dot${atemConnected ? '' : ' lost'}`} />
@@ -1040,7 +1046,7 @@ function V1Shell({
     relayLatency,
     deviceStatus, devicePings,
     bridgeStatus, mixerConnected, go2rtcRunning,
-    cameras, atemConnected, hasMixer, hasGo2rtc,
+    hasMixer, hasGo2rtc,
     connectedOperators, isRelay, joinCode,
     relayBridgeReconnecting, relayOperatorReconnecting,
     onSettings, onSave, onDisconnect, onHandoff,
