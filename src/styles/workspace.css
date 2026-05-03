@@ -111,9 +111,9 @@
 .v1-workspace {
     flex: 1;
     background:
-        radial-gradient(circle at 1px 1px, rgba(255,255,255,0.025) 1px, transparent 1px),
-        #07090c;
-    background-size: 22px 22px;
+        radial-gradient(circle at 1px 1px, rgba(255,255,255,0.018) 1px, transparent 1px),
+        #0a0c0f;
+    background-size: 24px 24px;
     padding: 16px;
     display: grid;
     grid-template-columns: 320px minmax(0, 1fr) 400px;
