@@ -118,20 +118,12 @@ button { font-family: inherit; cursor: pointer; }
   letter-spacing: 0.04em;
 }
 .brand-mark {
-  width: 22px; height: 22px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr;
-  gap: 2px;
+  width: 22px;
+  height: 22px;
+  display: block;
+  flex-shrink: 0;
 }
-.brand-mark span {
-  background: var(--fg);
-  border-radius: 1px;
-}
-.brand-mark span:nth-child(1) { background: var(--program); }
-.brand-mark span:nth-child(2) { background: var(--fg); }
-.brand-mark span:nth-child(3) { background: var(--fg); }
-.brand-mark span:nth-child(4) { background: var(--preview); }
+img.brand-mark { user-select: none; -webkit-user-drag: none; }
 
 .nav-links {
   display: flex;
@@ -332,6 +324,65 @@ button { font-family: inherit; cursor: pointer; }
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--fg-muted);
+}
+
+/* ============ Hero reel — premium product showcase ============ */
+.hero-reel {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(46, 139, 61, 0.08), transparent 60%),
+    radial-gradient(ellipse at 50% 100%, rgba(192, 57, 43, 0.06), transparent 60%),
+    linear-gradient(180deg, #0d1015 0%, #0a0c0f 100%);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.02) inset,
+    0 30px 80px rgba(0, 0, 0, 0.5),
+    0 8px 30px rgba(0, 0, 0, 0.4);
+  isolation: isolate;
+}
+.hero-reel-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  position: relative;
+  z-index: 1;
+}
+.hero-reel-glow {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  background:
+    linear-gradient(180deg, transparent 70%, rgba(0, 0, 0, 0.25) 100%);
+}
+.hero-reel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 3;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* ============ Showcase video (used in feature/showcase blocks) ============ */
+.showcase-video {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #0a0c0f;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.02) inset,
+    0 12px 32px rgba(0, 0, 0, 0.4);
+}
+.showcase-video video {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 /* ============ Console mock (the live demo in hero) ============ */

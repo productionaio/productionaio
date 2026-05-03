@@ -1111,9 +1111,7 @@ function V1Shell({
             </div>
             <div className="v1-toolbar">
                 <div className="v1-brand-row">
-                    <div className="v1-brand-mark">
-                        <span /><span /><span /><span />
-                    </div>
+                    <img src="assets/brand/logo-mark.svg" alt="" className="v1-brand-mark" width="18" height="18" />
                     <span className="v1-brand-name">PRODUCTION AIO</span>
                     {projectName && (
                         <span className="v1-project-pill">

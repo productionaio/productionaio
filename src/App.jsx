@@ -2151,7 +2151,7 @@ function App() {
             {currentView === VIEW.LOADING && (
                 <div className="loading-screen">
                     <div className="loading-logo">
-                        <span className="brand-mark"><span/><span/><span/><span/></span>
+                        <img src="assets/brand/logo-mark.svg" alt="" className="brand-mark" width="64" height="64" />
                     </div>
                     <h2>Production AIO</h2>
                     <div className="loading-progress-container">

@@ -5,6 +5,17 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Production AIO — Professional AV Production for Every Venue</title>
   <meta name="description" content="Free app. Remote operators. Turnkey hardware. One console for your whole AV booth — or let us run it for you.">
+  <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="/assets/img/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="alternate icon" href="/assets/img/favicon-16.png" sizes="16x16" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/img/favicon-180.png">
+  <meta name="theme-color" content="#0a0c10">
+  <meta property="og:title" content="Production AIO — Professional AV Production for Every Venue">
+  <meta property="og:description" content="Free app. Remote operators. Turnkey hardware. One console for your whole AV booth — or let us run it for you.">
+  <meta property="og:image" content="/assets/img/og-image.png">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://productionaio.com/">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -71,17 +82,51 @@
           </div>
         </div>
 
-        <div className="container" style={{marginTop: 48}}>
-          <ProductionConsole/>
+        <div className="container" style={{marginTop: 56}}>
+          <div className="hero-reel">
+            <video
+              className="hero-reel-video"
+              src="/assets/video/hero-reel.mp4"
+              autoPlay muted loop playsInline preload="metadata"
+              poster="/assets/img/og-image.png"
+            />
+            <div className="hero-reel-glow" aria-hidden="true"/>
+          </div>
           <div style={{
             display: 'flex', justifyContent: 'space-between',
-            marginTop: 12, padding: '0 4px',
+            marginTop: 14, padding: '0 4px',
             fontFamily: 'var(--mono)', fontSize: 11,
             color: 'var(--fg-dim)', letterSpacing: '0.06em', textTransform: 'uppercase'
           }}>
-            <span>↑ This is live. Click the buttons.</span>
-            <span>FIG. 01 — MAIN CONSOLE</span>
+            <span>Production AIO running on Studio Display</span>
+            <span>FIG. 01 — REEL</span>
           </div>
+        </div>
+
+        <div className="container" style={{marginTop: 28}}>
+          <details style={{
+            border: '1px solid var(--line)', borderRadius: 6,
+            background: 'var(--bg-1)'
+          }}>
+            <summary style={{
+              padding: '10px 14px', cursor: 'pointer',
+              fontFamily: 'var(--mono)', fontSize: 11.5,
+              color: 'var(--fg-muted)', letterSpacing: '0.06em',
+              textTransform: 'uppercase'
+            }}>
+              ↳ Or click around an interactive console
+            </summary>
+            <div style={{padding: 16}}>
+              <ProductionConsole/>
+              <div style={{
+                marginTop: 12, padding: '0 4px',
+                fontFamily: 'var(--mono)', fontSize: 11,
+                color: 'var(--fg-dim)', letterSpacing: '0.06em', textTransform: 'uppercase'
+              }}>
+                ↑ This is live. Click the buttons.
+              </div>
+            </div>
+          </details>
         </div>
 
         <div className="container">
@@ -357,6 +402,20 @@
               </p>
             </div>
 
+            <div className="showcase-video" style={{marginBottom: 32}}>
+              <video src="/assets/video/feature-reel.mp4"
+                     autoPlay muted loop playsInline preload="metadata"/>
+            </div>
+            <div style={{
+              display: 'flex', justifyContent: 'space-between',
+              margin: '-20px 4px 32px',
+              fontFamily: 'var(--mono)', fontSize: 11,
+              color: 'var(--fg-dim)', letterSpacing: '0.06em', textTransform: 'uppercase'
+            }}>
+              <span>Cinematic camera moves — recorded once, replayed every service</span>
+              <span>FIG. 02 — IN ACTION</span>
+            </div>
+
             <div style={{display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1, border: '1px solid var(--line)', borderRadius: 8, overflow: 'hidden', background: 'var(--line)'}}>
               {features.map((f, i) => (
                 <div key={i} style={{
@@ -418,6 +477,31 @@
         </section>
       );
     };
+
+    // ── BRAND SHOWCASE ────────────────────────────────────────────────────────
+    const Showcase = () => (
+      <section className="section section-divider">
+        <div className="container">
+          <div className="section-head" style={{textAlign: 'center', margin: '0 auto 40px'}}>
+            <div className="section-eyebrow" style={{justifyContent: 'center'}}><span className="label">06 — IDENTITY</span></div>
+            <h2>Built like the gear<br/>you trust on stage.</h2>
+          </div>
+          <div className="showcase-video">
+            <video src="/assets/video/showcase-render.mp4"
+                   autoPlay muted loop playsInline preload="metadata"/>
+          </div>
+          <div style={{
+            display: 'flex', justifyContent: 'space-between',
+            marginTop: 14, padding: '0 4px',
+            fontFamily: 'var(--mono)', fontSize: 11,
+            color: 'var(--fg-dim)', letterSpacing: '0.06em', textTransform: 'uppercase'
+          }}>
+            <span>Engineered for the booth — looks the part too</span>
+            <span>FIG. 03 — RENDER</span>
+          </div>
+        </div>
+      </section>
+    );
 
     // ── CTA ───────────────────────────────────────────────────────────────────
     const FinalCTA = () => (
@@ -490,6 +574,7 @@
         <HardwareKit/>
         <AppFeatures/>
         <BuiltFor/>
+        <Showcase/>
         <FinalCTA/>
         <Footer/>
       </>

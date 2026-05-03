@@ -4,7 +4,7 @@ const Nav = ({ current = 'home' }) => (
   <nav className="nav">
     <div className="container nav-inner">
       <a href="/index.html" className="brand">
-        <span className="brand-mark"><span/><span/><span/><span/></span>
+        <img src="/assets/img/logo-mark.svg" alt="" className="brand-mark" width="22" height="22"/>
         <span>PRODUCTION&nbsp;AIO</span>
       </a>
       <div className="nav-links">
@@ -43,7 +43,7 @@ const Footer = () => {
         <div className="footer-grid">
           <div className="footer-col">
             <div className="brand" style={{marginBottom: 16}}>
-              <span className="brand-mark"><span/><span/><span/><span/></span>
+              <img src="/assets/img/logo-mark.svg" alt="" className="brand-mark" width="22" height="22"/>
               <span>PRODUCTION&nbsp;AIO</span>
             </div>
             <p style={{
