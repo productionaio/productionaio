@@ -1488,6 +1488,30 @@ function App() {
 
     // Keyboard Shortcuts
     React.useEffect(() => {
+        // Compute combined VISCA pan/tilt move from the currently-held arrow keys.
+        // Returns null if no arrows are held. Up/down are inverted so that ArrowUp
+        // moves the view up (VISCA tilt down on the body).
+        const computePtzMoveFromHeldKeys = () => {
+            const keys = ptzKeysHeld.current;
+            let panDir = null, tiltDir = null;
+            if (keys.has('ArrowLeft')) panDir = 'left';
+            else if (keys.has('ArrowRight')) panDir = 'right';
+            if (keys.has('ArrowUp')) tiltDir = 'down';
+            else if (keys.has('ArrowDown')) tiltDir = 'up';
+            if (panDir && tiltDir) {
+                return {
+                    direction: 'pantilt',
+                    pan_direction: panDir,
+                    tilt_direction: tiltDir,
+                    pan_speed: 5,
+                    tilt_speed: 5,
+                };
+            }
+            if (panDir) return { direction: panDir, speed: 5 };
+            if (tiltDir) return { direction: tiltDir, speed: 5 };
+            return null;
+        };
+
         const handleKeyDown = (e) => {
             // Cmd/Ctrl+, : Open Global Settings
             if ((e.metaKey || e.ctrlKey) && e.key === ',') {
@@ -1569,20 +1593,14 @@ function App() {
             // Note: up/down are swapped — VISCA 'up' tilts the camera body up,
             // which moves the image DOWN. ArrowUp should move the view up = VISCA down.
             if (connectedChurch && selectedCamera && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-                const arrowMap = {
-                    'ArrowLeft': 'left',
-                    'ArrowRight': 'right',
-                    'ArrowUp': 'down',     // Inverted: ArrowUp → tilt down (view goes up)
-                    'ArrowDown': 'up',     // Inverted: ArrowDown → tilt up (view goes down)
-                };
-                const direction = arrowMap[e.key];
-
-                if (direction) {
+                const isArrow = e.key === 'ArrowLeft' || e.key === 'ArrowRight'
+                    || e.key === 'ArrowUp' || e.key === 'ArrowDown';
+                if (isArrow) {
                     e.preventDefault();
-                    // Track held key — only send move if this is a new press
                     if (!ptzKeysHeld.current.has(e.key)) {
                         ptzKeysHeld.current.add(e.key);
-                        ptzMoveRef.current?.(selectedCamera, { direction, speed: 5 });
+                        const move = computePtzMoveFromHeldKeys();
+                        if (move) ptzMoveRef.current?.(selectedCamera, move);
                     }
                 }
             }
@@ -1591,9 +1609,15 @@ function App() {
         const handleKeyUp = (e) => {
             if (ptzKeysHeld.current.has(e.key)) {
                 ptzKeysHeld.current.delete(e.key);
-                // Only send stop if no other arrow keys are held
-                if (ptzKeysHeld.current.size === 0 && selectedCamera) {
+                if (!selectedCamera) return;
+                if (ptzKeysHeld.current.size === 0) {
                     ptzStopRef.current?.(selectedCamera);
+                } else {
+                    // Other arrows still held — recompute and send updated move so
+                    // releasing one direction in a diagonal smoothly drops to the
+                    // remaining axis instead of stopping.
+                    const move = computePtzMoveFromHeldKeys();
+                    if (move) ptzMoveRef.current?.(selectedCamera, move);
                 }
             }
         };

@@ -252,6 +252,30 @@ function V1PTZCard({
                 speedMultiplier={ptzSpeed}
             />
 
+            <div className="ptz-zoom-controls" style={{ justifyContent: 'center', marginTop: 4, marginBottom: 4 }}>
+                <span className="ptz-zoom-label">Zoom</span>
+                <button
+                    type="button"
+                    className="ptz-zoom-btn"
+                    title="Zoom out (wide)"
+                    onMouseDown={() => cam && onPTZMove(cam.id, { direction: 'zoom_out', speed: zoomSpeed })}
+                    onMouseUp={() => cam && onPTZStop(cam.id)}
+                    onMouseLeave={(e) => { if (e.buttons) cam && onPTZStop(cam.id); }}
+                    onTouchStart={(e) => { e.preventDefault(); cam && onPTZMove(cam.id, { direction: 'zoom_out', speed: zoomSpeed }); }}
+                    onTouchEnd={(e) => { e.preventDefault(); cam && onPTZStop(cam.id); }}
+                >−</button>
+                <button
+                    type="button"
+                    className="ptz-zoom-btn"
+                    title="Zoom in (tele)"
+                    onMouseDown={() => cam && onPTZMove(cam.id, { direction: 'zoom_in', speed: zoomSpeed })}
+                    onMouseUp={() => cam && onPTZStop(cam.id)}
+                    onMouseLeave={(e) => { if (e.buttons) cam && onPTZStop(cam.id); }}
+                    onTouchStart={(e) => { e.preventDefault(); cam && onPTZMove(cam.id, { direction: 'zoom_in', speed: zoomSpeed }); }}
+                    onTouchEnd={(e) => { e.preventDefault(); cam && onPTZStop(cam.id); }}
+                >+</button>
+            </div>
+
             <div className="slider-row">
                 <div className="slider-head">
                     <span className="v1-label">Zoom Speed</span>
