@@ -161,8 +161,7 @@ productionaio/
 │       ├── ws_bridge.py             # WebSocket relay bridge client
 │       └── x32_client.py            # Behringer X32/M32 mixer (OSC/UDP)
 ├── relay/
-│   ├── server.js                    # Relay server (VPS — bridges operators to clients)
-│   └── web-operator/                # Browser-based operator client
+│   └── server.js                    # Relay server (VPS — bridges operators to clients)
 ├── build/                           # App icons (png, icns, ico)
 └── .github/workflows/
     ├── ci.yml                       # CI: syntax + lock file checks

@@ -123,14 +123,6 @@ loadRegistry();
 const app = express();
 app.use(express.json());
 
-// Serve the web-based operator client at /operator
-// In dev: web-operator/ is a sibling to relay/ in the repo
-// In prod: web-operator/ is copied alongside server.js in /opt/productionaio-relay/
-const webOperatorPath = fs.existsSync(path.join(__dirname, 'web-operator'))
-  ? path.join(__dirname, 'web-operator')           // prod (deployed)
-  : path.join(__dirname, '..', 'web-operator');     // dev (repo structure)
-app.use('/operator', express.static(webOperatorPath));
-
 function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');

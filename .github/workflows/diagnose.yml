@@ -30,10 +30,6 @@ jobs:
             cat /etc/nginx/sites-enabled/portal 2>/dev/null || grep -r "portal\|app.productionaio" /etc/nginx/sites-enabled/ 2>/dev/null || echo "not found"
 
             echo ""
-            echo "=== portal/web-operator dir ==="
-            ls -lh /opt/productionaio-relay/web-operator/ 2>/dev/null || echo "DIR MISSING"
-
-            echo ""
             echo "=== productionaio-web ==="
             ls -lh /opt/productionaio-web/public/ 2>/dev/null || echo "DIR MISSING"
 

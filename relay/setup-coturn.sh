@@ -6,8 +6,7 @@
 #   bash setup-coturn.sh
 #
 # This installs and configures coturn for WebRTC NAT traversal.
-# Used by go2rtc (bridge) and web-operator (remote) for video relay
-# when direct P2P / STUN fails.
+# Used by go2rtc (bridge) for video relay when direct P2P / STUN fails.
 # ──────────────────────────────────────────────────────────────────────
 set -e
 
@@ -50,7 +49,7 @@ external-ip=$VPS_IP
 # Realm
 realm=$REALM
 
-# Static credentials (matching go2rtc config + web-operator)
+# Static credentials (matching go2rtc config)
 user=$TURN_USER:$TURN_PASS
 lt-cred-mech
 
