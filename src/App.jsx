@@ -115,7 +115,6 @@ function App() {
     const [lastConnectedProfile, setLastConnectedProfile] = React.useState(null);
 
     const [showFirstLaunchSetup, setShowFirstLaunchSetup] = React.useState(false);
-    const [licenseStatus, setLicenseStatus] = React.useState(null);
     const [bridgeStatus, setBridgeStatus] = React.useState(null);
     const [savedBridges, setSavedBridges] = React.useState([]);
     const [connectedOperators, setConnectedOperators] = React.useState([]);
@@ -1811,12 +1810,6 @@ function App() {
                 machineIdRef.current
             );
 
-            // Fetch license/trial status — banner reads from this
-            try {
-                const lic = await ipcRenderer.invoke('license:get-status');
-                if (lic) setLicenseStatus(lic);
-            } catch (e) { /* best effort */ }
-
             // Check for first-launch setup
             try {
                 const flResp = await ipcRenderer.invoke('check-first-launch');
@@ -2107,19 +2100,8 @@ function App() {
         return () => clearInterval(interval);
     }, [currentView, connectionMode]);
 
-    const handleLicenseActivated = async () => {
-        try {
-            const lic = await ipcRenderer.invoke('license:get-status');
-            if (lic) setLicenseStatus(lic);
-            toast.success('License activated', 'Thanks for purchasing Production AIO.');
-        } catch (e) { /* best effort */ }
-    };
-
     return (
         <div className="app">
-            {/* Trial Banner — only shows during the 30-day trial */}
-            <TrialBanner status={licenseStatus} onActivated={handleLicenseActivated} />
-
             {/* Update Available Banner */}
             {updateAvailable && (
                 <div className="update-banner">
@@ -2521,7 +2503,6 @@ function App() {
                 onClose={() => setShowGlobalSettings(false)}
                 connectedChurch={connectedChurch}
                 bridgeStatus={bridgeStatus}
-                licenseStatus={licenseStatus}
                 appVersion={(() => { try { return require('../package.json').version; } catch (e) { return ''; } })()}
                 onCheckUpdates={() => {
                     manualUpdateCheck.current = true;
