@@ -4,7 +4,7 @@
 
 - **App:** Production AIO — Universal Remote Console for Church Production
 - **Stack:** Electron + vanilla JS frontend, Python backend (PyInstaller-bundled)
-- **Repo:** `augusteye/productionaio` (private)
+- **Repo:** `productionaio/productionaio` (private)
 - **Current version:** 1.1.2
 - **Package manager:** npm
 - **Entry point:** `main.js`
@@ -19,7 +19,7 @@
 
 ## Website Repo
 
-The productionaio.com website lives in a **separate private repo**: `augusteye/productionaio-website`
+The productionaio.com website lives in a **separate private repo**: `productionaio/productionaio-website`
 
 - Edit website files there, not in the main app repo
 - Push to main → auto-deploys to VPS via GitHub Actions (deploy.yml)
@@ -53,8 +53,8 @@ npm run dist           # Full build (py + electron-builder)
    ```
 6. **Verify** (~3-5 min):
    ```bash
-   gh run list --repo augusteye/productionaio --limit 3
-   gh release view v<version> --repo augusteye/productionaio
+   gh run list --repo productionaio/productionaio --limit 3
+   gh release view v<version> --repo productionaio/productionaio
    ```
 7. **Check mirror**:
    ```bash
