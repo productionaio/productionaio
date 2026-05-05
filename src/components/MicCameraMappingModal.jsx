@@ -6,8 +6,6 @@
  *
  * Also configures the default shot (used when all channels are silent) and
  * the volume threshold (dBFS) below which a mic is treated as silent.
- *
- * Mirrors the visual idiom of SetupWizard but is a simpler single-step modal.
  */
 function MicCameraMappingModal({
     config,

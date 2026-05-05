@@ -2,7 +2,7 @@
 
 Auto-update server that mirrors GitHub Release artifacts from the private repo so electron-updater can fetch them without authentication.
 
-**VPS:** `178.156.243.186` (Hetzner CPX11)
+**VPS:** Hetzner CPX11 (IP managed in private ops repo)
 **Domain:** `updates.productionaio.com`
 **Architecture:**
 ```
@@ -21,8 +21,8 @@ Electron app (electron-updater) fetches latest.yml + installers
 
 ## Prerequisites
 
-- SSH access: `ssh root@178.156.243.186`
-- DNS: `updates.productionaio.com` → `178.156.243.186` (A record)
+- SSH access: `ssh root@updates.productionaio.com`
+- DNS: `updates.productionaio.com` A record points at the VPS public IP (managed in the private ops repo)
 - Nginx + certbot already installed (from relay setup)
 - Node.js already installed (from relay setup)
 
@@ -41,7 +41,7 @@ Electron app (electron-updater) fetches latest.yml + installers
 ## Step 2: Create directories and save config
 
 ```bash
-ssh root@178.156.243.186
+ssh root@updates.productionaio.com
 ```
 
 ```bash
@@ -65,7 +65,7 @@ chmod 600 /opt/productionaio-updates/.env
 From your **dev machine** (not the VPS):
 
 ```bash
-scp relay/update-mirror.js root@178.156.243.186:/opt/productionaio-updates/
+scp relay/update-mirror.js root@updates.productionaio.com:/opt/productionaio-updates/
 ```
 
 Or if already on the VPS, pull it directly:
@@ -264,5 +264,5 @@ systemctl start paio-update-mirror.service   # test it works
 **Update the mirror script:**
 ```bash
 # From dev machine:
-scp relay/update-mirror.js root@178.156.243.186:/opt/productionaio-updates/
+scp relay/update-mirror.js root@updates.productionaio.com:/opt/productionaio-updates/
 ```

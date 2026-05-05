@@ -1,8 +1,8 @@
 # VPS Operations Reference
 
-**Server:** 178.156.243.186 (Hetzner CPX11)
+**Server:** Hetzner CPX11 (IP managed in private ops repo)
 **OS:** Ubuntu
-**Access:** `ssh root@178.156.243.186`
+**Access:** `ssh root@bridge.productionaio.com`
 
 ---
 
@@ -68,12 +68,12 @@ bash relay/deploy.sh --dry-run
 
 ### Force Mirror Re-sync
 ```bash
-ssh root@178.156.243.186 "systemctl start paio-update-mirror.service"
+ssh root@updates.productionaio.com "systemctl start paio-update-mirror.service"
 ```
 
 ### Clear Stale Update Manifests
 ```bash
-ssh root@178.156.243.186 "rm /var/www/updates/latest*.yml && systemctl start paio-update-mirror.service"
+ssh root@updates.productionaio.com "rm /var/www/updates/latest*.yml && systemctl start paio-update-mirror.service"
 ```
 
 ### Check Mirror Status

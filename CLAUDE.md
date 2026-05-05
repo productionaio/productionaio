@@ -13,7 +13,7 @@
 
 - Electron app with `electron-updater` for auto-updates
 - Python backend in `py_backend/` bundled via PyInstaller (`paio-backend.spec`)
-- Update mirror VPS at `updates.productionaio.com` (178.156.243.186, Hetzner CPX11)
+- Update mirror VPS at `updates.productionaio.com` (Hetzner CPX11; IP managed in private ops repo)
 - Mirror sync script: `relay/update-mirror.js` (systemd timer every 5 min + triggered on release)
 - CI/CD: GitHub Actions (`.github/workflows/release.yml` builds Mac arm64 + Windows x64)
 
@@ -74,9 +74,9 @@ electron-builder creates a draft release, uploads assets, then publishes. A pre-
 ### Mirror Troubleshooting
 ```bash
 # Force re-sync
-ssh root@178.156.243.186 "systemctl start paio-update-mirror.service"
+ssh root@updates.productionaio.com "systemctl start paio-update-mirror.service"
 # Clear stale manifests
-ssh root@178.156.243.186 "rm /var/www/updates/latest*.yml && systemctl start paio-update-mirror.service"
+ssh root@updates.productionaio.com "rm /var/www/updates/latest*.yml && systemctl start paio-update-mirror.service"
 ```
 
 ## Common Pitfalls

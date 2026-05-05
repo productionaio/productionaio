@@ -7,7 +7,7 @@
 | Item | Value |
 |------|-------|
 | Provider | Hetzner CPX11 (2 vCPU, 2GB RAM, 40GB) |
-| IP | 178.156.243.186 |
+| IP | (managed in private ops repo) |
 | Domain | productionaio.com |
 | OS | Ubuntu (Debian-based) |
 | SSL | certbot + nginx auto-renew |
@@ -16,7 +16,7 @@
 
 ### 1. DNS
 
-Point `productionaio.com` A record to VPS IP: `178.156.243.186`
+Point `productionaio.com` A record to the VPS public IP (managed in the private ops repo).
 
 ### 2. SSH into VPS
 

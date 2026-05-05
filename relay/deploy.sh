@@ -12,7 +12,7 @@
 # ──────────────────────────────────────────────────────────────────────
 set -e
 
-VPS_HOST="root@178.156.243.186"
+VPS_HOST="root@bridge.productionaio.com"
 VPS_DIR="/opt/productionaio-relay"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
