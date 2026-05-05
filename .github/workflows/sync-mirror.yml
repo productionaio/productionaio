@@ -17,9 +17,9 @@ jobs:
       - name: Get latest release yml asset IDs
         id: assets
         run: |
-          LATEST_YML_ID=$(gh api repos/augusteye/productionaio/releases/latest \
+          LATEST_YML_ID=$(gh api repos/productionaio/productionaio/releases/latest \
             --jq '.assets[] | select(.name == "latest.yml") | .id')
-          LATEST_MAC_YML_ID=$(gh api repos/augusteye/productionaio/releases/latest \
+          LATEST_MAC_YML_ID=$(gh api repos/productionaio/productionaio/releases/latest \
             --jq '.assets[] | select(.name == "latest-mac.yml") | .id')
           echo "latest_yml_id=$LATEST_YML_ID" >> $GITHUB_OUTPUT
           echo "latest_mac_yml_id=$LATEST_MAC_YML_ID" >> $GITHUB_OUTPUT
@@ -42,13 +42,13 @@ jobs:
             curl -fsSL \
               -H "Authorization: token $GH_TOKEN" \
               -H "Accept: application/octet-stream" \
-              "https://api.github.com/repos/augusteye/productionaio/releases/assets/$LATEST_YML_ID" \
+              "https://api.github.com/repos/productionaio/productionaio/releases/assets/$LATEST_YML_ID" \
               -o /var/www/updates/latest.yml
 
             curl -fsSL \
               -H "Authorization: token $GH_TOKEN" \
               -H "Accept: application/octet-stream" \
-              "https://api.github.com/repos/augusteye/productionaio/releases/assets/$LATEST_MAC_YML_ID" \
+              "https://api.github.com/repos/productionaio/productionaio/releases/assets/$LATEST_MAC_YML_ID" \
               -o /var/www/updates/latest-mac.yml
 
             echo "=== Written ==="

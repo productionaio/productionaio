@@ -73,7 +73,7 @@ Or if already on the VPS, pull it directly:
 ```bash
 curl -H "Authorization: token $(grep GITHUB_TOKEN /opt/productionaio-updates/.env | cut -d= -f2)" \
   -H "Accept: application/vnd.github.v3.raw" \
-  "https://api.github.com/repos/augusteye/productionaio/contents/relay/update-mirror.js?ref=main" \
+  "https://api.github.com/repos/productionaio/productionaio/contents/relay/update-mirror.js?ref=main" \
   -o /opt/productionaio-updates/update-mirror.js
 ```
 

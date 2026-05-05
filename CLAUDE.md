@@ -37,7 +37,7 @@ npm run build:mac      # Build Mac installer (runs build:py first)
 npm run dist           # Full build (py + electron-builder)
 ```
 
-## Release SOP (see SOP.md for full details)
+## Release SOP
 
 ### Quick Reference
 
@@ -78,21 +78,6 @@ ssh root@178.156.243.186 "systemctl start paio-update-mirror.service"
 # Clear stale manifests
 ssh root@178.156.243.186 "rm /var/www/updates/latest*.yml && systemctl start paio-update-mirror.service"
 ```
-
-## Recent Session Context (v0.6.5 → v0.6.6)
-
-### v0.6.5 Fixes
-- `quitAndInstall(false, true)` — added `isForceRunAfter` param so app restarts after update
-- Removed duplicate `checking-for-update` listener that caused errors
-- Mirror sync fix: always re-download `.yml` manifests
-
-### v0.6.6 Fix
-- **Black screen on startup** — duplicate `handleUpdateError` function definition in `main.js` caused a syntax-level crash; removed the duplicate
-
-### Key Learnings
-- Duplicate function definitions in `main.js` can silently break the app (black screen, no error in UI)
-- Always verify release assets are attached after workflow completes
-- The update mirror syncs automatically but may need manual trigger if manifests are stale
 
 ## Common Pitfalls
 
