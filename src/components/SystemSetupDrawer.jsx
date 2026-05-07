@@ -63,10 +63,35 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const handleInputChange = (field, value) =>
         setFormData(prev => ({ ...prev, [field]: value }));
 
+    // Default RTSP substream URL pattern. Substream is lower-bandwidth,
+    // which is ideal for the small in-app preview tile. PTZOptics, BirdDog,
+    // and most ONVIF cameras follow this convention; the user can override
+    // by typing a different URL — we track that with `_streamUrlAutoFilled`
+    // so we don't clobber a manually entered value.
+    const buildAutoStreamUrl = (ip) => `rtsp://${ip}:554/live/av2`;
+
     const handleCameraChange = (index, field, value) => {
         setFormData(prev => {
             const cameras = [...prev.cameras];
-            cameras[index] = { ...cameras[index], [field]: value };
+            const current = cameras[index] || {};
+            const next = { ...current, [field]: value };
+
+            if (field === 'ip') {
+                const trimmed = (value || '').trim();
+                const stream = (current.stream_url || '').trim();
+                const wasAuto = current._streamUrlAutoFilled;
+                const isEmptyOrAutoFilled = !stream || wasAuto;
+                if (trimmed && isEmptyOrAutoFilled) {
+                    next.stream_url = buildAutoStreamUrl(trimmed);
+                    next._streamUrlAutoFilled = true;
+                }
+            } else if (field === 'stream_url') {
+                // Any user-edit of the stream_url field disables auto-fill so
+                // future IP changes won't overwrite their input.
+                next._streamUrlAutoFilled = false;
+            }
+
+            cameras[index] = next;
             return { ...prev, cameras };
         });
     };
@@ -107,6 +132,9 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
 
     const buildProfileData = () => ({
         ...formData,
+        // Strip UI-only flags (e.g. _streamUrlAutoFilled) so they don't end up
+        // in saved config.json profiles.
+        cameras: (formData.cameras || []).map(({ _streamUrlAutoFilled, ...rest }) => rest),
         network_interface: selectedNetworkInterface,
         device_interface: selectedNetworkInterface,
         persistent_id: formData.persistent_id || undefined,
@@ -300,7 +328,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                                     <input
                                                         type="text"
                                                         className="camera-rtsp-input"
-                                                        placeholder="Optional preview URL — HLS .m3u8 or HTTP MP4"
+                                                        placeholder="rtsp://ip:554/live/av2 or http://ip/stream.m3u8"
                                                         value={camera.stream_url || ''}
                                                         onChange={(e) => handleCameraChange(idx, 'stream_url', e.target.value)}
                                                         title="View-only live preview shown in the PTZ card. Leave blank to disable."

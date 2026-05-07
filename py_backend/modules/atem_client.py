@@ -297,10 +297,13 @@ def _detect_input_count(switcher) -> int:
     except Exception:
         pass
 
-    # Fallback: walk inputProperties for indices 1..40, count entries that
-    # report as available external video inputs. Indices > N typically
-    # become unavailable or expose internal sources (ColorBars, MediaPlayers,
-    # SuperSource, AUX) which we want to skip.
+    # Fallback: walk inputProperties for indices 1..40 and count only entries
+    # that report as real external video inputs. ATEMs expose many non-physical
+    # sources at low indices (Black=1, ColorBars=2, MediaPlayer=3-4, M/E
+    # outputs, AUX channels) — including those would massively over-report
+    # the input count (e.g. 24 for a Mini that has 8 real HDMI inputs). Filter
+    # by portType.value == 0 (external) and externalPortType.value != 0
+    # (HDMI/SDI, not internal).
     last_real = 0
     misses_in_a_row = 0
     try:
@@ -317,14 +320,34 @@ def _detect_input_count(switcher) -> int:
                 if last_real and misses_in_a_row >= 2:
                     break
                 continue
-            short = str(getattr(prop, 'shortName', '') or '').strip()
-            long_ = str(getattr(prop, 'longName', '') or '').strip()
-            if short or long_:
+
+            # Only count real external video inputs. ATEMSwitcherPortTypes:
+            # external=0, black=1, colorBars=2, mediaPlayerFill=4,
+            # mEOutput=128, auxiliary=129, etc. We want exactly value==0.
+            port_type = getattr(prop, 'portType', None)
+            port_type_val = getattr(port_type, 'value', None)
+            if port_type_val is None:
+                # Some PyATEMMax versions expose portType as an int directly
+                port_type_val = port_type if isinstance(port_type, int) else None
+
+            ext_port_type = getattr(prop, 'externalPortType', None)
+            ext_port_type_val = getattr(ext_port_type, 'value', None)
+            if ext_port_type_val is None:
+                ext_port_type_val = ext_port_type if isinstance(ext_port_type, int) else None
+
+            is_external = (port_type_val == 0)
+            is_real_signal = (ext_port_type_val is None) or (ext_port_type_val != 0)
+
+            if is_external and is_real_signal:
                 last_real = i
                 misses_in_a_row = 0
             else:
+                # Not a real input — but don't terminate the scan yet; some
+                # ATEMs interleave aux/M/E entries with real inputs in the
+                # property table. Only break after several misses past a
+                # known-good index.
                 misses_in_a_row += 1
-                if last_real and misses_in_a_row >= 2:
+                if last_real and misses_in_a_row >= 4:
                     break
     except Exception:
         pass
