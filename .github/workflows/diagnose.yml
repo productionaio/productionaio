@@ -10,7 +10,7 @@ jobs:
       - name: SSH diagnostics
         uses: appleboy/ssh-action@v1
         with:
-          host: 178.156.243.186
+          host: bridge.productionaio.com
           username: root
           key: ${{ secrets.VPS_SSH_KEY }}
           script: |
@@ -28,10 +28,6 @@ jobs:
             echo ""
             echo "=== nginx config (portal) ==="
             cat /etc/nginx/sites-enabled/portal 2>/dev/null || grep -r "portal\|app.productionaio" /etc/nginx/sites-enabled/ 2>/dev/null || echo "not found"
-
-            echo ""
-            echo "=== portal/web-operator dir ==="
-            ls -lh /opt/productionaio-relay/web-operator/ 2>/dev/null || echo "DIR MISSING"
 
             echo ""
             echo "=== productionaio-web ==="

@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" width="80" height="80" role="img" aria-label="Production AIO mark">
-  <title>Production AIO</title>
-  <rect x="0" y="0" width="36" height="36" rx="2" fill="#c0392b"></rect>
-  <rect x="44" y="0" width="36" height="36" rx="2" fill="#e6e8eb"></rect>
-  <rect x="0" y="44" width="36" height="36" rx="2" fill="#e6e8eb"></rect>
-  <rect x="44" y="44" width="36" height="36" rx="2" fill="#2e8b3d"></rect>
-</svg>

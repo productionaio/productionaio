@@ -1,5 +1,5 @@
 /* GlobalSettingsModal.jsx — Full-screen settings panel with sidebar navigation.
-   Sections: Shortcuts / Interface / Connections / Updates / License / About
+   Sections: Shortcuts / Interface / Connections / Updates / About
    Opened from the menu bar Settings item (replaces the old "configure project" path).
 */
 
@@ -236,27 +236,7 @@ const GSM_CSS = `
 }
 .gsm-link:hover { text-decoration: underline; color: var(--active); }
 
-/* ── License section ── */
-.gsm-license-key {
-  font-family: var(--font-mono); font-size: 11.5px;
-  letter-spacing: 0.12em; color: var(--fg);
-  background: var(--card-2); border: 1px solid var(--line);
-  border-radius: 3px; padding: 8px 10px;
-  width: 100%; box-sizing: border-box; outline: none;
-  transition: background 0.12s, border-color 0.12s;
-}
-.gsm-license-key:focus { border-color: var(--active); background: var(--card-3); }
-.gsm-error { color: #e8867d; font-size: 11px; margin-top: 6px; }
 .gsm-success { color: #8de69e; font-size: 11px; margin-top: 6px; }
-.gsm-badge {
-  display: inline-block; padding: 3px 8px; border-radius: 3px;
-  font-family: var(--font-mono);
-  font-size: 9.5px; font-weight: 600;
-  letter-spacing: 0.1em; text-transform: uppercase;
-}
-.gsm-badge-licensed { background: rgba(46, 139, 61, 0.16); color: #8de69e; border: 1px solid rgba(46, 139, 61, 0.32); }
-.gsm-badge-trial { background: rgba(217, 119, 6, 0.16); color: #f0c870; border: 1px solid rgba(217, 119, 6, 0.32); }
-.gsm-badge-expired { background: rgba(192, 57, 43, 0.16); color: #f3a299; border: 1px solid rgba(192, 57, 43, 0.32); }
 .gsm-update-channel-row { display: flex; gap: 6px; }
 .gsm-channel-btn {
   flex: 1; padding: 8px; border-radius: 3px;
@@ -631,107 +611,6 @@ function UpdatesSection({ appVersion, onCheckUpdates }) {
     );
 }
 
-// ─── Section: License ─────────────────────────────────────────────────────────
-function LicenseSection({ licenseStatus }) {
-    const [keyInput, setKeyInput] = React.useState('');
-    const [submitting, setSubmitting] = React.useState(false);
-    const [error, setError] = React.useState(null);
-    const [success, setSuccess] = React.useState(false);
-
-    const handleActivate = async (e) => {
-        e.preventDefault();
-        if (!keyInput.trim()) return;
-        setSubmitting(true);
-        setError(null);
-        setSuccess(false);
-        try {
-            const { ipcRenderer } = require('electron');
-            const result = await ipcRenderer.invoke('license:activate', keyInput.trim());
-            if (result && result.ok) {
-                setSuccess(true);
-                setKeyInput('');
-            } else {
-                setError((result && result.error) || 'Could not activate. Check the key and try again.');
-            }
-        } catch (err) {
-            setError(err?.message || String(err));
-        } finally {
-            setSubmitting(false);
-        }
-    };
-
-    const openSupport = () => {
-        try {
-            const { shell } = require('electron');
-            shell.openExternal('mailto:hello@productionaio.com?subject=Production%20AIO%20License');
-        } catch (_) {}
-    };
-
-    const statusBadge = () => {
-        if (!licenseStatus) return null;
-        if (licenseStatus.state === 'licensed') return <span className="gsm-badge gsm-badge-licensed">Licensed</span>;
-        if (licenseStatus.state === 'trial') return <span className="gsm-badge gsm-badge-trial">Trial — {licenseStatus.daysRemaining}d remaining</span>;
-        return <span className="gsm-badge gsm-badge-expired">Expired</span>;
-    };
-
-    const maskedKey = (key) => {
-        if (!key) return '—';
-        const clean = key.replace(/[\s-]+/g, '').toUpperCase();
-        const groups = clean.match(/.{1,4}/g) || [];
-        return groups.map((g, i) => i < groups.length - 1 ? '••••' : g).join('-');
-    };
-
-    return (
-        <div>
-            <div className="gsm-section">
-                <div className="gsm-section-title">License Status</div>
-                <div className="gsm-about-row">
-                    <span className="gsm-about-key">Status</span>
-                    <span>{statusBadge()}</span>
-                </div>
-                {licenseStatus?.key && (
-                    <div className="gsm-about-row">
-                        <span className="gsm-about-key">Key</span>
-                        <span className="gsm-about-val" title={licenseStatus.key}>{maskedKey(licenseStatus.key)}</span>
-                    </div>
-                )}
-                {licenseStatus?.installedAt && (
-                    <div className="gsm-about-row">
-                        <span className="gsm-about-key">Activated</span>
-                        <span className="gsm-about-val">{new Date(licenseStatus.installedAt).toLocaleDateString()}</span>
-                    </div>
-                )}
-            </div>
-
-            <div className="gsm-section">
-                <div className="gsm-section-title">Enter License Key</div>
-                <form onSubmit={handleActivate} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <input
-                        className="gsm-license-key"
-                        type="text"
-                        value={keyInput}
-                        onChange={e => setKeyInput(e.target.value)}
-                        placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-                        spellCheck={false}
-                        disabled={submitting}
-                        style={{ letterSpacing: '0.12em' }}
-                    />
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                        <button type="submit" className="btn-primary btn-sm" disabled={submitting || !keyInput.trim()}>
-                            {submitting ? 'Activating…' : 'Activate'}
-                        </button>
-                        <button type="button" className="gsm-link" onClick={openSupport}>
-                            Contact support
-                        </button>
-                    </div>
-                    {error && <div className="gsm-error">{error}</div>}
-                    {success && <div className="gsm-success">License activated successfully!</div>}
-                </form>
-            </div>
-        </div>
-    );
-}
-
 // ─── Section: About ────────────────────────────────────────────────────────────
 function AboutSection({ appVersion }) {
     const openExternal = (url) => {
@@ -804,10 +683,6 @@ const NAV_ITEMS = [
         icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>,
     },
     {
-        id: 'license', label: 'License',
-        icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>,
-    },
-    {
         id: 'about', label: 'About',
         icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>,
     },
@@ -818,7 +693,6 @@ const SECTION_TITLES = {
     interface:   'Interface',
     connections: 'Connections',
     updates:     'Updates',
-    license:     'License',
     about:       'About',
 };
 
@@ -828,7 +702,6 @@ function GlobalSettingsModal({
     onClose,
     connectedChurch,
     bridgeStatus,
-    licenseStatus,
     onCheckUpdates,
     appVersion,
     onOpenProjectSettings,
@@ -907,9 +780,6 @@ function GlobalSettingsModal({
                             )}
                             {activeSection === 'updates' && (
                                 <UpdatesSection appVersion={appVersion} onCheckUpdates={onCheckUpdates} />
-                            )}
-                            {activeSection === 'license' && (
-                                <LicenseSection licenseStatus={licenseStatus} />
                             )}
                             {activeSection === 'about' && (
                                 <AboutSection appVersion={appVersion} />

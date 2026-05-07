@@ -5,7 +5,7 @@
   "main": "main.js",
   "repository": {
     "type": "git",
-    "url": "https://github.com/augusteye/productionaio.git"
+    "url": "https://github.com/productionaio/productionaio.git"
   },
   "scripts": {
     "start": "electron .",
@@ -123,7 +123,7 @@
       },
       {
         "provider": "github",
-        "owner": "augusteye",
+        "owner": "productionaio",
         "repo": "productionaio",
         "releaseType": "draft"
       }

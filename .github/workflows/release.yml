@@ -151,7 +151,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create ${{ github.ref_name }} \
-            --repo augusteye/productionaio \
+            --repo productionaio/productionaio \
             --title "ProductionAIO ${{ github.ref_name }}" \
             --generate-notes \
             release-assets/*
@@ -165,7 +165,7 @@ jobs:
         uses: appleboy/ssh-action@v1
         continue-on-error: true
         with:
-          host: 178.156.243.186
+          host: updates.productionaio.com
           username: root
           key: ${{ secrets.VPS_SSH_KEY }}
           script: systemctl start paio-update-mirror.service

@@ -121,7 +121,7 @@ except ImportError as e:
     sys.exit(1)
 
 try:
-    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status, send_visca_focus_command, send_visca_tracking_command
+    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status, send_visca_focus_command, send_visca_tracking_command, set_visca_notify_fn
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status, get_atem_labels, set_atem_notify_fn
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
@@ -915,8 +915,9 @@ def _publish_with_bridge(event_type, data):
         pass
 publish_event = _publish_with_bridge
 
-# Wire ATEM reconnect notifications into the same event bus
+# Wire ATEM and VISCA reconnect notifications into the same event bus
 set_atem_notify_fn(publish_event)
+set_visca_notify_fn(publish_event)
 
 # Register dispatch function with the API server and start it
 set_dispatch_fn(dispatch_command)

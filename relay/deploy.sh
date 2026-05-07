@@ -12,7 +12,7 @@
 # ──────────────────────────────────────────────────────────────────────
 set -e
 
-VPS_HOST="root@178.156.243.186"
+VPS_HOST="root@bridge.productionaio.com"
 VPS_DIR="/opt/productionaio-relay"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -20,11 +20,6 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 FILES=(
   "server.js"
   "package.json"
-)
-
-# Directories to deploy
-DIRS=(
-  "web-operator"
 )
 
 DRY_RUN=false
@@ -50,36 +45,24 @@ if $DRY_RUN; then
   for f in "${FILES[@]}"; do
     echo "    $SCRIPT_DIR/$f → $VPS_HOST:$VPS_DIR/$f"
   done
-  echo "  [DRY RUN] Would copy directories:"
-  for d in "${DIRS[@]}"; do
-    echo "    $SCRIPT_DIR/../$d/ → $VPS_HOST:$VPS_DIR/$d/"
-  done
   echo ""
   echo "  [DRY RUN] Would run: systemctl restart productionaio-relay"
   exit 0
 fi
 
 # 1. Copy files to VPS
-echo "  [1/4] Copying files to VPS..."
+echo "  [1/3] Copying files to VPS..."
 for f in "${FILES[@]}"; do
   scp -q "$SCRIPT_DIR/$f" "$VPS_HOST:$VPS_DIR/$f"
   echo "    ✓ $f"
 done
 
-# 1b. Copy directories to VPS
-echo "  [2/4] Copying directories to VPS..."
-for d in "${DIRS[@]}"; do
-  ssh "$VPS_HOST" "mkdir -p $VPS_DIR/$d"
-  scp -q -r "$SCRIPT_DIR/../$d/"* "$VPS_HOST:$VPS_DIR/$d/"
-  echo "    ✓ $d/"
-done
-
-# 3. Install any new dependencies
-echo "  [3/4] Installing dependencies..."
+# 2. Install any new dependencies
+echo "  [2/3] Installing dependencies..."
 ssh "$VPS_HOST" "cd $VPS_DIR && npm install --production 2>&1 | tail -1"
 
-# 4. Restart the service
-echo "  [4/4] Restarting relay service..."
+# 3. Restart the service
+echo "  [3/3] Restarting relay service..."
 ssh "$VPS_HOST" "systemctl restart productionaio-relay"
 
 # Verify
