@@ -2395,16 +2395,6 @@ function App() {
                                 </div>
                             )}
 
-                            {/* Video Card */}
-                            <V1VideoCard
-                                atemState={atemState}
-                                sourceLabels={sourceLabels}
-                                onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
-                                decklink={connectedChurch?.decklink}
-                                isRemote={!!connectedChurch?._relay}
-                                videoSources={connectedChurch?.video_sources || []}
-                            />
-
                             {/* ATEM Card */}
                             {connectedChurch?.atem_ip ? (
                                 <V1ATEMCard
@@ -2428,27 +2418,15 @@ function App() {
                                 </div>
                             )}
 
-                            {/* Mixer Card */}
-                            {connectedChurch?.mixer_ip ? (
-                                <V1MixerCard
-                                    mixerState={mixerState}
-                                    mixerConnected={mixerConnected}
-                                    meterLevels={aiMeterLevels}
-                                    onCommand={handleMixerCommand}
-                                    mixerIp={connectedChurch?.mixer_ip}
-                                    mixerModel={connectedChurch?.mixer_model}
-                                />
-                            ) : (
-                                <div className="v1-card mixer-card">
-                                    <div className="v1-card-head">
-                                        <div className="v1-card-title"><span className="v1-conn-dot lost" /><span>MIXER</span></div>
-                                    </div>
-                                    <div className="v1-empty">
-                                        <strong>No mixer configured</strong>
-                                        <span>Add an X32/SQ mixer in Settings.</span>
-                                    </div>
-                                </div>
-                            )}
+                            {/* Scenes Rail — full-width integrated row */}
+                            <V1ScenesRail
+                                storedSceneIds={storedSceneIds}
+                                sceneNames={sceneNames}
+                                sceneLoading={sceneLoading}
+                                onStoreScene={connectedChurch && !connectedChurch._relay ? handleStoreScene : null}
+                                onRecallScene={connectedChurch ? handleRecallScene : null}
+                                onSceneNamesChange={connectedChurch && !connectedChurch._relay ? handleSceneNamesChange : null}
+                            />
                         </div>
                         </div>
                     )}
