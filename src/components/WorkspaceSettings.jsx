@@ -8,7 +8,6 @@ function WorkspaceSettings({
     connectedOperators,
     hostname,
     relayLatency,
-    ioSection,
     onCheckUpdates,
     onDisconnect,
     onResetAll,
@@ -59,12 +58,6 @@ function WorkspaceSettings({
                                         <div className="ws-info-row">
                                             <span className="ws-label">ATEM</span>
                                             <span className="ws-value">{connectedChurch.atem_ip}</span>
-                                        </div>
-                                    )}
-                                    {connectedChurch?.mixer_ip && (
-                                        <div className="ws-info-row">
-                                            <span className="ws-label">Mixer</span>
-                                            <span className="ws-value">{connectedChurch.mixer_ip}</span>
                                         </div>
                                     )}
                                     {(connectedChurch?.cameras || []).length > 0 && (
@@ -138,76 +131,6 @@ function WorkspaceSettings({
                                 </div>
                             )}
                         </div>
-
-                        {/* ─── I/O Routing & Streaming ─── */}
-                        {ioSection && (
-                            <div className="ws-section">
-                                <div
-                                    className={`ws-section-header ${expandedSection === 'io' ? 'expanded' : ''}`}
-                                    onClick={() => toggleSection('io')}
-                                >
-                                    <span className="ws-section-icon">
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                                    </span>
-                                    <span>I/O & Streaming</span>
-                                    <span className="ws-section-chevron">{expandedSection === 'io' ? '\u25B4' : '\u25BE'}</span>
-                                </div>
-                                {expandedSection === 'io' && (
-                                    <div className="ws-section-body">
-                                        <div className="io-section">
-                                            <div className="io-section-title">Input Routing</div>
-                                            {ioSection.mixerState && ioSection.mixerState.channels ? (
-                                                <div className="io-routing-grid">
-                                                    {Object.entries(ioSection.mixerState.channels).slice(0, 32).map(([idx, ch]) => (
-                                                        <div key={idx} className="io-route-row">
-                                                            <span className="io-route-ch">Ch {String(idx).padStart(2, '0')}</span>
-                                                            <span className="io-route-name">{ch.name}</span>
-                                                            <select
-                                                                className="io-route-source"
-                                                                value={ch.source || `AN${String(idx).padStart(2, '0')}`}
-                                                                onChange={(e) => ioSection.onMixerSetSource(parseInt(idx), e.target.value)}
-                                                            >
-                                                                <optgroup label="Analog">
-                                                                    {Array.from({length: 32}, (_, i) => (
-                                                                        <option key={`an${i}`} value={`AN${String(i+1).padStart(2, '0')}`}>AN {String(i+1).padStart(2, '0')}</option>
-                                                                    ))}
-                                                                </optgroup>
-                                                                <optgroup label="AES50-A">
-                                                                    {Array.from({length: 48}, (_, i) => (
-                                                                        <option key={`a${i}`} value={`A${String(i+1).padStart(2, '0')}`}>AES A{String(i+1).padStart(2, '0')}</option>
-                                                                    ))}
-                                                                </optgroup>
-                                                                <optgroup label="AES50-B">
-                                                                    {Array.from({length: 48}, (_, i) => (
-                                                                        <option key={`b${i}`} value={`B${String(i+1).padStart(2, '0')}`}>AES B{String(i+1).padStart(2, '0')}</option>
-                                                                    ))}
-                                                                </optgroup>
-                                                                <optgroup label="Card">
-                                                                    {Array.from({length: 32}, (_, i) => (
-                                                                        <option key={`cd${i}`} value={`CD${String(i+1).padStart(2, '0')}`}>Card {String(i+1).padStart(2, '0')}</option>
-                                                                    ))}
-                                                                </optgroup>
-                                                            </select>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            ) : (
-                                                <div className="io-empty">Connect mixer to view I/O routing</div>
-                                            )}
-                                        </div>
-                                        <div className="io-section">
-                                            <div className="io-section-title">Stream Output</div>
-                                            <StreamOutputPanel
-                                                streamOutputs={ioSection.streamOutputs}
-                                                onStart={ioSection.onStreamStart}
-                                                onStop={ioSection.onStreamStop}
-                                                captureDevices={ioSection.captureDevices || []}
-                                            />
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        )}
 
                         {/* ─── Controller ─── */}
                         <div className="ws-section">

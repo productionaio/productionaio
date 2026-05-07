@@ -1,10 +1,114 @@
 # Handles PTZ Camera communications via VISCA protocol
 from visca_over_ip import Camera
+import logging
 import threading
+import time
+from typing import Callable, Dict, Optional, Set, Tuple
+
+logger = logging.getLogger(__name__)
 
 # Global VISCA clients (one per camera)
 _visca_clients = {}
 _visca_lock = threading.Lock()
+
+# Reconnect support — mirrors the ATEM client pattern in atem_client.py
+_visca_registered: Dict[str, Tuple[str, int]] = {}   # { camera_id: (ip, port) }
+_visca_reconnecting: Set[str] = set()                # IDs currently in reconnect loop
+_visca_notify_fn: Optional[Callable] = None          # callback for VISCA_STATUS events
+
+
+def set_visca_notify_fn(fn: Callable) -> None:
+    """Register a notify callback (e.g. publish_event) for VISCA_STATUS events."""
+    global _visca_notify_fn
+    _visca_notify_fn = fn
+
+
+def _emit_visca_status(camera_id: str, status: str) -> None:
+    if _visca_notify_fn:
+        try:
+            _visca_notify_fn('VISCA_STATUS', {'camera_id': camera_id, 'status': status})
+        except Exception:
+            pass
+
+
+def _start_visca_reconnect(camera_id: str, camera_ip: str, camera_port: int) -> None:
+    """Start a background thread that retries VISCA connection every 5s.
+
+    Exits cleanly when the camera is unregistered (explicit disconnect) or its
+    registered IP/port changes (reconfiguration). Idempotent — if a loop is
+    already running for this camera_id, this is a no-op.
+    """
+    with _visca_lock:
+        if camera_id in _visca_reconnecting:
+            return
+        _visca_reconnecting.add(camera_id)
+
+    _emit_visca_status(camera_id, 'reconnecting')
+
+    def _loop():
+        while True:
+            time.sleep(5)
+            with _visca_lock:
+                current = _visca_registered.get(camera_id)
+                if current != (camera_ip, camera_port):
+                    # Unregistered or reconfigured — abandon this loop
+                    _visca_reconnecting.discard(camera_id)
+                    return
+                if camera_id in _visca_clients:
+                    # Something else restored the connection
+                    _visca_reconnecting.discard(camera_id)
+                    return
+            logger.debug("VISCA: reconnect attempt for %s at %s:%s",
+                         camera_id, camera_ip, camera_port)
+            client = None
+            try:
+                client = Camera(camera_ip, camera_port)
+                with _visca_lock:
+                    # Re-check registration under the lock before installing
+                    if _visca_registered.get(camera_id) != (camera_ip, camera_port):
+                        _visca_reconnecting.discard(camera_id)
+                        try:
+                            client.close_connection()
+                        except Exception:
+                            pass
+                        return
+                    _visca_clients[camera_id] = client
+                    _visca_reconnecting.discard(camera_id)
+                logger.debug("VISCA: reconnected %s", camera_id)
+                print(f"  ✅ VISCA: Reconnected {camera_id}", flush=True)
+                _emit_visca_status(camera_id, 'connected')
+                return
+            except Exception as e:
+                logger.debug("VISCA: reconnect failed for %s: %s", camera_id, e)
+                if client is not None:
+                    try:
+                        client.close_connection()
+                    except Exception:
+                        pass
+
+    t = threading.Thread(target=_loop, daemon=True, name=f"visca-reconnect-{camera_id}")
+    t.start()
+
+
+def _handle_visca_drop(camera_id: str) -> None:
+    """Mark a camera as dropped and start the background reconnect loop."""
+    with _visca_lock:
+        client = _visca_clients.pop(camera_id, None)
+        ip_port = _visca_registered.get(camera_id)
+    if client is not None and not isinstance(client, ViscaSimulator):
+        try:
+            client.close_connection()
+        except Exception:
+            pass
+    _emit_visca_status(camera_id, 'disconnected')
+    if ip_port:
+        ip, port = ip_port
+        _start_visca_reconnect(camera_id, ip, port)
+
+
+def _is_connection_error(err: Exception) -> bool:
+    msg = str(err).lower()
+    return ('onnect' in msg) or ('broken pipe' in msg) or ('reset' in msg)
 
 
 class ViscaSimulator:
@@ -89,10 +193,15 @@ def initialize_visca_connection(camera_id, camera_ip, camera_port=52381):
         with _visca_lock:
             client = Camera(camera_ip, camera_port)
             _visca_clients[camera_id] = client
+            _visca_registered[camera_id] = (camera_ip, camera_port)
             print(f"  ✅ VISCA Connected to camera {camera_id} at {camera_ip}:{camera_port}")
             return True
     except Exception as e:
-        print(f"  ❌ VISCA Connection failed for {camera_id}: {e}")
+        # Register so the reconnect loop knows the IP, then start retrying
+        with _visca_lock:
+            _visca_registered[camera_id] = (camera_ip, camera_port)
+        print(f"  ❌ VISCA Connection failed for {camera_id}: {e} — will retry every 5s")
+        _start_visca_reconnect(camera_id, camera_ip, camera_port)
         return False
 
 def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed=None,
@@ -182,16 +291,14 @@ def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed
         
     except Exception as e:
         print(f"  ❌ VISCA Error for {camera_id}: {e}")
-        # Mark camera as disconnected on socket/connection errors
-        if 'onnect' in str(e).lower() or 'broken pipe' in str(e).lower() or 'reset' in str(e).lower():
+        # Mark camera as disconnected on socket/connection errors and start reconnect loop
+        if _is_connection_error(e):
             with _visca_lock:
-                if camera_id in _visca_clients and not isinstance(_visca_clients[camera_id], ViscaSimulator):
-                    try:
-                        _visca_clients[camera_id].close_connection()
-                    except Exception:
-                        pass
-                    del _visca_clients[camera_id]
-                    print(f"  ⚠️  VISCA: Camera {camera_id} removed due to connection error", flush=True)
+                client = _visca_clients.get(camera_id)
+                is_sim = isinstance(client, ViscaSimulator) if client else False
+            if not is_sim:
+                print(f"  ⚠️  VISCA: Camera {camera_id} dropped — starting reconnect loop", flush=True)
+                _handle_visca_drop(camera_id)
         return False
 
 def send_raw_visca(camera_id, cmd_bytes):
@@ -370,20 +477,26 @@ def get_status():
                 "status": "connected",
                 "sim": is_sim,
             }
+        # Include cameras registered but currently reconnecting
+        for cam_id in _visca_reconnecting:
+            if cam_id not in statuses:
+                statuses[cam_id] = {"status": "reconnecting", "sim": False}
     return statuses
 
 
 def disconnect_visca(camera_id=None):
     """
-    Disconnect VISCA camera(s).
-    
+    Disconnect VISCA camera(s) — also cancels any pending reconnect loop.
+
     Args:
         camera_id (str, optional): Specific camera to disconnect, or None for all
     """
     global _visca_clients
-    
+
     with _visca_lock:
         if camera_id:
+            _visca_registered.pop(camera_id, None)
+            _visca_reconnecting.discard(camera_id)
             if camera_id in _visca_clients:
                 try:
                     _visca_clients[camera_id].close_connection()
@@ -392,6 +505,8 @@ def disconnect_visca(camera_id=None):
                 del _visca_clients[camera_id]
                 print(f"  🔌 VISCA Disconnected: {camera_id}")
         else:
+            _visca_registered.clear()
+            _visca_reconnecting.clear()
             for cam_id, client in list(_visca_clients.items()):
                 try:
                     client.close_connection()

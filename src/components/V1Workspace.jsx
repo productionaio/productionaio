@@ -708,8 +708,7 @@ function V1Shell({
     projectName, projectSubtitle, connectionMode, MODE,
     relayLatency,
     deviceStatus, devicePings,
-    bridgeStatus, mixerConnected, go2rtcRunning,
-    hasMixer, hasGo2rtc,
+    bridgeStatus,
     connectedOperators, isRelay, joinCode,
     relayBridgeReconnecting, relayOperatorReconnecting,
     onSettings, onSave, onDisconnect, onHandoff,
@@ -720,15 +719,6 @@ function V1Shell({
     // onSceneNamesChange: (newNamesObj) => void — enables inline rename.
     storedSceneIds, sceneNames, sceneLoading,
     onStoreScene, onRecallScene, onSceneNamesChange,
-    // AI mapping — optional. When provided, render a brain icon that opens
-    // the mic↔camera mapping modal in App.jsx.
-    onOpenAiMapping,
-    // AI production panel — optional. When handlers are provided, render an
-    // AI pill button with enable/mode/hold-time popover.
-    aiEnabled, aiMode, aiHoldTime,
-    onAiToggleEnabled, onAiSetMode, onAiSetHoldTime,
-    // Streaming — optional. When provided, renders a Go Live pill in the toolbar.
-    streamOutputs, onStreamStart, onStreamStop, captureDevices,
     children,
 }) {
     const operators = connectedOperators?.length || 0;
@@ -756,41 +746,6 @@ function V1Shell({
         if (trimmed) updated[id] = trimmed; else delete updated[id];
         onSceneNamesChange(updated);
         setRenamingScene(null);
-    };
-
-    const [aiPanelOpen, setAiPanelOpen] = React.useState(false);
-    const aiPanelRef = React.useRef(null);
-    React.useEffect(() => {
-        if (!aiPanelOpen) return;
-        const onDocClick = (e) => {
-            if (aiPanelRef.current && !aiPanelRef.current.contains(e.target)) setAiPanelOpen(false);
-        };
-        document.addEventListener('mousedown', onDocClick);
-        return () => document.removeEventListener('mousedown', onDocClick);
-    }, [aiPanelOpen]);
-
-    const [goLiveOpen, setGoLiveOpen] = React.useState(false);
-    const goLiveRef = React.useRef(null);
-    React.useEffect(() => {
-        if (!goLiveOpen) return;
-        const onDocClick = (e) => {
-            if (goLiveRef.current && !goLiveRef.current.contains(e.target)) setGoLiveOpen(false);
-        };
-        document.addEventListener('mousedown', onDocClick);
-        return () => document.removeEventListener('mousedown', onDocClick);
-    }, [goLiveOpen]);
-
-    const activeStreams = Object.entries(streamOutputs || {}).filter(([, s]) => s.active);
-    const isLive = activeStreams.length > 0;
-    const liveUptime = isLive
-        ? Math.max(...activeStreams.map(([, s]) => s.uptime || 0))
-        : 0;
-    const formatUptime = (sec) => {
-        if (!sec) return '';
-        const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
-        if (h > 0) return ` ${h}h${m}m`;
-        if (m > 0) return ` ${m}m${s}s`;
-        return ` ${s}s`;
     };
 
     // Aggregate device statuses for status bar
@@ -938,111 +893,6 @@ function V1Shell({
                             )}
                         </div>
                     )}
-                    {(onOpenAiMapping || onAiToggleEnabled) && (
-                        <div className="v1-ai-btn-group">
-                    {onOpenAiMapping && (
-                        <button
-                            className="v1-icon-btn"
-                            onClick={onOpenAiMapping}
-                            title="AI mic ↔ camera mapping"
-                            type="button"
-                        >
-                            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M5 2.5a1.5 1.5 0 0 0-1.5 1.5v.6A1.8 1.8 0 0 0 2 6.5a1.8 1.8 0 0 0 1 1.6v.4A1.8 1.8 0 0 0 4.5 11h.5" />
-                                <path d="M9 2.5a1.5 1.5 0 0 1 1.5 1.5v.6A1.8 1.8 0 0 1 12 6.5a1.8 1.8 0 0 1-1 1.6v.4A1.8 1.8 0 0 1 9.5 11H9" />
-                                <line x1="7" y1="2.5" x2="7" y2="11" />
-                            </svg>
-                        </button>
-                    )}
-                    {onAiToggleEnabled && (
-                        <div className="v1-scenes-wrap" ref={aiPanelRef} style={{ position: 'relative' }}>
-                            <button
-                                className={`v1-icon-btn${aiPanelOpen ? ' active' : ''}`}
-                                onClick={() => setAiPanelOpen(v => !v)}
-                                title="AI Production — enable / configure"
-                                type="button"
-                                style={{ display: 'flex', alignItems: 'center', gap: 3, padding: '0 7px', fontSize: 11, fontWeight: 600, letterSpacing: '0.04em' }}
-                            >
-                                <svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke={aiEnabled ? 'var(--green, #4ade80)' : 'currentColor'} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                                    <circle cx="5.5" cy="5.5" r="3" />
-                                    <line x1="5.5" y1="1" x2="5.5" y2="0" />
-                                    <line x1="5.5" y1="10" x2="5.5" y2="11" />
-                                    <line x1="1" y1="5.5" x2="0" y2="5.5" />
-                                    <line x1="10" y1="5.5" x2="11" y2="5.5" />
-                                </svg>
-                                <span style={{ color: aiEnabled ? 'var(--green, #4ade80)' : 'inherit' }}>AI</span>
-                            </button>
-                            {aiPanelOpen && (
-                                <div className="v1-scenes-pop" style={{ minWidth: 180, right: 0, left: 'auto' }}>
-                                    <div className="v1-scenes-pop-head">AI PRODUCTION</div>
-                                    <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                            <span style={{ fontSize: 11, color: 'var(--fg-dim)' }}>Enabled</span>
-                                            <button
-                                                onClick={() => onAiToggleEnabled(!aiEnabled)}
-                                                type="button"
-                                                style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 4, background: aiEnabled ? 'var(--green, #4ade80)' : 'var(--surface-2, #333)', color: aiEnabled ? '#000' : 'var(--fg)', border: 'none', cursor: 'pointer' }}
-                                            >{aiEnabled ? 'ON' : 'OFF'}</button>
-                                        </div>
-                                        <div>
-                                            <div style={{ fontSize: 10, color: 'var(--fg-dim)', marginBottom: 4 }}>MODE</div>
-                                            <div style={{ display: 'flex', gap: 3 }}>
-                                                {['auto', 'assist', 'override'].map((m) => (
-                                                    <button
-                                                        key={m}
-                                                        onClick={() => onAiSetMode(m)}
-                                                        type="button"
-                                                        style={{ flex: 1, fontSize: 10, fontWeight: 600, padding: '3px 0', borderRadius: 4, background: aiMode === m ? 'var(--accent, #3b82f6)' : 'var(--surface-2, #333)', color: aiMode === m ? '#fff' : 'var(--fg-dim)', border: 'none', cursor: 'pointer', textTransform: 'uppercase' }}
-                                                    >{m}</button>
-                                                ))}
-                                            </div>
-                                        </div>
-                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                                            <span style={{ fontSize: 11, color: 'var(--fg-dim)' }}>Hold</span>
-                                            <input
-                                                type="number" min="100" max="5000" step="100"
-                                                value={aiHoldTime ?? 2000}
-                                                onChange={(e) => onAiSetHoldTime(parseInt(e.target.value, 10))}
-                                                style={{ width: 70, fontSize: 11, textAlign: 'right', background: 'var(--surface-2, #333)', border: '1px solid var(--line)', borderRadius: 4, color: 'var(--fg)', padding: '2px 4px' }}
-                                            />
-                                            <span style={{ fontSize: 10, color: 'var(--fg-dim)' }}>ms</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    )}
-                        </div>
-                    )}
-                    {(onStreamStart || isLive) && (
-                        <div className="v1-go-live-wrap" ref={goLiveRef} style={{ position: 'relative' }}>
-                            <button
-                                className={`v1-go-live-btn${isLive ? ' live' : ''}`}
-                                onClick={() => setGoLiveOpen(v => !v)}
-                                type="button"
-                                title={isLive ? 'Streaming — click to manage' : 'Go Live'}
-                            >
-                                <span className={`go-live-dot${isLive ? ' pulse' : ''}`} />
-                                {isLive ? `LIVE${formatUptime(liveUptime)}` : 'GO LIVE'}
-                            </button>
-                            {goLiveOpen && (
-                                <div className="v1-go-live-pop">
-                                    <div className="v1-scenes-pop-head">STREAM OUTPUT</div>
-                                    <StreamOutputPanel
-                                        streamOutputs={streamOutputs}
-                                        captureDevices={captureDevices || []}
-                                        onStart={async (id, config) => {
-                                            const r = await onStreamStart(id, config);
-                                            return r;
-                                        }}
-                                        onStop={(id) => {
-                                            if (onStreamStop) onStreamStop(id);
-                                        }}
-                                    />
-                                </div>
-                            )}
-                        </div>
-                    )}
                     <div style={{ width: 1, height: 18, background: 'var(--line)', margin: '0 4px' }} />
                     {onSettings && (
                         <button className="v1-icon-btn" onClick={onSettings} title="Settings" type="button">
@@ -1086,18 +936,6 @@ function V1Shell({
                             </div>
                         );
                     })()}
-                    {hasMixer && (
-                        <div className={`status-item${mixerConnected ? '' : ' lost'}`}>
-                            <span className="dot" />
-                            <span>MIXER {mixerConnected ? 'OK' : 'OFF'}</span>
-                        </div>
-                    )}
-                    {hasGo2rtc && (
-                        <div className={`status-item${go2rtcRunning ? '' : ' warn'}`}>
-                            <span className="dot" />
-                            <span>VIDEO {go2rtcRunning ? 'OK' : 'WAIT'}</span>
-                        </div>
-                    )}
                     {camEntries.length > 0 && (
                         <div className={`status-item${camLost === 0 ? '' : ' lost'}`}>
                             <span className="dot" />

@@ -4,7 +4,7 @@ All-in-one production control for houses of worship. One app controls your PTZ c
 
 ## Download
 
-Grab the latest beta from [Releases](https://github.com/augusteye/productionaio/releases):
+Grab the latest beta from [Releases](https://github.com/productionaio/productionaio/releases):
 
 - **Mac (Apple Silicon)** — `.dmg` installer
 - **Windows** — `Installer.exe` (installs to Program Files) or `Portable.exe` (run anywhere)
@@ -37,7 +37,7 @@ cd ..
 npm start
 ```
 
-Click **Demo Mode** in the setup wizard to explore without hardware.
+Toggle **Demo Mode** in the project editor to explore without hardware.
 
 ## Features
 
@@ -128,20 +128,17 @@ productionaio/
 │   ├── App.jsx                      # Main app component
 │   ├── vendor/                      # Bundled React, ReactDOM, Babel
 │   ├── components/
-│   │   ├── ATEMControl.jsx          # ATEM switcher panel + T-bar
-│   │   ├── DashboardScreen.jsx      # Profile dashboard + relay status
+│   │   ├── FirstLaunchSetup.jsx     # First-launch onboarding
 │   │   ├── GamepadController.jsx    # Gamepad/joystick input
+│   │   ├── GlobalSettingsModal.jsx  # Global app settings
 │   │   ├── HomeScreen.jsx           # Home / role select
-│   │   ├── MixerControl.jsx         # X32/M32 fader strips + meters
+│   │   ├── MicCameraMappingModal.jsx# Audio-follows-video mapping
 │   │   ├── NetworkSelector.jsx      # NIC picker
-│   │   ├── PTZAnimationPresets.jsx  # PTZ animation recording + loop/bounce
-│   │   ├── PTZJoystick.jsx          # Joystick with proportional speed
-│   │   ├── PTZPresets.jsx           # Preset store/recall
-│   │   ├── SceneRecall.jsx          # 8-scene store/recall
-│   │   ├── SetupWizard.jsx          # First-run setup wizard
-│   │   ├── StreamOutputPanel.jsx    # Stream output management
-│   │   ├── SystemSetupDrawer.jsx    # Profiles + DeckLink config + Demo Mode
+│   │   ├── SceneRecall.jsx          # Scene store/recall
+│   │   ├── StreamOutputPanel.jsx    # Stream output (RTMP/SRT)
+│   │   ├── SystemSetupDrawer.jsx    # Project editor + sources + demo mode
 │   │   ├── Toast.jsx                # Toast notification system
+│   │   ├── V1Workspace.jsx          # Unified workspace (ATEM + PTZ + mixer)
 │   │   ├── VideoPlayer.jsx          # WebRTC/HLS video (go2rtc signaling)
 │   │   └── WorkspaceSettings.jsx    # Per-project settings drawer
 │   └── styles/
@@ -151,6 +148,7 @@ productionaio/
 │   ├── paio-backend.spec            # PyInstaller build spec
 │   ├── requirements.txt             # Python dependencies
 │   └── modules/
+│       ├── ai_engine.py             # Audio-follows-video / scene logic
 │       ├── api_server.py            # REST API + SSE on :8080
 │       ├── atem_client.py           # Blackmagic ATEM control (PyATEMMax)
 │       ├── network_scanner.py       # LAN device discovery
@@ -161,12 +159,11 @@ productionaio/
 │       ├── ws_bridge.py             # WebSocket relay bridge client
 │       └── x32_client.py            # Behringer X32/M32 mixer (OSC/UDP)
 ├── relay/
-│   ├── server.js                    # Relay server (VPS — bridges operators to clients)
-│   └── web-operator/                # Browser-based operator client
+│   └── server.js                    # Relay server (VPS — bridges operators to clients)
 ├── build/                           # App icons (png, icns, ico)
 └── .github/workflows/
-    ├── ci.yml                       # CI: syntax + lock file checks
-    └── release.yml                  # Release: PyInstaller + electron-builder
+    ├── release.yml                  # Release: PyInstaller + electron-builder
+    └── sync-mirror.yml              # Push update manifests to mirror VPS
 ```
 
 ## Building from Source

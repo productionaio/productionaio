@@ -83,13 +83,6 @@ function App() {
     const [sceneLoading, setSceneLoading] = React.useState(null); // null | { type: 'store'|'recall', id }
     const [backendError, setBackendError] = React.useState(null); // { message, fatal }
     const [updateAvailable, setUpdateAvailable] = React.useState(null); // { version }
-    const [mixerState, setMixerState] = React.useState(null); // { channels, dcas, buses, main, mix_bus, connected }
-
-    // ─── AI Production (Phase 5a) ───────────────────────────────────────
-    const [aiProdConfig, setAiProdConfig] = React.useState(null);     // { enabled, mic_camera_map, ... }
-    const [aiProdState, setAiProdState] = React.useState(null);       // { active_channels, primary_speaker, ... }
-    const [aiMeterLevels, setAiMeterLevels] = React.useState({});     // { ch1: 0.42, ... }
-    const [showAiMappingModal, setShowAiMappingModal] = React.useState(false);
 
     // ─── PTZ Animation Presets ──────────────────────────────────────────
     // All animation state is keyed by cameraId so recording and playback are
@@ -115,7 +108,6 @@ function App() {
     const [lastConnectedProfile, setLastConnectedProfile] = React.useState(null);
 
     const [showFirstLaunchSetup, setShowFirstLaunchSetup] = React.useState(false);
-    const [licenseStatus, setLicenseStatus] = React.useState(null);
     const [bridgeStatus, setBridgeStatus] = React.useState(null);
     const [savedBridges, setSavedBridges] = React.useState([]);
     const [connectedOperators, setConnectedOperators] = React.useState([]);
@@ -126,16 +118,9 @@ function App() {
     const [hostname, setHostname] = React.useState('ProductionAIO'); // Computer name for relay bridge
     const hostnameRef = React.useRef('ProductionAIO');
     const machineIdRef = React.useRef(null);
-    const [streamOutputs, setStreamOutputs] = React.useState({}); // { stream_id: { active, dest, uptime } }
-    const [captureDevices, setCaptureDevices] = React.useState([]); // auto-scanned USB/webcam sources
-    const streamPollRef = React.useRef(null); // interval handle for stream status polling
-    const [activeSdiTab, setActiveSdiTab] = React.useState(0); // Index into active DeckLink inputs
-
     // Connection health states
     const [relayBridgeReconnecting, setRelayBridgeReconnecting] = React.useState(false);
     const [relayOperatorReconnecting, setRelayOperatorReconnecting] = React.useState(null); // null | { attempt, maxAttempts }
-    const [go2rtcRunning, setGo2rtcRunning] = React.useState(false);
-    const [mixerConnected, setMixerConnected] = React.useState(false);
 
     const handleCommand = async (type, data) => {
         try {
@@ -218,28 +203,10 @@ function App() {
             }, {}),
         });
 
-        // Seed mixer state from connect response (if mixer connected)
-        if (response?.mixer) {
-            setMixerState(response.mixer);
-        }
-
-        // Store auto-scanned capture devices (webcam/USB sources)
-        if (Array.isArray(response?.capture_devices)) {
-            setCaptureDevices(response.capture_devices);
-        }
-
         // Load per-project scenes
         handleCommand('LOAD_SCENES', { project_name: churchData.name || '' }).then(resp => {
             if (resp?.status === 'ok' && Array.isArray(resp.scenes)) {
                 setStoredSceneIds(resp.scenes.map(s => s.id));
-            }
-        }).catch(() => {});
-
-        // Seed AI production state from backend (configure() was called server-side)
-        handleCommand('GET_AI_PRODUCTION_STATE', {}).then(resp => {
-            if (resp?.status === 'ok') {
-                if (resp.config) setAiProdConfig(resp.config);
-                if (resp.state) setAiProdState(resp.state);
             }
         }).catch(() => {});
 
@@ -256,21 +223,6 @@ function App() {
                         atem_ip: churchData.atem_ip || null,
                         atem_id: churchData.atem_id || 'atem1',
                         cameras: (churchData.cameras || []).filter(c => c.ip && c.ip.trim()),
-                        mixer_ip: churchData.mixer_ip || null,
-                        mixer_bus: churchData.mixer_bus || null,
-                        mixer_show_main: churchData.mixer_show_main || false,
-                        // Send decklink config so remote operators can see SDI feeds
-                        decklink: churchData.decklink?.enabled ? {
-                            enabled: true,
-                            framerate: churchData.decklink.framerate || 29.97,
-                            inputs: (churchData.decklink.inputs || [])
-                                .filter(i => i.active !== false && (i.device_index ?? -1) >= 0)
-                                .map(i => ({
-                                    index: i.index,
-                                    label: i.label,
-                                    type: i.type,
-                                })),
-                        } : null,
                     },
                 }).catch(() => {});
             }, 1000);
@@ -373,7 +325,6 @@ function App() {
         setSelectedCamera(null);
         setDeviceStatus({ atem: {}, cameras: {} });
         setStoredSceneIds([]);
-        setMixerState(null);
         setConnectionMode(MODE.LOCAL);
         setRelayLatency(null);
         setStatus('Ready');
@@ -416,7 +367,6 @@ function App() {
             setCameras([]);
             setSelectedCamera(null);
             setAtemState(null);
-            setMixerState(null);
             setSourceLabels({});
             setPresetLabels({});
             setSceneNames({});
@@ -812,38 +762,9 @@ function App() {
                 presets: { ...lastRecalledPreset }
             } : null;
 
-            // Capture mixer mute states (channels, DCAs, buses, main)
-            let mixerSnapshot = null;
-            if (mixerState) {
-                const mutes = {};
-                if (mixerState.channels) {
-                    mutes.channels = {};
-                    Object.entries(mixerState.channels).forEach(([k, ch]) => {
-                        mutes.channels[k] = ch.mute;
-                    });
-                }
-                if (mixerState.dcas) {
-                    mutes.dcas = {};
-                    Object.entries(mixerState.dcas).forEach(([k, dca]) => {
-                        mutes.dcas[k] = dca.mute;
-                    });
-                }
-                if (mixerState.buses) {
-                    mutes.buses = {};
-                    Object.entries(mixerState.buses).forEach(([k, bus]) => {
-                        mutes.buses[k] = bus.mute;
-                    });
-                }
-                if (mixerState.main) {
-                    mutes.main = mixerState.main.mute;
-                }
-                mixerSnapshot = mutes;
-            }
-
             const sceneData = {
                 atem: atemSnapshot,
                 ptz: ptzSnapshot,
-                mixer: mixerSnapshot,
             };
 
             const resp = await handleCommand('STORE_SCENE', {
@@ -878,38 +799,6 @@ function App() {
                 if (sd.ptz?.presets) {
                     setLastRecalledPreset(prev => ({ ...prev, ...sd.ptz.presets }));
                 }
-                // Restore mixer mute states (optimistic — backend also sets them)
-                if (sd.mixer && mixerState) {
-                    setMixerState(prev => {
-                        if (!prev) return prev;
-                        const next = { ...prev };
-                        if (sd.mixer.channels && next.channels) {
-                            const chs = { ...next.channels };
-                            Object.entries(sd.mixer.channels).forEach(([k, muted]) => {
-                                if (chs[k]) chs[k] = { ...chs[k], mute: muted };
-                            });
-                            next.channels = chs;
-                        }
-                        if (sd.mixer.dcas && next.dcas) {
-                            const dcas = { ...next.dcas };
-                            Object.entries(sd.mixer.dcas).forEach(([k, muted]) => {
-                                if (dcas[k]) dcas[k] = { ...dcas[k], mute: muted };
-                            });
-                            next.dcas = dcas;
-                        }
-                        if (sd.mixer.buses && next.buses) {
-                            const buses = { ...next.buses };
-                            Object.entries(sd.mixer.buses).forEach(([k, muted]) => {
-                                if (buses[k]) buses[k] = { ...buses[k], mute: muted };
-                            });
-                            next.buses = buses;
-                        }
-                        if (sd.mixer.main !== undefined && next.main) {
-                            next.main = { ...next.main, mute: sd.mixer.main };
-                        }
-                        return next;
-                    });
-                }
                 toast.success('Scene Recalled', `Scene ${sceneId} loaded`);
             } else {
                 toast.error('Recall Failed', resp?.message || 'Could not recall scene');
@@ -920,31 +809,6 @@ function App() {
     };
 
     // Clear animation timers on unmount to prevent PTZ commands firing after teardown
-    // Poll stream status every 3s while any stream is active — catches silent ffmpeg crashes
-    React.useEffect(() => {
-        const hasActive = Object.values(streamOutputs).some(s => s.active);
-        if (!hasActive || !connectedChurch || connectedChurch._relay) {
-            if (streamPollRef.current) {
-                clearInterval(streamPollRef.current);
-                streamPollRef.current = null;
-            }
-            return;
-        }
-        if (!streamPollRef.current) {
-            streamPollRef.current = setInterval(() => {
-                handleCommand('STREAM_STATUS').then(s => {
-                    if (s?.streams) setStreamOutputs(s.streams);
-                }).catch(() => {});
-            }, 3000);
-        }
-        return () => {
-            if (streamPollRef.current) {
-                clearInterval(streamPollRef.current);
-                streamPollRef.current = null;
-            }
-        };
-    }, [streamOutputs, connectedChurch]);
-
     React.useEffect(() => {
         return () => {
             appMountedRef.current = false;
@@ -965,8 +829,6 @@ function App() {
                     atem: devices.atem || prev.atem,
                     cameras: devices.cameras || prev.cameras,
                 }));
-                if (devices.mixer) setMixerConnected(!!devices.mixer.connected);
-                if (devices.go2rtc) setGo2rtcRunning(!!devices.go2rtc.running);
             }
         };
 
@@ -1047,7 +909,6 @@ function App() {
                 setCameras([]);
                 setSelectedCamera(null);
                 setDeviceStatus({ atem: {}, cameras: {} });
-                setMixerState(null);
                 setConnectionMode(MODE.LOCAL);
                 setRelayLatency(null);
                 setStatus('Ready');
@@ -1105,7 +966,6 @@ function App() {
                     name: data.name,
                     atem_ip: data.atem_ip || '',
                     atem_id: data.atem_id || 'atem1',
-                    mixer_ip: data.mixer_ip || '',
                 }));
                 // Query for full state since we're remote
                 if (data.atem_ip) {
@@ -1123,13 +983,11 @@ function App() {
                     name: data.name,
                     atem_ip: data.atem_ip || '',
                     atem_id: data.atem_id || 'atem1',
-                    mixer_ip: data.mixer_ip || '',
                     cameras: [],
                 };
                 handleConnect(churchData, {
                     status: 'ok',
                     atem_connected: data.atem_connected,
-                    mixer_connected: data.mixer_connected,
                     cameras: data.cameras || {},
                 });
                 toast.info('Remote Action', `Operator connected "${data.name}"`);
@@ -1140,12 +998,11 @@ function App() {
                 // Operator side: bridge disconnected its project, clear our state
                 setConnectedChurch(prev => prev ? ({
                     ...prev,
-                    atem_ip: '', mixer_ip: '', cameras: [],
+                    atem_ip: '', cameras: [],
                 }) : null);
                 setCameras([]);
                 setSelectedCamera(null);
                 setDeviceStatus({ atem: {}, cameras: {} });
-                setMixerState(null);
                 setStatus(`Remote: No Project`);
                 // Refresh project list so operator can pick another
                 handleCommand('LOAD_PROFILES', {}).then(resp => {
@@ -1159,7 +1016,6 @@ function App() {
                 setCameras([]);
                 setSelectedCamera(null);
                 setDeviceStatus({ atem: {}, cameras: {} });
-                setMixerState(null);
                 setCurrentView(VIEW.HOME);
                 setStatus('Ready');
                 refreshProfiles();
@@ -1173,47 +1029,6 @@ function App() {
         const handleDownloadProgress = (event, data) => {
             if (data?.percent) {
                 setUpdateAvailable(prev => prev ? { ...prev, progress: data.percent } : null);
-            }
-        };
-
-        // Mixer state updates from ZMQ via main process
-        const handleMixerUpdate = (event, data) => {
-            if (!data) return;
-            if (data.type === 'MIXER_STATE') {
-                // Full state snapshot
-                setMixerState(data.data || data);
-            } else if (data.type === 'MIXER_FADER_CHANGE') {
-                // Delta update — merge fader value
-                const { target, index, value } = data.data || data;
-                setMixerState(prev => {
-                    if (!prev) return prev;
-                    const next = { ...prev };
-                    if (target === 'main') {
-                        next.main = { ...next.main, fader: value };
-                    } else {
-                        const section = target === 'dca' ? 'dcas' : target === 'bus' ? 'buses' : 'channels';
-                        if (next[section] && next[section][index]) {
-                            next[section] = { ...next[section], [index]: { ...next[section][index], fader: value } };
-                        }
-                    }
-                    return next;
-                });
-            } else if (data.type === 'MIXER_MUTE_CHANGE') {
-                // Delta update — merge mute state
-                const { target, index, muted } = data.data || data;
-                setMixerState(prev => {
-                    if (!prev) return prev;
-                    const next = { ...prev };
-                    if (target === 'main') {
-                        next.main = { ...next.main, mute: muted };
-                    } else {
-                        const section = target === 'dca' ? 'dcas' : target === 'bus' ? 'buses' : 'channels';
-                        if (next[section] && next[section][index]) {
-                            next[section] = { ...next[section], [index]: { ...next[section][index], mute: muted } };
-                        }
-                    }
-                    return next;
-                });
             }
         };
 
@@ -1252,34 +1067,6 @@ function App() {
             }));
         };
 
-        // AI Production events arrive on a single channel — discriminate by inner type.
-        const handleAiProductionEvent = (event, msg) => {
-            if (!msg || typeof msg !== 'object') return;
-            const inner = msg.data || {};
-            if (msg.type === 'AI_PRODUCTION_CONFIG') {
-                setAiProdConfig(inner);
-            } else if (msg.type === 'AI_PRODUCTION_STATE') {
-                setAiProdState(inner);
-            } else if (msg.type === 'SPEAKER_CHANGE') {
-                setAiProdState(prev => ({
-                    ...(prev || {}),
-                    primary_speaker: inner.primary_speaker,
-                    active_channels: inner.active_channels || [],
-                }));
-            }
-            // AI_PRODUCTION_SWITCH is informational; the resulting ATEM/PTZ state
-            // will arrive through the existing channels.
-        };
-
-        // Throttle meter updates to ~10fps in the UI — avoid React thrash at 20Hz.
-        let _meterLastTs = 0;
-        const handleMeterUpdate = (event, data) => {
-            const now = Date.now();
-            if (now - _meterLastTs < 100) return;
-            _meterLastTs = now;
-            if (data && data.levels) setAiMeterLevels(data.levels);
-        };
-
         if (ipcRenderer) {
             ipcRenderer.on('device-status-update-all', handleDeviceStatusAll);
             ipcRenderer.on('menu-action', handleMenuAction);
@@ -1287,7 +1074,6 @@ function App() {
             ipcRenderer.on('backend-error', handleBackendError);
             ipcRenderer.on('update-available', handleUpdateAvailable);
             ipcRenderer.on('update-not-available', handleUpdateNotAvailable);
-            ipcRenderer.on('mixer-state-update', handleMixerUpdate);
             ipcRenderer.on('update-downloaded', handleUpdateDownloaded);
             ipcRenderer.on('update-error', handleUpdateError);
             ipcRenderer.on('update-download-progress', handleDownloadProgress);
@@ -1302,8 +1088,6 @@ function App() {
             ipcRenderer.on('relay-reconnecting', handleRelayReconnecting);
             ipcRenderer.on('relay-reconnected', handleRelayReconnected);
             ipcRenderer.on('atem-status', handleAtemStatus);
-            ipcRenderer.on('ai-production-event', handleAiProductionEvent);
-            ipcRenderer.on('meter-update', handleMeterUpdate);
         }
 
         return () => {
@@ -1314,7 +1098,6 @@ function App() {
                 ipcRenderer.removeListener('backend-error', handleBackendError);
                 ipcRenderer.removeListener('update-available', handleUpdateAvailable);
                 ipcRenderer.removeListener('update-not-available', handleUpdateNotAvailable);
-                ipcRenderer.removeListener('mixer-state-update', handleMixerUpdate);
                 ipcRenderer.removeListener('update-downloaded', handleUpdateDownloaded);
                 ipcRenderer.removeListener('update-error', handleUpdateError);
                 ipcRenderer.removeListener('update-download-progress', handleDownloadProgress);
@@ -1329,8 +1112,6 @@ function App() {
                 ipcRenderer.removeListener('relay-reconnecting', handleRelayReconnecting);
                 ipcRenderer.removeListener('relay-reconnected', handleRelayReconnected);
                 ipcRenderer.removeListener('atem-status', handleAtemStatus);
-                ipcRenderer.removeListener('ai-production-event', handleAiProductionEvent);
-                ipcRenderer.removeListener('meter-update', handleMeterUpdate);
             }
         };
     }, []);
@@ -1389,119 +1170,6 @@ function App() {
         const interval = setInterval(pingDevices, POLL.DEVICE_PING);
         return () => clearInterval(interval);
     }, [connectedChurch]);
-
-    // Mixer command handler with optimistic updates (X32 no-echo workaround)
-    const handleMixerCommand = (cmd) => {
-        // Optimistic update — apply locally immediately
-        setMixerState(prev => {
-            if (!prev) return prev;
-            const next = { ...prev };
-
-            if (cmd.command === 'fader') {
-                if (cmd.target === 'main') {
-                    next.main = { ...next.main, fader: cmd.value };
-                } else if (cmd.bus) {
-                    const section = cmd.target === 'dca' ? 'dcas' : cmd.target === 'bus' ? 'buses' : 'channels';
-                    if (next[section] && next[section][cmd.index]) {
-                        const ch = { ...next[section][cmd.index] };
-                        const sends = { ...(ch.sends || {}) };
-                        const busIdx = parseInt(cmd.bus, 10);
-                        sends[busIdx] = { ...(sends[busIdx] || {}), level: cmd.value };
-                        ch.sends = sends;
-                        next[section] = { ...next[section], [cmd.index]: ch };
-                    }
-                } else {
-                    const section = cmd.target === 'dca' ? 'dcas' : cmd.target === 'bus' ? 'buses' : 'channels';
-                    if (next[section] && next[section][cmd.index]) {
-                        next[section] = { ...next[section], [cmd.index]: { ...next[section][cmd.index], fader: cmd.value } };
-                    }
-                }
-            } else if (cmd.command === 'mute') {
-                if (cmd.target === 'main') {
-                    next.main = { ...next.main, mute: cmd.muted };
-                } else if (cmd.bus) {
-                    const section = cmd.target === 'dca' ? 'dcas' : cmd.target === 'bus' ? 'buses' : 'channels';
-                    if (next[section] && next[section][cmd.index]) {
-                        const ch = { ...next[section][cmd.index] };
-                        const sends = { ...(ch.sends || {}) };
-                        const busIdx = parseInt(cmd.bus, 10);
-                        sends[busIdx] = { ...(sends[busIdx] || {}), on: !cmd.muted };
-                        ch.sends = sends;
-                        next[section] = { ...next[section], [cmd.index]: ch };
-                    }
-                } else {
-                    const section = cmd.target === 'dca' ? 'dcas' : cmd.target === 'bus' ? 'buses' : 'channels';
-                    if (next[section] && next[section][cmd.index]) {
-                        next[section] = { ...next[section], [cmd.index]: { ...next[section][cmd.index], mute: cmd.muted } };
-                    }
-                }
-            } else if (cmd.command === 'pan') {
-                const section = cmd.target === 'bus' ? 'buses' : 'channels';
-                if (next[section] && next[section][cmd.index]) {
-                    next[section] = { ...next[section], [cmd.index]: { ...next[section][cmd.index], pan: cmd.value } };
-                }
-            } else if (cmd.command === 'rename') {
-                const section = cmd.target === 'dca' ? 'dcas' : cmd.target === 'bus' ? 'buses' : 'channels';
-                if (next[section] && next[section][cmd.index]) {
-                    next[section] = { ...next[section], [cmd.index]: { ...next[section][cmd.index], name: cmd.name } };
-                }
-            } else if (cmd.command === 'eq' && next.channels?.[cmd.channel]) {
-                const ch = { ...next.channels[cmd.channel] };
-                const eq = { ...(ch.eq || { on: true, bands: {} }) };
-                if (cmd.param === 'on') {
-                    eq.on = cmd.value;
-                } else {
-                    const bands = { ...eq.bands };
-                    bands[cmd.band] = { ...(bands[cmd.band] || {}), [cmd.param]: cmd.value };
-                    eq.bands = bands;
-                }
-                ch.eq = eq;
-                next.channels = { ...next.channels, [cmd.channel]: ch };
-            } else if (cmd.command === 'gate' && next.channels?.[cmd.channel]) {
-                const ch = { ...next.channels[cmd.channel] };
-                ch.gate = { ...(ch.gate || {}), [cmd.param]: cmd.value };
-                next.channels = { ...next.channels, [cmd.channel]: ch };
-            } else if (cmd.command === 'dyn' && next.channels?.[cmd.channel]) {
-                const ch = { ...next.channels[cmd.channel] };
-                ch.dyn = { ...(ch.dyn || {}), [cmd.param]: cmd.value };
-                next.channels = { ...next.channels, [cmd.channel]: ch };
-            }
-
-            return next;
-        });
-
-        // Send to backend
-        const CMD_MAP = {
-            fader: 'MIXER_FADER',
-            mute: 'MIXER_MUTE',
-            pan: 'MIXER_SET_PAN',
-            rename: 'MIXER_RENAME',
-            eq: 'MIXER_SET_EQ',
-            gate: 'MIXER_SET_GATE',
-            dyn: 'MIXER_SET_DYN',
-        };
-        const type = CMD_MAP[cmd.command] || 'MIXER_FADER';
-        handleCommand(type, cmd);
-    };
-
-    // Poll mixer state as fallback (primary updates come via ZMQ push)
-    React.useEffect(() => {
-        if (!connectedChurch?.mixer_ip) return;
-
-        const pollMixer = () => {
-            handleCommand('QUERY_MIXER_STATE', {
-                mix_bus: connectedChurch.mixer_bus || null
-            }).then(resp => {
-                if (resp?.status === 'ok' && resp.mixer) {
-                    setMixerState(resp.mixer);
-                }
-            }).catch(() => {});
-        };
-
-        pollMixer(); // initial fetch
-        const interval = setInterval(pollMixer, POLL.MIXER || 5000);
-        return () => clearInterval(interval);
-    }, [connectedChurch?.mixer_ip]);
 
     // Keyboard Shortcuts
     React.useEffect(() => {
@@ -1654,53 +1322,6 @@ function App() {
         };
     }, [isModalOpen, connectedChurch, selectedCamera]);
 
-    // ─── AI Production handlers ─────────────────────────────────────────
-    const handleAiToggleEnabled = async (enabled) => {
-        const resp = await handleCommand('SET_AI_PRODUCTION_ENABLED', {
-            enabled,
-            project_name: connectedChurch?.name || '',
-        });
-        if (resp?.status === 'ok') {
-            if (resp.config) setAiProdConfig(resp.config);
-            if (resp.state) setAiProdState(resp.state);
-            // Mirror the change into the local profile cache so a reconnect picks it up.
-            if (connectedChurch) {
-                const merged = {
-                    ...(connectedChurch.ai_production || {}),
-                    ...(resp.config || {}),
-                };
-                setConnectedChurch(prev => prev ? { ...prev, ai_production: merged } : prev);
-            }
-        }
-    };
-
-    const _saveAiConfig = async (patch) => {
-        const merged = { ...(aiProdConfig || {}), ...patch };
-        const resp = await handleCommand('SET_AI_PRODUCTION_CONFIG', {
-            config: merged,
-            project_name: connectedChurch?.name || '',
-        });
-        if (resp?.status === 'ok' && resp.config) {
-            setAiProdConfig(resp.config);
-            if (connectedChurch) {
-                setConnectedChurch(prev => prev ? { ...prev, ai_production: resp.config } : prev);
-            }
-        }
-    };
-
-    const handleAiSetMode = (mode) => _saveAiConfig({ cut_mode: mode });
-    const handleAiSetHoldTime = (ms) => _saveAiConfig({ hold_time_ms: ms });
-
-    const handleAiOverride = async (durationS) => {
-        const resp = await handleCommand('AI_PRODUCTION_OVERRIDE', { duration_s: durationS });
-        if (resp?.status === 'ok' && resp.state) setAiProdState(resp.state);
-    };
-
-    const handleAiSaveMapping = async (patch) => {
-        await _saveAiConfig(patch);
-        setShowAiMappingModal(false);
-    };
-
     // Start relay bridge and poll for join code — registers this machine
     // with bridge.productionaio.com so remote operators can connect.
     const startRelayBridge = React.useCallback(async (bridgeName, persistentId) => {
@@ -1810,12 +1431,6 @@ function App() {
                 hostnameRef.current || 'ProductionAIO',
                 machineIdRef.current
             );
-
-            // Fetch license/trial status — banner reads from this
-            try {
-                const lic = await ipcRenderer.invoke('license:get-status');
-                if (lic) setLicenseStatus(lic);
-            } catch (e) { /* best effort */ }
 
             // Check for first-launch setup
             try {
@@ -1938,9 +1553,6 @@ function App() {
                     atem_ip: meta.atem_ip || null,
                     atem_id: meta.atem_id || 'atem1',
                     cameras: meta.cameras || [],
-                    decklink: meta.decklink || null,
-                    mixer_ip: meta.mixer_ip || null,
-                    mixer_bus: meta.mixer_bus || null,
                     _remote: true,
                     _relay: true,
                     _bridgeId: result.bridgeId,
@@ -2051,7 +1663,6 @@ function App() {
                     atem_ip: config.atem_ip || null,
                     atem_id: config.atem_id || 'atem1',
                     cameras: config.cameras || [],
-                    decklink: config.decklink || null,
                 };
                 setConnectedChurch(updatedChurch);
 
@@ -2107,19 +1718,8 @@ function App() {
         return () => clearInterval(interval);
     }, [currentView, connectionMode]);
 
-    const handleLicenseActivated = async () => {
-        try {
-            const lic = await ipcRenderer.invoke('license:get-status');
-            if (lic) setLicenseStatus(lic);
-            toast.success('License activated', 'Thanks for purchasing Production AIO.');
-        } catch (e) { /* best effort */ }
-    };
-
     return (
         <div className="app">
-            {/* Trial Banner — only shows during the 30-day trial */}
-            <TrialBanner status={licenseStatus} onActivated={handleLicenseActivated} />
-
             {/* Update Available Banner */}
             {updateAvailable && (
                 <div className="update-banner">
@@ -2237,10 +1837,6 @@ function App() {
                     deviceStatus={deviceStatus}
                     devicePings={devicePings}
                     bridgeStatus={bridgeStatus}
-                    mixerConnected={mixerConnected}
-                    go2rtcRunning={go2rtcRunning}
-                    hasMixer={!!connectedChurch?.mixer_ip}
-                    hasGo2rtc={!!(connectedChurch?.decklink?.enabled || (connectedChurch?.cameras || []).length > 0)}
                     connectedOperators={connectedOperators}
                     isRelay={!!connectedChurch?._relay}
                     joinCode={bridgeStatus?.relay?.join_code}
@@ -2259,30 +1855,9 @@ function App() {
                     onStoreScene={connectedChurch && !connectedChurch._relay ? handleStoreScene : null}
                     onRecallScene={connectedChurch ? handleRecallScene : null}
                     onSceneNamesChange={connectedChurch && !connectedChurch._relay ? handleSceneNamesChange : null}
-                    onOpenAiMapping={
-                        connectedChurch && !connectedChurch._relay && connectedChurch?.mixer_ip && cameras.length > 0
-                            ? () => setShowAiMappingModal(true)
-                            : null
-                    }
-                    aiEnabled={!!aiProdConfig?.enabled}
-                    aiMode={aiProdConfig?.cut_mode || 'auto'}
-                    aiHoldTime={aiProdConfig?.hold_time_ms ?? 2000}
-                    onAiToggleEnabled={connectedChurch && !connectedChurch._relay ? handleAiToggleEnabled : undefined}
-                    onAiSetMode={connectedChurch && !connectedChurch._relay ? handleAiSetMode : undefined}
-                    onAiSetHoldTime={connectedChurch && !connectedChurch._relay ? handleAiSetHoldTime : undefined}
-                    streamOutputs={connectedChurch && !connectedChurch._relay ? streamOutputs : undefined}
-                    captureDevices={connectedChurch && !connectedChurch._relay ? captureDevices : []}
-                    onStreamStart={connectedChurch && !connectedChurch._relay ? (id, config) =>
-                        handleCommand('START_STREAM', { stream_id: id, ...config })
-                            .then(r => { if (r?.status === 'ok') handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; })
-                        : undefined}
-                    onStreamStop={connectedChurch && !connectedChurch._relay ? (id) =>
-                        handleCommand('STOP_STREAM', { stream_id: id })
-                            .then(r => { handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; })
-                        : undefined}
                 >
                     {/* ─── Remote Project Picker (operator, no project loaded) ─── */}
-                    {connectedChurch?._relay && !connectedChurch.atem_ip && cameras.length === 0 && !connectedChurch.mixer_ip && !showWizard ? (
+                    {connectedChurch?._relay && !connectedChurch.atem_ip && cameras.length === 0 && !showWizard ? (
                         <div className="remote-project-picker" style={{ flex: 1, overflow: 'auto', padding: '24px' }}>
                             <div className="remote-picker-header">
                                 <h3>Select a project on "{connectedChurch.name}"</h3>
@@ -2304,7 +1879,6 @@ function App() {
                                                             atem_ip: p.atem_ip || '',
                                                             atem_id: p.atem_id || 'atem1',
                                                             cameras: p.cameras || [],
-                                                            mixer_ip: p.mixer_ip || '',
                                                         }));
                                                         const validCams = (p.cameras || []).filter(c => c.ip && c.ip.trim() !== '');
                                                         setCameras(validCams);
@@ -2313,7 +1887,6 @@ function App() {
                                                             atem: p.atem_ip ? { [p.atem_id || 'atem1']: { status: 'disconnected' } } : {},
                                                             cameras: validCams.reduce((acc, cam) => { acc[cam.id] = { status: 'disconnected' }; return acc; }, {}),
                                                         });
-                                                        if (resp.mixer) setMixerState(resp.mixer);
                                                         setStatus(`Remote: ${p.name}`);
                                                         toast.success('Connected', `"${p.name}" is now active`);
                                                     }
@@ -2325,7 +1898,6 @@ function App() {
                                                 {[
                                                     p.atem_ip && 'ATEM',
                                                     (p.cameras || []).length > 0 && `${p.cameras.length} PTZ`,
-                                                    p.mixer_ip && 'Mixer',
                                                 ].filter(Boolean).join(' \u2022 ') || 'No devices'}
                                             </span>
                                         </button>
@@ -2461,16 +2033,6 @@ function App() {
                 connectedOperators={connectedOperators}
                 hostname={hostname}
                 relayLatency={relayLatency}
-                ioSection={connectedChurch && currentView === VIEW.CONTROL ? {
-                    mixerState,
-                    streamOutputs,
-                    captureDevices,
-                    onMixerSetSource: (channel, source) => handleCommand('MIXER_SET_SOURCE', { channel, source }),
-                    onStreamStart: (id, config) => handleCommand('START_STREAM', { stream_id: id, ...config })
-                        .then(r => { if (r?.status === 'ok') handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; }),
-                    onStreamStop: (id) => handleCommand('STOP_STREAM', { stream_id: id })
-                        .then(r => { handleCommand('STREAM_STATUS').then(s => s?.streams && setStreamOutputs(s.streams)); return r; }),
-                } : null}
                 onCheckUpdates={() => {
                     manualUpdateCheck.current = true;
                     toast.info('Checking...', 'Looking for updates');
@@ -2499,7 +2061,6 @@ function App() {
                 onClose={() => setShowGlobalSettings(false)}
                 connectedChurch={connectedChurch}
                 bridgeStatus={bridgeStatus}
-                licenseStatus={licenseStatus}
                 appVersion={(() => { try { return require('../package.json').version; } catch (e) { return ''; } })()}
                 onCheckUpdates={() => {
                     manualUpdateCheck.current = true;
@@ -2533,7 +2094,6 @@ function App() {
                     currentTransitionStyle={gamepadTransStyle}
                     cameras={cameras}
                     selectedCamera={selectedCamera}
-                    mixerChannelCount={mixerState?.channels ? Object.keys(mixerState.channels).length : 0}
                     onCut={() => {
                         if (!connectedChurch?.atem_ip) return;
                         handleATEMCommand(connectedChurch.atem_id || 'atem1', {
@@ -2583,25 +2143,6 @@ function App() {
                         const nextIdx = (currentIdx + 1) % cameras.length;
                         setSelectedCamera(cameras[nextIdx].id);
                     }}
-                    onMixerFader={(channelIdx, delta) => {
-                        if (!mixerState?.channels) return;
-                        const keys = Object.keys(mixerState.channels).sort((a, b) => a - b);
-                        const key = keys[channelIdx];
-                        if (key == null) return;
-                        const ch = mixerState.channels[key];
-                        if (!ch) return;
-                        const newVal = Math.max(0, Math.min(1, (ch.fader || 0) + delta));
-                        handleMixerCommand({ command: 'fader', target: 'ch', index: parseInt(key), value: newVal });
-                    }}
-                    onMixerMute={(channelIdx) => {
-                        if (!mixerState?.channels) return;
-                        const keys = Object.keys(mixerState.channels).sort((a, b) => a - b);
-                        const key = keys[channelIdx];
-                        if (key == null) return;
-                        const ch = mixerState.channels[key];
-                        if (!ch) return;
-                        handleMixerCommand({ command: 'mute', target: 'ch', index: parseInt(key), muted: !ch.mute });
-                    }}
                     onRecallScene={() => {
                         if (storedSceneIds.length > 0) {
                             handleRecallScene(storedSceneIds[0]);
@@ -2620,22 +2161,6 @@ function App() {
             )}
 
 
-            {showAiMappingModal && (
-                <MicCameraMappingModal
-                    config={aiProdConfig}
-                    cameras={cameras}
-                    channelNames={
-                        mixerState?.channels
-                            ? Object.fromEntries(
-                                Object.entries(mixerState.channels).map(([k, v]) => [k, v?.name])
-                            )
-                            : (connectedChurch?.channel_names || {})
-                    }
-                    atemInputCount={connectedChurch?.atem_inputs || 8}
-                    onSave={handleAiSaveMapping}
-                    onClose={() => setShowAiMappingModal(false)}
-                />
-            )}
         </div>
     );
 }
