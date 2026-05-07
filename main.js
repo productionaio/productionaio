@@ -112,18 +112,24 @@ function killZombiePython() {
                 execSync('taskkill /IM paio-backend.exe /F 2>nul', { timeout: 5000 });
             } catch (e) { /* none running */ }
         } else {
-            // macOS/Linux: use lsof
-            const output = execSync('lsof -ti:5555 2>/dev/null || true').toString().trim();
-            if (output) {
-                output.split('\n').forEach(pid => {
-                    try {
-                        safeLog(`🧹 Killing zombie process ${pid} on port 5555`);
-                        process.kill(parseInt(pid), 'SIGTERM');
-                    } catch (e) { /* already dead */ }
-                });
-                // Give it a moment to release the port
-                execSync('sleep 0.5');
-            }
+            // macOS/Linux: kill zombie Python on 5555/5557 and orphaned go2rtc on 1984
+            const portsToClean = [5555, 5557, 1984];
+            let anyKilled = false;
+            portsToClean.forEach(port => {
+                try {
+                    const pids = execSync(`lsof -ti:${port} 2>/dev/null || true`).toString().trim();
+                    if (pids) {
+                        pids.split('\n').forEach(pid => {
+                            try {
+                                safeLog(`🧹 Killing zombie process ${pid} on port ${port}`);
+                                process.kill(parseInt(pid), 'SIGTERM');
+                                anyKilled = true;
+                            } catch (e) { /* already dead */ }
+                        });
+                    }
+                } catch (e) {}
+            });
+            if (anyKilled) execSync('sleep 0.5');
         }
     } catch (e) {
         // Best effort — not fatal
@@ -1655,6 +1661,15 @@ app.on('will-quit', () => {
                     try { pythonProcess.kill('SIGKILL'); } catch (e) {}
                 }, 1000);
             }
+        } catch (e) {}
+    }
+
+    // Kill any orphaned go2rtc on port 1984 (may survive a crash)
+    if (process.platform !== 'win32') {
+        try {
+            const { execSync } = require('child_process');
+            const pids = execSync('lsof -ti:1984 2>/dev/null || true').toString().trim();
+            if (pids) pids.split('\n').forEach(pid => { try { process.kill(parseInt(pid), 'SIGTERM'); } catch (e) {} });
         } catch (e) {}
     }
 });
