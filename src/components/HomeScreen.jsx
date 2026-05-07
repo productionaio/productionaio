@@ -186,7 +186,9 @@ function HomeScreen({
             </div>
             <div className="v1-toolbar">
                 <div className="v1-brand-row">
-                    <img src="assets/brand/logo-mark.svg" alt="" className="v1-brand-mark" width="18" height="18" />
+                    <div className="v1-brand-mark">
+                        <span /><span /><span /><span />
+                    </div>
                     <span className="v1-brand-name">PRODUCTION AIO</span>
                 </div>
             </div>

@@ -4,13 +4,13 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Geist:wght@300;400;500;600;700&display=swap');
 
 :root {
-    --desk:        #0a0c0f;
-    --card:        #0f1216;
-    --card-2:      #161a20;
-    --card-3:      #1d2128;
-    --line:        #232830;
-    --line-strong: #2e343d;
-    --fg:          #e6e8eb;
+    --desk:        #0b0d10;
+    --card:        #14171c;
+    --card-2:      #1a1e24;
+    --card-3:      #20252c;
+    --line:        #262b33;
+    --line-strong: #323843;
+    --fg:          #e8eaed;
     --fg-muted:    #8a929c;
     --fg-dim:      #5b626c;
     --program:     #c0392b;
@@ -111,9 +111,9 @@
 .v1-workspace {
     flex: 1;
     background:
-        radial-gradient(circle at 1px 1px, rgba(255,255,255,0.018) 1px, transparent 1px),
-        #0a0c0f;
-    background-size: 24px 24px;
+        radial-gradient(circle at 1px 1px, rgba(255,255,255,0.025) 1px, transparent 1px),
+        #07090c;
+    background-size: 22px 22px;
     padding: 16px;
     display: grid;
     grid-template-columns: 320px minmax(0, 1fr) 400px;
@@ -130,14 +130,9 @@
     border-radius: 6px;
     display: flex; flex-direction: column;
     overflow: hidden;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.02);
+    box-shadow: 0 2px 0 rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.02);
     min-height: 0;
 }
-/* Offline cards: dim the body so it's visually obvious the device isn't
- * reachable. The header (title + dot + subtitle) stays full-strength so the
- * "OFFLINE" status remains legible. */
-.v1-card.offline > *:not(.v1-card-head) { opacity: 0.45; }
-.v1-card.offline { border-color: rgba(181,61,61,0.35); }
 .v1-card-head {
     display: flex; align-items: center; justify-content: space-between;
     height: 32px; padding: 0 12px;

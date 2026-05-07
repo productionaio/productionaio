@@ -70,7 +70,7 @@ function App() {
     const [presetLabels, setPresetLabels] = React.useState({}); // { presetId: "Label" }
     const [lastRecalledPreset, setLastRecalledPreset] = React.useState({}); // { cameraId: presetId }
     const [ptzSpeed, setPtzSpeed] = React.useState(1.0);
-    const [zoomSpeed, setZoomSpeed] = React.useState(7); // VISCA zoom speed 1-7 (max)
+    const [zoomSpeed, setZoomSpeed] = React.useState(4); // VISCA zoom speed 1-7
     const [sceneNames, setSceneNames] = React.useState({}); // { sceneId: "Name" }
     const [storedSceneIds, setStoredSceneIds] = React.useState([]); // IDs of scenes that have data
     const [deviceStatus, setDeviceStatus] = React.useState({
@@ -107,7 +107,6 @@ function App() {
     // pressed mid-recording reach the current handler with current state.
     const ptzMoveRef = React.useRef();
     const ptzStopRef = React.useRef();
-    const ptzSpeedRef = React.useRef(1.0);
 
     // View state machine
     const [currentView, setCurrentView] = React.useState(VIEW.LOADING);
@@ -181,7 +180,7 @@ function App() {
         setSourceLabels(churchData.source_labels || {});
         setPresetLabels(churchData.preset_labels || {});
         setPtzSpeed(churchData.ptz_speed || 1.0);
-        setZoomSpeed(churchData.zoom_speed || 7);
+        setZoomSpeed(churchData.zoom_speed || 4);
         setSceneNames(churchData.scene_names || {});
         setAnimationPresets(churchData.animation_presets || {});
 
@@ -191,29 +190,14 @@ function App() {
             toast.info('Demo Mode', 'Virtual soundcheck active — all hardware simulated');
         }
 
-        // Seed device status conservatively. Demo mode is fully simulated so it
-        // reports 'connected'. Otherwise, trust the connect response's device
-        // states if present (relay bridge path); fall back to 'disconnected'
-        // until the backend health-check pushes the real status — the cards
-        // must never optimistically claim 'connected' before the backend has
-        // reached the hardware.
+        // Seed device status from connection response
         const isSim = churchData._demo;
-        const respCams = (response && response.cameras) || {};
-        const seedAtemStatus = isSim
-            ? 'connected'
-            : (response && 'atem_connected' in response)
-                ? (response.atem_connected ? 'connected' : 'disconnected')
-                : 'disconnected';
         setDeviceStatus({
             atem: churchData.atem_ip ? {
-                [churchData.atem_id || 'atem1']: { status: seedAtemStatus, sim: isSim }
+                [churchData.atem_id || 'atem1']: { status: 'connected', sim: isSim }
             } : {},
             cameras: validCameras.reduce((acc, cam) => {
-                const respStatus = respCams[cam.id]?.status;
-                acc[cam.id] = {
-                    status: isSim ? 'connected' : (respStatus || 'disconnected'),
-                    sim: isSim,
-                };
+                acc[cam.id] = { status: 'connected', sim: isSim };
                 return acc;
             }, {}),
         });
@@ -785,7 +769,6 @@ function App() {
     // Keep handler refs current so the keydown listener always calls the latest version.
     ptzMoveRef.current = handlePTZMoveWithRecording;
     ptzStopRef.current = handlePTZStopWithRecording;
-    ptzSpeedRef.current = ptzSpeed;
 
     const handleStoreScene = async (sceneId) => {
         setSceneLoading({ type: 'store', id: sceneId });
@@ -1505,35 +1488,6 @@ function App() {
 
     // Keyboard Shortcuts
     React.useEffect(() => {
-        // Compute combined VISCA pan/tilt move from the currently-held arrow keys.
-        // Returns null if no arrows are held. Up/down are inverted so that ArrowUp
-        // moves the view up (VISCA tilt down on the body). Pan/tilt magnitude is
-        // derived from the user's configured ptzSpeed (same multiplier the
-        // on-screen joystick applies at full deflection) so keyboard moves match
-        // the speed slider instead of the old hard-coded "5".
-        const computePtzMoveFromHeldKeys = () => {
-            const keys = ptzKeysHeld.current;
-            let panDir = null, tiltDir = null;
-            if (keys.has('ArrowLeft')) panDir = 'left';
-            else if (keys.has('ArrowRight')) panDir = 'right';
-            if (keys.has('ArrowUp')) tiltDir = 'down';
-            else if (keys.has('ArrowDown')) tiltDir = 'up';
-            const scale = ptzSpeedRef.current || 1.0;
-            const v = Math.max(1, Math.min(24, Math.floor(24 * scale)));
-            if (panDir && tiltDir) {
-                return {
-                    direction: 'pantilt',
-                    pan_direction: panDir,
-                    tilt_direction: tiltDir,
-                    pan_speed: v,
-                    tilt_speed: v,
-                };
-            }
-            if (panDir) return { direction: panDir, pan_speed: v };
-            if (tiltDir) return { direction: tiltDir, tilt_speed: v };
-            return null;
-        };
-
         const handleKeyDown = (e) => {
             // Cmd/Ctrl+, : Open Global Settings
             if ((e.metaKey || e.ctrlKey) && e.key === ',') {
@@ -1615,14 +1569,20 @@ function App() {
             // Note: up/down are swapped — VISCA 'up' tilts the camera body up,
             // which moves the image DOWN. ArrowUp should move the view up = VISCA down.
             if (connectedChurch && selectedCamera && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-                const isArrow = e.key === 'ArrowLeft' || e.key === 'ArrowRight'
-                    || e.key === 'ArrowUp' || e.key === 'ArrowDown';
-                if (isArrow) {
+                const arrowMap = {
+                    'ArrowLeft': 'left',
+                    'ArrowRight': 'right',
+                    'ArrowUp': 'down',     // Inverted: ArrowUp → tilt down (view goes up)
+                    'ArrowDown': 'up',     // Inverted: ArrowDown → tilt up (view goes down)
+                };
+                const direction = arrowMap[e.key];
+
+                if (direction) {
                     e.preventDefault();
+                    // Track held key — only send move if this is a new press
                     if (!ptzKeysHeld.current.has(e.key)) {
                         ptzKeysHeld.current.add(e.key);
-                        const move = computePtzMoveFromHeldKeys();
-                        if (move) ptzMoveRef.current?.(selectedCamera, move);
+                        ptzMoveRef.current?.(selectedCamera, { direction, speed: 5 });
                     }
                 }
             }
@@ -1631,15 +1591,9 @@ function App() {
         const handleKeyUp = (e) => {
             if (ptzKeysHeld.current.has(e.key)) {
                 ptzKeysHeld.current.delete(e.key);
-                if (!selectedCamera) return;
-                if (ptzKeysHeld.current.size === 0) {
+                // Only send stop if no other arrow keys are held
+                if (ptzKeysHeld.current.size === 0 && selectedCamera) {
                     ptzStopRef.current?.(selectedCamera);
-                } else {
-                    // Other arrows still held — recompute and send updated move so
-                    // releasing one direction in a diagonal smoothly drops to the
-                    // remaining axis instead of stopping.
-                    const move = computePtzMoveFromHeldKeys();
-                    if (move) ptzMoveRef.current?.(selectedCamera, move);
                 }
             }
         };
@@ -2012,12 +1966,10 @@ function App() {
                 setCameras(validCameras);
                 if (validCameras.length > 0) setSelectedCamera(validCameras[0].id);
 
-                // Seed device status as 'disconnected'. The bridge will push
-                // the real status via the device-status channel once the relay
-                // session is up — until then, cards must show offline.
+                // Seed device status from metadata
                 setDeviceStatus({
-                    atem: virtualChurch.atem_ip ? { [virtualChurch.atem_id]: { status: 'disconnected' } } : {},
-                    cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'disconnected' }; return acc; }, {}),
+                    atem: virtualChurch.atem_ip ? { [virtualChurch.atem_id]: { status: 'connected' } } : {},
+                    cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'connected' }; return acc; }, {}),
                 });
 
                 setCurrentView(VIEW.CONTROL);
@@ -2062,8 +2014,8 @@ function App() {
                 if (validCameras.length > 0) setSelectedCamera(validCameras[0].id);
 
                 setDeviceStatus({
-                    atem: updatedChurch.atem_ip ? { [updatedChurch.atem_id]: { status: 'disconnected' } } : {},
-                    cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'disconnected' }; return acc; }, {}),
+                    atem: updatedChurch.atem_ip ? { [updatedChurch.atem_id]: { status: 'connected' } } : {},
+                    cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'connected' }; return acc; }, {}),
                 });
 
                 setIsModalOpen(false);
@@ -2199,7 +2151,7 @@ function App() {
             {currentView === VIEW.LOADING && (
                 <div className="loading-screen">
                     <div className="loading-logo">
-                        <img src="assets/brand/logo-mark.svg" alt="" className="brand-mark" width="64" height="64" />
+                        <span className="brand-mark"><span/><span/><span/><span/></span>
                     </div>
                     <h2>Production AIO</h2>
                     <div className="loading-progress-container">
@@ -2239,6 +2191,8 @@ function App() {
                     bridgeStatus={bridgeStatus}
                     mixerConnected={mixerConnected}
                     go2rtcRunning={go2rtcRunning}
+                    cameras={cameras}
+                    atemConnected={!!atemState}
                     hasMixer={!!connectedChurch?.mixer_ip}
                     hasGo2rtc={!!(connectedChurch?.decklink?.enabled || (connectedChurch?.cameras || []).length > 0)}
                     connectedOperators={connectedOperators}
@@ -2310,8 +2264,8 @@ function App() {
                                                         setCameras(validCams);
                                                         if (validCams.length > 0) setSelectedCamera(validCams[0].id);
                                                         setDeviceStatus({
-                                                            atem: p.atem_ip ? { [p.atem_id || 'atem1']: { status: 'disconnected' } } : {},
-                                                            cameras: validCams.reduce((acc, cam) => { acc[cam.id] = { status: 'disconnected' }; return acc; }, {}),
+                                                            atem: p.atem_ip ? { [p.atem_id || 'atem1']: { status: 'connected' } } : {},
+                                                            cameras: validCams.reduce((acc, cam) => { acc[cam.id] = { status: 'connected' }; return acc; }, {}),
                                                         });
                                                         if (resp.mixer) setMixerState(resp.mixer);
                                                         setStatus(`Remote: ${p.name}`);
@@ -2413,7 +2367,6 @@ function App() {
                                     atemState={atemState}
                                     sourceLabels={sourceLabels}
                                     atemConnected={!!atemState && Object.values(deviceStatus.atem || {}).some(v => v.status === 'connected')}
-                                    inputCount={atemState?.input_count || connectedChurch?.atem_inputs}
                                     onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
                                 />
                             ) : (
@@ -2547,7 +2500,7 @@ function App() {
             {currentView === VIEW.CONTROL && connectedChurch && (
                 <GamepadController
                     enabled={!isModalOpen && !isWorkspaceSettingsOpen && !showGlobalSettings}
-                    atemInputCount={connectedChurch?.atem_ip ? (atemState?.input_count || connectedChurch?.atem_inputs || 8) : 0}
+                    atemInputCount={connectedChurch?.atem_ip ? 8 : 0}
                     currentPreview={atemState?.mes?.['0']?.preview}
                     currentME={gamepadME}
                     maxME={1}
@@ -2593,7 +2546,7 @@ function App() {
                         if (zoomDir === 'zoom_stop') {
                             handlePTZMoveWithRecording(selectedCamera, { direction: 'stop' });
                         } else {
-                            handlePTZMoveWithRecording(selectedCamera, { direction: zoomDir, speed: zoomSpeed });
+                            handlePTZMoveWithRecording(selectedCamera, { direction: zoomDir, speed: 4 });
                         }
                     }}
                     onPTZHome={() => {

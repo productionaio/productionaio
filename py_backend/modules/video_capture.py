@@ -426,10 +426,6 @@ def _fmt_framerate(framerate) -> str:
         return "30"
 
 
-_V4L2_DEVICE_RE = re.compile(r'^/dev/video[0-9]+$')
-_GENERIC_DEVICE_RE = re.compile(r'^[A-Za-z0-9 _\-().]+$')
-
-
 def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> str:
     """Build the ffmpeg exec source command for go2rtc.
 
@@ -438,10 +434,6 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> st
     Uses the absolute path to ffmpeg (not a bare 'ffmpeg') because go2rtc
     spawns this command as a child process and inherits the packaged-app
     PATH (which on macOS excludes Homebrew dirs).
-
-    Raises ValueError if the device name contains characters that would
-    permit shell injection (the device string is interpolated into an
-    'exec:' command line that go2rtc passes to a shell).
     """
     fr = _fmt_framerate(framerate) if framerate else None
     fr_flag = f"-framerate {fr} " if fr else ""
@@ -451,8 +443,6 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> st
         # Native Decklink demuxer (requires ffmpeg --enable-decklink).
         # The device name IS the full listed name, no @index suffix.
         # Each SDI input on a Duo/Duo2 is its own listed device.
-        if not isinstance(device, str) or not _GENERIC_DEVICE_RE.match(device):
-            raise ValueError(f"Invalid decklink device name: {device!r}")
         fr_decklink = f"-r {fr} " if fr else ""
         return (
             f"exec:{ffmpeg_bin} -f decklink -raw_format uyvy422 {fr_decklink}"
@@ -465,9 +455,7 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> st
     elif backend == 'v4l2':
         # V4L2: device path like /dev/video0
         # For multi-input cards, each input is a separate /dev/videoN
-        dev_path = device if isinstance(device, str) and device.startswith('/dev/') else f"/dev/video{int(index)}"
-        if not _V4L2_DEVICE_RE.match(dev_path):
-            raise ValueError(f"Invalid v4l2 device path: {dev_path!r}")
+        dev_path = device if device.startswith('/dev/') else f"/dev/video{index}"
         return (
             f"exec:{ffmpeg_bin} -f v4l2 -input_format mjpeg -video_size 1920x1080 "
             f"{fr_flag}-i \"{dev_path}\" "
@@ -479,8 +467,6 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> st
     elif backend == 'dshow':
         # DirectShow (Windows). Blackmagic DirectShow filter needs rtbufsize and
         # uyvy422. Generic webcams (Logitech, etc.) want yuyv422/mjpeg — detect.
-        if not isinstance(device, str) or not _GENERIC_DEVICE_RE.match(device):
-            raise ValueError(f"Invalid dshow device name: {device!r}")
         is_decklink = 'decklink' in device.lower() or 'blackmagic' in device.lower()
         if is_decklink:
             return (
@@ -505,16 +491,11 @@ def _build_ffmpeg_cmd(backend: str, device: str, index: int, framerate=30) -> st
         # otherwise ffmpeg errors out. Default is 29.97 (NTSC broadcast standard).
         # uyvy422 is the standard pixel format Blackmagic's AVFoundation driver
         # exposes for SDI capture. VideoToolbox HW encoder for low-latency encoding.
-        # 'index' is interpolated into the command — coerce to int to defeat injection.
-        try:
-            avf_index = int(index)
-        except (TypeError, ValueError):
-            raise ValueError(f"Invalid avfoundation device index: {index!r}")
-        is_decklink_like = _is_decklink_avf_index(avf_index)
+        is_decklink_like = _is_decklink_avf_index(index)
         pix_fmt_flag = "-pixel_format uyvy422 " if is_decklink_like else ""
         return (
             f"exec:{ffmpeg_bin} -f avfoundation "
-            f"{pix_fmt_flag}{fr_flag}-i \"{avf_index}:none\" "
+            f"{pix_fmt_flag}{fr_flag}-i \"{index}:none\" "
             f"-c:v h264_videotoolbox -realtime true "
             f"-b:v 4M -maxrate 4M -bufsize 2M "
             f"-an -f mpegts -"

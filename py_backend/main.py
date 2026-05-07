@@ -1,6 +1,5 @@
 import sys
 import io
-import ipaddress
 import json
 import os
 import time
@@ -192,40 +191,8 @@ def _is_valid_ip(ip):
     """Return True if ip is a real address worth connecting to."""
     if not ip or not isinstance(ip, str):
         return False
-    try:
-        addr = ipaddress.ip_address(ip.strip())
-        return not addr.is_unspecified
-    except ValueError:
-        return False
-
-
-def _is_safe_project_path(path):
-    """Return True if path resolves under a user-writable directory.
-
-    EXPORT_PROJECT/IMPORT_PROJECT paths come from Electron's native file
-    dialog, but we still validate to defeat any relay-sourced traversal
-    attempts (e.g. ../../etc/passwd) that bypass the Electron UI.
-    """
-    if not path or not isinstance(path, str):
-        return False
-    safe_dirs = [
-        os.path.expanduser('~/Documents'),
-        os.path.expanduser('~/Desktop'),
-        os.path.expanduser('~/Downloads'),
-        os.path.dirname(CONFIG_PATH),
-    ]
-    try:
-        real = os.path.realpath(path)
-    except Exception:
-        return False
-    for d in safe_dirs:
-        try:
-            real_dir = os.path.realpath(d)
-        except Exception:
-            continue
-        if real == real_dir or real.startswith(real_dir + os.sep):
-            return True
-    return False
+    ip = ip.strip()
+    return ip != '' and ip != '0.0.0.0' and ip != '0' and ip.upper() != 'NONE'
 
 
 def dispatch_command(cmd_type, data):
@@ -624,8 +591,6 @@ def dispatch_command(cmd_type, data):
     elif cmd_type == 'EXPORT_PROJECT':
         profile_name = data.get('name', '')
         export_path = data.get('path', '')
-        if not _is_safe_project_path(export_path):
-            return {"status": "error", "message": "Export path must be under Documents, Desktop, Downloads, or app data dir"}
         try:
             config = _read_config()
             churches = config.get('churches', [])
@@ -646,8 +611,6 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'IMPORT_PROJECT':
         import_path = data.get('path', '')
-        if not _is_safe_project_path(import_path):
-            return {"status": "error", "message": "Import path must be under Documents, Desktop, Downloads, or app data dir"}
         try:
             with open(import_path, 'r') as f:
                 import_data = json.load(f)

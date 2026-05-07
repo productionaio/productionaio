@@ -40,9 +40,9 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
             panDir = x > 0 ? 'right' : 'left';
             panSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(x) * 24 * speedScale)));
         }
-        if (Math.abs(y) > threshold) {
-            // VISCA convention: joystick up sends 'down' so the camera physically tilts up.
-            tiltDir = y > 0 ? 'up' : 'down';
+        if (Math.abs(-y) > threshold) {
+            // Screen y grows downward; flip so up = +
+            tiltDir = -y > 0 ? 'up' : 'down';
             tiltSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(y) * 24 * speedScale)));
         }
 
@@ -172,12 +172,8 @@ function V1PTZCard({
 
     const cam = cameras.find(c => c.id === selectedCamera) || cameras[0];
     const camStatus = cam ? deviceStatus.cameras?.[cam.id]?.status : null;
-    const camConnected = camStatus === 'connected';
-    const camDotClass = camConnected ? '' : (camStatus === 'reconnecting' || camStatus === 'connecting') ? 'warn' : 'lost';
+    const camDotClass = camStatus === 'connected' ? '' : (camStatus === 'reconnecting' || camStatus === 'connecting') ? 'warn' : 'lost';
     const camIp = cam?.ip || '';
-    const camStatusLabel = camConnected
-        ? camIp
-        : camStatus === 'reconnecting' || camStatus === 'connecting' ? 'CONNECTING' : 'OFFLINE';
 
     const selectAfMode = (mode) => {
         if (!cam) return;
@@ -214,14 +210,14 @@ function V1PTZCard({
     const lastRecalled = cam ? lastRecalledPreset[cam.id] : null;
 
     return (
-        <div className={`v1-card ptz-card${camConnected ? '' : ' offline'}`}>
+        <div className="v1-card ptz-card">
             <div className="v1-card-head">
                 <div className="v1-card-title">
                     <span className={`v1-conn-dot${camDotClass ? ' ' + camDotClass : ''}`} />
                     <span>PTZ</span>
                     {cam && (
                         <span className="v1-label-dim" style={{ marginLeft: 6 }}>
-                            {cam.id.toUpperCase()}{camStatusLabel ? ` · ${camStatusLabel}` : ''}
+                            {cam.id.toUpperCase()}{camIp ? ` · ${camIp}` : ''}
                         </span>
                     )}
                 </div>
@@ -255,30 +251,6 @@ function V1PTZCard({
                 onStop={() => cam && onPTZStop(cam.id)}
                 speedMultiplier={ptzSpeed}
             />
-
-            <div className="ptz-zoom-controls" style={{ justifyContent: 'center', marginTop: 4, marginBottom: 4 }}>
-                <span className="ptz-zoom-label">Zoom</span>
-                <button
-                    type="button"
-                    className="ptz-zoom-btn"
-                    title="Zoom out (wide)"
-                    onMouseDown={() => cam && onPTZMove(cam.id, { direction: 'zoom_out', speed: zoomSpeed })}
-                    onMouseUp={() => cam && onPTZStop(cam.id)}
-                    onMouseLeave={(e) => { if (e.buttons) cam && onPTZStop(cam.id); }}
-                    onTouchStart={(e) => { e.preventDefault(); cam && onPTZMove(cam.id, { direction: 'zoom_out', speed: zoomSpeed }); }}
-                    onTouchEnd={(e) => { e.preventDefault(); cam && onPTZStop(cam.id); }}
-                >−</button>
-                <button
-                    type="button"
-                    className="ptz-zoom-btn"
-                    title="Zoom in (tele)"
-                    onMouseDown={() => cam && onPTZMove(cam.id, { direction: 'zoom_in', speed: zoomSpeed })}
-                    onMouseUp={() => cam && onPTZStop(cam.id)}
-                    onMouseLeave={(e) => { if (e.buttons) cam && onPTZStop(cam.id); }}
-                    onTouchStart={(e) => { e.preventDefault(); cam && onPTZMove(cam.id, { direction: 'zoom_in', speed: zoomSpeed }); }}
-                    onTouchEnd={(e) => { e.preventDefault(); cam && onPTZStop(cam.id); }}
-                >+</button>
-            </div>
 
             <div className="slider-row">
                 <div className="slider-head">
@@ -374,15 +346,8 @@ function V1PTZCard({
                                 <div
                                     key={n}
                                     className={`preset-anim-row${isActive ? ' active' : ''}${isFlashing ? ' recording' : ''}${!label ? ' empty' : ''}`}
-                                    onClick={() => {
-                                        if (!cam) return;
-                                        // A still preset must override any animation in flight —
-                                        // otherwise the loop's next keyframe immediately drives the
-                                        // camera off the preset position the user just selected.
-                                        if (playState && onAnimStopPlayback) onAnimStopPlayback(cam.id);
-                                        onPTZRecallPreset(cam.id, n);
-                                    }}
-                                    title={label ? `${label} — click recall · double-click name to rename` : `Empty — click ⏺ to store`}
+                                    onClick={() => { if (!cam) return; onPTZRecallPreset(cam.id, n); }}
+                                    title={label ? `${label} — click recall · click name to rename` : `Empty — click ⏺ to store`}
                                 >
                                     <span className={`preset-anim-dot${isActive ? ' active' : ''}`} />
                                     <span className="preset-anim-n">{n}</span>
@@ -409,8 +374,8 @@ function V1PTZCard({
                                     ) : (
                                         <span
                                             className="preset-anim-name"
-                                            onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ type: 'still', slot: n, value: label || '' }); }}
-                                            title="Double-click to rename"
+                                            onClick={(e) => { e.stopPropagation(); setRenaming({ type: 'still', slot: n, value: label || '' }); }}
+                                            title="Click to rename"
                                         >{label || `P${n}`}</span>
                                     )}
                                     <button
@@ -454,7 +419,7 @@ function V1PTZCard({
                                         else if (!playState) onAnimStartRecording(slot, cam.id);
                                     }}
                                     title={preset
-                                        ? `Click play · right-click re-record · double-click name to rename`
+                                        ? `Click play · right-click re-record · click name to rename`
                                         : 'Right-click to record'}
                                 >
                                     <span className={`preset-anim-dot${isPlay ? ' active' : ''}`} />
@@ -502,8 +467,8 @@ function V1PTZCard({
                                     ) : (
                                         <span
                                             className="preset-anim-name"
-                                            onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ type: 'anim', slot, value: preset?.label || '' }); }}
-                                            title="Double-click to rename"
+                                            onClick={(e) => { e.stopPropagation(); setRenaming({ type: 'anim', slot, value: preset?.label || '' }); }}
+                                            title="Click to rename"
                                         >{name}</span>
                                     )}
                                     <button
@@ -531,7 +496,7 @@ function V1PTZCard({
 // ────────────────────────────────────────────────────────────────────────────
 // V1ATEMCard
 // ────────────────────────────────────────────────────────────────────────────
-function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected, inputCount }) {
+function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemConnected }) {
     const me = atemState?.mes?.['0'] || {};
     const program = me.program;
     const preview = me.preview;
@@ -541,18 +506,12 @@ function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected,
     const [fadeFrames, setFadeFrames] = React.useState(30);
 
     const sourceLabelFor = (n) => sourceLabels[n] || `IN ${n}`;
-    // Render the actual number of inputs the connected ATEM exposes
-    // (Mini=4, Television Studio=8, 2 M/E=20, Constellation=40). Falls
-    // back to 8 until the backend reports a count.
-    const resolvedCount = Math.max(1, Math.min(40, inputCount || atemState?.input_count || 8));
-    const inputs = Array.from({ length: resolvedCount }, (_, i) => i + 1);
-    const subtitle = atemConnected
-        ? (atemIp ? `ME1 · ${atemIp}` : 'ME1')
-        : (atemIp ? `OFFLINE · ${atemIp}` : 'OFFLINE');
+    const inputs = [1, 2, 3, 4, 5, 6, 7, 8];
+    const subtitle = atemIp ? `ME1 · ${atemIp}` : 'ME1';
     const fadeSeconds = (fadeFrames / 29.97).toFixed(1);
 
     return (
-        <div className={`v1-card atem-card${atemConnected ? '' : ' offline'}`}>
+        <div className="v1-card atem-card">
             <div className="v1-card-head">
                 <div className="v1-card-title">
                     <span className={`v1-conn-dot${atemConnected ? '' : ' lost'}`} />
@@ -568,7 +527,7 @@ function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected,
                         <span>PROGRAM</span>
                         <span style={{ color: 'var(--fg-dim)' }}>{`PGM ${program ?? '–'} · PVW ${preview ?? '–'}`}</span>
                     </div>
-                    <div className="input-row" style={{ gridTemplateColumns: `repeat(${Math.min(resolvedCount, 10)}, 1fr)` }}>
+                    <div className="input-row">
                         {inputs.map((n) => (
                             <button
                                 key={n}
@@ -584,7 +543,7 @@ function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected,
                 </div>
                 <div className="atem-section">
                     <div className="atem-section-label">PREVIEW</div>
-                    <div className="input-row" style={{ gridTemplateColumns: `repeat(${Math.min(resolvedCount, 10)}, 1fr)` }}>
+                    <div className="input-row">
                         {inputs.map((n) => (
                             <button
                                 key={n}
@@ -1046,7 +1005,7 @@ function V1Shell({
     relayLatency,
     deviceStatus, devicePings,
     bridgeStatus, mixerConnected, go2rtcRunning,
-    hasMixer, hasGo2rtc,
+    cameras, atemConnected, hasMixer, hasGo2rtc,
     connectedOperators, isRelay, joinCode,
     relayBridgeReconnecting, relayOperatorReconnecting,
     onSettings, onSave, onDisconnect, onHandoff,
@@ -1152,7 +1111,9 @@ function V1Shell({
             </div>
             <div className="v1-toolbar">
                 <div className="v1-brand-row">
-                    <img src="assets/brand/logo-mark.svg" alt="" className="v1-brand-mark" width="18" height="18" />
+                    <div className="v1-brand-mark">
+                        <span /><span /><span /><span />
+                    </div>
                     <span className="v1-brand-name">PRODUCTION AIO</span>
                     {projectName && (
                         <span className="v1-project-pill">

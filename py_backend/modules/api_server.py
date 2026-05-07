@@ -77,26 +77,6 @@ class APIHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def _host_allowed(self):
-        """Reject requests whose Host header isn't loopback (defeats DNS rebinding)."""
-        host = self.headers.get("Host", "")
-        port = getattr(self.server, "server_port", None)
-        allowed = set()
-        if port is not None:
-            allowed.update({f"127.0.0.1:{port}", f"localhost:{port}"})
-        if host in allowed:
-            return True
-        try:
-            body = json.dumps({"error": "Forbidden host"}).encode()
-            self.send_response(403)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-        except Exception:
-            pass
-        return False
-
     def _cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -112,15 +92,11 @@ class APIHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_OPTIONS(self):
-        if not self._host_allowed():
-            return
         self.send_response(204)
         self._cors_headers()
         self.end_headers()
 
     def do_GET(self):
-        if not self._host_allowed():
-            return
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
 
@@ -137,8 +113,6 @@ class APIHandler(BaseHTTPRequestHandler):
             self._json_response({"error": "Not found"}, 404)
 
     def do_POST(self):
-        if not self._host_allowed():
-            return
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
 
@@ -247,10 +221,10 @@ def start_api_server(port=8080):
     if _server is not None:
         return  # Already running
 
-    _server = HTTPServer(("127.0.0.1", port), APIHandler)
+    _server = HTTPServer(("0.0.0.0", port), APIHandler)
     _server_thread = threading.Thread(target=_server.serve_forever, daemon=True)
     _server_thread.start()
-    print(f"🌐 REST/SSE API server started on http://127.0.0.1:{port}")
+    print(f"🌐 REST/SSE API server started on http://0.0.0.0:{port}")
     print(f"   Endpoints: /api/health, /api/state, /api/command, /api/events")
 
 
