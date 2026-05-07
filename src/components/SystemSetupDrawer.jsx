@@ -286,15 +286,27 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                             <span></span>
                                         </div>
                                         {formData.cameras.map((camera, idx) => (
-                                            <div key={idx} className="camera-input-group">
-                                                <input type="text" placeholder="cam1" value={camera.id} onChange={(e) => handleCameraChange(idx, 'id', e.target.value)} />
-                                                <input type="text" placeholder="192.168.1.50" value={camera.ip} onChange={(e) => handleCameraChange(idx, 'ip', e.target.value)} />
-                                                <input type="number" placeholder="52381" value={camera.port} onChange={(e) => handleCameraChange(idx, 'port', parseInt(e.target.value))} className="camera-port-input" />
-                                                <input type="number" placeholder="#" value={camera.atem_input} onChange={(e) => handleCameraChange(idx, 'atem_input', e.target.value ? parseInt(e.target.value) : '')} min="1" max="8" className="camera-atem-input" title="ATEM input number (1-8)" />
-                                                {formData.cameras.length > 1 && (
-                                                    <button className="btn-remove" onClick={() => removeCamera(idx)} type="button">&times;</button>
-                                                )}
-                                            </div>
+                                            <React.Fragment key={idx}>
+                                                <div className="camera-input-group">
+                                                    <input type="text" placeholder="cam1" value={camera.id} onChange={(e) => handleCameraChange(idx, 'id', e.target.value)} />
+                                                    <input type="text" placeholder="192.168.1.50" value={camera.ip} onChange={(e) => handleCameraChange(idx, 'ip', e.target.value)} />
+                                                    <input type="number" placeholder="52381" value={camera.port} onChange={(e) => handleCameraChange(idx, 'port', parseInt(e.target.value))} className="camera-port-input" />
+                                                    <input type="number" placeholder="#" value={camera.atem_input} onChange={(e) => handleCameraChange(idx, 'atem_input', e.target.value ? parseInt(e.target.value) : '')} min="1" max="8" className="camera-atem-input" title="ATEM input number (1-8)" />
+                                                    {formData.cameras.length > 1 && (
+                                                        <button className="btn-remove" onClick={() => removeCamera(idx)} type="button">&times;</button>
+                                                    )}
+                                                </div>
+                                                <div className="camera-stream-row">
+                                                    <input
+                                                        type="text"
+                                                        className="camera-rtsp-input"
+                                                        placeholder="Optional preview URL — HLS .m3u8 or HTTP MP4"
+                                                        value={camera.stream_url || ''}
+                                                        onChange={(e) => handleCameraChange(idx, 'stream_url', e.target.value)}
+                                                        title="View-only live preview shown in the PTZ card. Leave blank to disable."
+                                                    />
+                                                </div>
+                                            </React.Fragment>
                                         ))}
                                         <button className="btn-add" onClick={addCamera} type="button" style={{ marginTop: '6px' }}>+ Add Camera</button>
                                     </div>

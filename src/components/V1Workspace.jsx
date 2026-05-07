@@ -136,6 +136,53 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
+// PtzStreamPreview — minimal HTML5 video element for an HLS / HTTP MP4 URL.
+// View-only, no transcoding. Renders nothing when streamUrl is empty so the
+// rest of the card layout is unaffected for cameras without a preview URL.
+// RTSP / RTMP URLs aren't natively playable in Chromium and will simply show
+// the "no signal" state — that's fine; this component is intentionally simple.
+// ────────────────────────────────────────────────────────────────────────────
+function PtzStreamPreview({ streamUrl, cameraId }) {
+    const videoRef = React.useRef(null);
+    const [errored, setErrored] = React.useState(false);
+
+    React.useEffect(() => {
+        setErrored(false);
+        const v = videoRef.current;
+        if (!v || !streamUrl) return;
+        const onError = () => setErrored(true);
+        v.addEventListener('error', onError);
+        return () => {
+            v.removeEventListener('error', onError);
+            // Detach src and reset so the previous stream is fully torn down
+            // before the next URL takes over (prevents memory growth on switch).
+            try {
+                v.pause();
+                v.removeAttribute('src');
+                v.load();
+            } catch (_) { /* ignore */ }
+        };
+    }, [streamUrl]);
+
+    if (!streamUrl) return null;
+    return (
+        <div className="ptz-preview" data-camera-id={cameraId}>
+            <video
+                ref={videoRef}
+                className="ptz-preview-video"
+                src={streamUrl}
+                autoPlay
+                muted
+                playsInline
+            />
+            {errored && (
+                <div className="ptz-preview-overlay">No signal</div>
+            )}
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
 // V1PTZCard
 // ────────────────────────────────────────────────────────────────────────────
 function V1PTZCard({
@@ -248,6 +295,10 @@ function V1PTZCard({
                         );
                     })}
                 </div>
+            )}
+
+            {cam && cam.stream_url && (
+                <PtzStreamPreview streamUrl={cam.stream_url} cameraId={cam.id} />
             )}
 
             <V1Joystick
