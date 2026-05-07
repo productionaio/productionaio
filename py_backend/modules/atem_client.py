@@ -277,30 +277,19 @@ def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
 def _detect_input_count(switcher) -> int:
     """Detect the number of physical video inputs on a connected ATEM.
 
-    Walks several PyATEMMax topology accessors before falling back to
-    iterating inputProperties. ATEM models range from 4 inputs (Mini) to
-    40 (Constellation). Returns 8 if detection fails so callers always
-    have a reasonable default to render with.
-    """
-    # Try topology-style attributes first — fastest and most accurate
-    try:
-        topo = getattr(switcher, 'topology', None) or getattr(switcher, 'atemTopology', None)
-        if topo is not None:
-            for attr in ('sources', 'videoSources', 'inputs', 'inputCount'):
-                v = getattr(topo, attr, None)
-                if isinstance(v, int) and 1 <= v <= 40:
-                    return v
-                # Some PyATEMMax versions wrap values in objects with .value
-                inner = getattr(v, 'value', None)
-                if isinstance(inner, int) and 1 <= inner <= 40:
-                    return inner
-    except Exception:
-        pass
+    Walks inputProperties[1..40] and counts only entries that report as
+    real physical inputs via externalPortType. ATEM models range from 4
+    inputs (Mini) to 40 (Constellation). Returns 8 if detection fails so
+    callers always have a reasonable default to render with.
 
-    # Fallback: walk inputProperties for indices 1..40 and count only entries
-    # that report as real physical inputs.  ATEMs expose many non-physical
-    # sources at low indices (Black, ColorBars, MediaPlayer, M/E outputs,
-    # AUX channels) — including those would massively over-report the input
+    We deliberately do NOT consult `switcher.topology.sources`: PyATEMMax
+    reports the total source count (~24) including virtual sources (M/E
+    outputs, AUX, MediaPlayers), not just physical inputs.
+    """
+    # Walk inputProperties for indices 1..40 and count only entries that
+    # report as real physical inputs.  ATEMs expose many non-physical sources
+    # at low indices (Black, ColorBars, MediaPlayer, M/E outputs, AUX
+    # channels) — including those would massively over-report the input
     # count (e.g. 24 for a Mini that has 8 real HDMI inputs).
     #
     # Primary signal: ATEMExternalPortTypes — internal=0, sdi=1, hdmi=2,
