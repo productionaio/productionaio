@@ -118,12 +118,14 @@ def _start_process() -> bool:
         pass
 
     try:
-        # -listen restricts go2rtc's HTTP API to loopback. No config file —
-        # streams are added via REST after startup.
+        # go2rtc v1.9.x serves the REST API on :1984 by default with no
+        # arguments — earlier flag spellings (-listen, -api) are rejected and
+        # cause the process to exit immediately. Pipe stderr so we can
+        # surface any startup error if the API never comes online.
         _proc = subprocess.Popen(
-            [binary, "-api", f"{GO2RTC_HOST}:{GO2RTC_PORT}"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            [binary],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL,
             close_fds=True,
         )
@@ -135,10 +137,40 @@ def _start_process() -> bool:
     for _ in range(30):
         if _is_running():
             print(f"  ✅ go2rtc started (pid {_proc.pid}, port {GO2RTC_PORT})", flush=True)
+            # Drain stdout/stderr in background so the OS pipe buffers never
+            # fill up during a long session (which would block go2rtc on its
+            # next write). Daemon threads exit when the parent does.
+            def _drain(stream):
+                try:
+                    while stream.read(4096):
+                        pass
+                except Exception:
+                    pass
+            for stream in (_proc.stdout, _proc.stderr):
+                if stream is not None:
+                    threading.Thread(target=_drain, args=(stream,), daemon=True).start()
             return True
         time.sleep(0.1)
 
-    print("  ❌ go2rtc: process started but API never came online", flush=True)
+    # Capture whatever go2rtc wrote to stderr so the failure isn't silent.
+    # Terminate first if still running so .read() doesn't block on an open pipe.
+    err_snippet = b''
+    try:
+        if _proc.poll() is None:
+            _proc.terminate()
+            try:
+                _proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                _proc.kill()
+        if _proc.stderr is not None:
+            err_snippet = _proc.stderr.read(200) or b''
+    except Exception:
+        pass
+    err_text = err_snippet.decode('utf-8', errors='replace').strip()
+    if err_text:
+        print(f"  ❌ go2rtc: API never came online — stderr: {err_text}", flush=True)
+    else:
+        print("  ❌ go2rtc: process started but API never came online", flush=True)
     return False
 
 
