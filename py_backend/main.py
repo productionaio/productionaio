@@ -892,15 +892,18 @@ def dispatch_command(cmd_type, data):
             response = {"status": "error", "message": f"Reset failed: {str(e)}"}
 
     elif cmd_type == 'GET_PTZ_HLS_URL':
-        # Spawn go2rtc on first call, register the RTSP stream, and return
-        # an HLS playlist URL the renderer can play directly.
+        # Spawn go2rtc on first call, register the RTSP stream (with embedded
+        # credentials when the camera config supplies them), and return an
+        # HLS playlist URL the renderer can play directly.
         stream_name = data.get('stream_name')
         rtsp_url = data.get('rtsp_url')
+        rtsp_user = data.get('rtsp_user') or ''
+        rtsp_password = data.get('rtsp_password') or ''
         if not stream_name or not rtsp_url:
             response = {"status": "error", "message": "stream_name and rtsp_url are required"}
         else:
             try:
-                hls = ensure_hls_url(stream_name, rtsp_url)
+                hls = ensure_hls_url(stream_name, rtsp_url, rtsp_user, rtsp_password)
                 if hls:
                     response["hls_url"] = hls
                 else:

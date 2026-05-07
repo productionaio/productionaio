@@ -1139,6 +1139,15 @@ function App() {
             handleCommand('QUERY_ATEM_STATE', { atem_id: atemId }).then(resp => {
                 if (resp?.status === 'ok' && resp.atem_state) {
                     setAtemState(resp.atem_state);
+                    // Merge live labels (read from inputProperties.shortName)
+                    // into sourceLabels so the input buttons show "CAM1",
+                    // "GFX", etc. without the user having to enter them
+                    // manually. Live labels overwrite anything saved with
+                    // the project — the ATEM is authoritative.
+                    const live = resp.atem_state.labels;
+                    if (live && typeof live === 'object') {
+                        setSourceLabels(prev => ({ ...prev, ...live }));
+                    }
                 }
             }).catch(() => {});
         };

@@ -147,7 +147,7 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
 // us back an HLS playlist URL on localhost. Renders nothing when streamUrl
 // is empty so the rest of the card layout is unaffected.
 // ────────────────────────────────────────────────────────────────────────────
-function PtzStreamPreview({ streamUrl, cameraId }) {
+function PtzStreamPreview({ streamUrl, cameraId, rtspUser, rtspPassword }) {
     const videoRef = React.useRef(null);
     const [resolvedUrl, setResolvedUrl] = React.useState(null);
     const [errored, setErrored] = React.useState(false);
@@ -168,11 +168,16 @@ function PtzStreamPreview({ streamUrl, cameraId }) {
         }
 
         // RTSP / RTMP — ask the backend to register the stream with go2rtc
-        // and hand us back a playable HLS URL. Without this, the <video>
-        // element shows the "no signal" overlay because Chromium can't
-        // open RTSP at all.
+        // and hand us back a playable HLS URL. Credentials are passed
+        // separately so the backend can inject them into the upstream URL
+        // (camera config keeps user/pass as discrete fields).
         ipcRenderer
-            .invoke('get-ptz-hls-url', { stream_name: cameraId, rtsp_url: streamUrl })
+            .invoke('get-ptz-hls-url', {
+                stream_name: cameraId,
+                rtsp_url: streamUrl,
+                rtsp_user: rtspUser || '',
+                rtsp_password: rtspPassword || '',
+            })
             .then((res) => {
                 if (cancelled) return;
                 if (res && res.hls_url) {
@@ -186,7 +191,7 @@ function PtzStreamPreview({ streamUrl, cameraId }) {
             });
 
         return () => { cancelled = true; };
-    }, [streamUrl, cameraId]);
+    }, [streamUrl, cameraId, rtspUser, rtspPassword]);
 
     React.useEffect(() => {
         const v = videoRef.current;
@@ -342,7 +347,12 @@ function V1PTZCard({
 
             <div className={`ptz-stage${cam && cam.stream_url ? ' has-preview' : ''}`}>
                 {cam && cam.stream_url ? (
-                    <PtzStreamPreview streamUrl={cam.stream_url} cameraId={cam.id} />
+                    <PtzStreamPreview
+                        streamUrl={cam.stream_url}
+                        cameraId={cam.id}
+                        rtspUser={cam.rtsp_user}
+                        rtspPassword={cam.rtsp_password}
+                    />
                 ) : (
                     <div className="ptz-preview ptz-preview-placeholder">
                         <div className="ptz-preview-overlay">
@@ -674,33 +684,43 @@ function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected,
                         <span style={{ color: 'var(--fg-dim)' }}>{`PGM ${program ?? '–'} · PVW ${preview ?? '–'}`}</span>
                     </div>
                     <div className="input-row" style={{ gridTemplateColumns: `repeat(${Math.min(resolvedCount, 10)}, 1fr)` }}>
-                        {inputs.map((n) => (
-                            <button
-                                key={n}
-                                className={`input-btn${program === n ? ' pgm' : ''}`}
-                                onClick={() => onCommand({ command: 'program', input: n, me: 0 })}
-                                title={sourceLabelFor(n)}
-                                type="button"
-                            >
-                                <span className="input-btn-num">{n}</span>
-                            </button>
-                        ))}
+                        {inputs.map((n) => {
+                            const label = sourceLabelFor(n);
+                            const showLabel = label !== `IN ${n}` && label !== `Input ${n}`;
+                            return (
+                                <button
+                                    key={n}
+                                    className={`input-btn${program === n ? ' pgm' : ''}`}
+                                    onClick={() => onCommand({ command: 'program', input: n, me: 0 })}
+                                    title={label}
+                                    type="button"
+                                >
+                                    <span className="input-btn-num">{n}</span>
+                                    {showLabel && <span className="input-btn-label">{label}</span>}
+                                </button>
+                            );
+                        })}
                     </div>
                 </div>
                 <div className="atem-section">
                     <div className="atem-section-label">PREVIEW</div>
                     <div className="input-row" style={{ gridTemplateColumns: `repeat(${Math.min(resolvedCount, 10)}, 1fr)` }}>
-                        {inputs.map((n) => (
-                            <button
-                                key={n}
-                                className={`input-btn${preview === n ? ' pvw' : ''}`}
-                                onClick={() => onCommand({ command: 'preview', input: n, me: 0 })}
-                                title={sourceLabelFor(n)}
-                                type="button"
-                            >
-                                <span className="input-btn-num">{n}</span>
-                            </button>
-                        ))}
+                        {inputs.map((n) => {
+                            const label = sourceLabelFor(n);
+                            const showLabel = label !== `IN ${n}` && label !== `Input ${n}`;
+                            return (
+                                <button
+                                    key={n}
+                                    className={`input-btn${preview === n ? ' pvw' : ''}`}
+                                    onClick={() => onCommand({ command: 'preview', input: n, me: 0 })}
+                                    title={label}
+                                    type="button"
+                                >
+                                    <span className="input-btn-num">{n}</span>
+                                    {showLabel && <span className="input-btn-label">{label}</span>}
+                                </button>
+                            );
+                        })}
                     </div>
                 </div>
                 <div className="transition-row">

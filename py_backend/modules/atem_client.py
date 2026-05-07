@@ -310,6 +310,13 @@ def _detect_input_count(switcher) -> int:
     # entirely we fall through to the name-presence heuristic.
     last_real = 0
     misses_in_a_row = 0
+    # Track whether the firmware ever populated externalPortType. As soon as
+    # we see one populated value we know this firmware reports the field, so
+    # subsequent None values are reliable signal that the slot is empty/virtual
+    # — NOT a reason to fall back to the name heuristic. PyATEMMax was
+    # returning a non-empty default longName (e.g. "Input 9") for uninitialised
+    # slots, which inflated the count to 24 on Jordan's 8-input ATEM.
+    ext_seen = False
     try:
         for i in range(1, 41):
             try:
@@ -325,22 +332,25 @@ def _detect_input_count(switcher) -> int:
                     break
                 continue
 
-            # externalPortType is the authoritative signal: 0 means "internal"
-            # (Black / ColorBars / MediaPlayer / M-E / AUX), > 0 means a real
-            # physical input (SDI/HDMI/Composite/etc.).
+            # externalPortType is the authoritative signal when present:
+            # 0 means "internal" (Black / ColorBars / MediaPlayer / M-E / AUX),
+            # > 0 means a real physical input (SDI/HDMI/Composite/etc.).
             ext_port_type = getattr(prop, 'externalPortType', None)
             ext_port_type_val = getattr(ext_port_type, 'value', None)
             if ext_port_type_val is None and isinstance(ext_port_type, int):
                 ext_port_type_val = ext_port_type
 
-            counts_as_real = None
+            counts_as_real = False
             if ext_port_type_val is not None:
-                # Definitive answer — internal -> skip, real connector -> count.
+                ext_seen = True
                 counts_as_real = (ext_port_type_val > 0)
+            elif ext_seen:
+                # Firmware populates externalPortType for real inputs but
+                # omits it for empty/virtual slots — treat None as "not real".
+                counts_as_real = False
             else:
-                # Older firmware / PyATEMMax versions don't populate this field.
-                # Fall through to the original heuristic: a populated name means
-                # the slot exists, even if we can't classify it.
+                # Older firmware never sets externalPortType at all; fall
+                # back to the name heuristic only in that case.
                 short = str(getattr(prop, 'shortName', '') or '').strip()
                 long_ = str(getattr(prop, 'longName', '') or '').strip()
                 if short or long_:
@@ -360,7 +370,9 @@ def _detect_input_count(switcher) -> int:
     except Exception:
         pass
 
-    return last_real if last_real > 0 else 8
+    result = last_real if last_real > 0 else 8
+    print(f"  🎛️  ATEM input count detected: {result}", flush=True)
+    return result
 
 
 def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
@@ -379,10 +391,15 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
 
     # Real PyATEMMax hardware — read live state
     try:
+        input_count = _detect_input_count(switcher)
         out: Dict[str, Any] = {
             "name": atem_id,
             "mes": {},
-            "input_count": _detect_input_count(switcher),
+            "input_count": input_count,
+            # Live source labels (CAM1 / GFX / etc.) read from the ATEM's own
+            # inputProperties.shortName so the UI can show the operator's
+            # labels on the input buttons. Falls back to "Input N" per slot.
+            "labels": get_atem_labels(atem_id, input_count),
         }
         # PyATEMMax: switcher.programInput[me].videoSource.value
         for me in range(4):  # ATEMs have up to 4 MEs
@@ -599,16 +616,16 @@ def get_atem_labels(atem_id: str, input_count: int = 8) -> Dict[str, str]:
             labels[str(i)] = f'Input {i}'
         return labels
 
-    # Real hardware: attempt to read inputProperties
+    # Real hardware: attempt to read inputProperties. Prefer shortName because
+    # the input buttons are small and the operator's short labels (CAM1, GFX,
+    # GFX2) fit better than longNames like "Camera 1 — Stage Left".
     try:
         for i in range(1, input_count + 1):
             try:
                 prop = switcher.inputProperties[i]
-                name = getattr(prop, 'longName', None) or getattr(prop, 'shortName', None)
-                if name:
-                    labels[str(i)] = str(name).strip()
-                else:
-                    labels[str(i)] = f'Input {i}'
+                short = str(getattr(prop, 'shortName', '') or '').strip()
+                long_ = str(getattr(prop, 'longName', '') or '').strip()
+                labels[str(i)] = short or long_ or f'Input {i}'
             except (IndexError, AttributeError, KeyError):
                 labels[str(i)] = f'Input {i}'
     except Exception:
