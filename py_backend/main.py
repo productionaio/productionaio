@@ -8,6 +8,7 @@ import traceback
 import argparse
 import uuid
 import signal
+import atexit
 import datetime
 import platform
 import threading
@@ -35,6 +36,21 @@ def _signal_handler(sig, frame):
 
 signal.signal(signal.SIGTERM, _signal_handler)
 signal.signal(signal.SIGINT, _signal_handler)
+
+
+# Backstop cleanup: atexit fires on every interpreter exit path that doesn't
+# bypass cleanup (SIGTERM via _signal_handler, sys.exit, normal return,
+# unhandled exception). Without it, an unhandled exception can leave go2rtc
+# running on port 1984 — the next launch then collides with the orphan
+# instead of starting fresh.
+def _atexit_cleanup():
+    try:
+        from modules.go2rtc_manager import stop_go2rtc
+        stop_go2rtc()
+    except Exception:
+        pass
+
+atexit.register(_atexit_cleanup)
 
 # PyInstaller support: when frozen, modules are bundled inside _MEIPASS
 if getattr(sys, 'frozen', False):
