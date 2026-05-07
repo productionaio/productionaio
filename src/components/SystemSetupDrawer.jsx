@@ -68,7 +68,17 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     // and most ONVIF cameras follow this convention; the user can override
     // by typing a different URL — we track that with `_streamUrlAutoFilled`
     // so we don't clobber a manually entered value.
-    const buildAutoStreamUrl = (ip) => `rtsp://${ip}:554/live/av2`;
+    //
+    // RTSP credentials (when present) are embedded in the URL because go2rtc
+    // and most clients pick them up that way without a separate auth header.
+    // We URL-encode user/pass so an admin password containing `@` or `:`
+    // doesn't break the URL parser.
+    const buildAutoStreamUrl = (ip, user, pass) => {
+        const u = (user || '').trim();
+        const p = (pass || '').trim();
+        const auth = u ? `${encodeURIComponent(u)}:${encodeURIComponent(p)}@` : '';
+        return `rtsp://${auth}${ip}:554/live/av2`;
+    };
 
     const handleCameraChange = (index, field, value) => {
         setFormData(prev => {
@@ -82,13 +92,22 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                 const wasAuto = current._streamUrlAutoFilled;
                 const isEmptyOrAutoFilled = !stream || wasAuto;
                 if (trimmed && isEmptyOrAutoFilled) {
-                    next.stream_url = buildAutoStreamUrl(trimmed);
+                    next.stream_url = buildAutoStreamUrl(trimmed, current.rtsp_user, current.rtsp_password);
                     next._streamUrlAutoFilled = true;
                 }
             } else if (field === 'stream_url') {
                 // Any user-edit of the stream_url field disables auto-fill so
                 // future IP changes won't overwrite their input.
                 next._streamUrlAutoFilled = false;
+            } else if (field === 'rtsp_user' || field === 'rtsp_password') {
+                // Regenerate the auto-filled URL with the new credentials so
+                // the user doesn't have to re-edit the IP. Manually-typed
+                // stream URLs are left alone.
+                if (current._streamUrlAutoFilled && (current.ip || '').trim()) {
+                    const nextUser = field === 'rtsp_user' ? value : current.rtsp_user;
+                    const nextPass = field === 'rtsp_password' ? value : current.rtsp_password;
+                    next.stream_url = buildAutoStreamUrl(current.ip.trim(), nextUser, nextPass);
+                }
             }
 
             cameras[index] = next;
@@ -99,7 +118,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const addCamera = () =>
         setFormData(prev => ({
             ...prev,
-            cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381, atem_input: '' }]
+            cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381, atem_input: '', stream_url: '', rtsp_user: '', rtsp_password: '' }]
         }));
 
     const removeCamera = (index) =>
@@ -112,7 +131,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         if (deviceType === 'cameras' && formData.cameras.length === 0) {
             setFormData(prev => ({
                 ...prev,
-                cameras: [{ id: 'cam1', ip: '', port: 52381, atem_input: '' }]
+                cameras: [{ id: 'cam1', ip: '', port: 52381, atem_input: '', stream_url: '', rtsp_user: '', rtsp_password: '' }]
             }));
         }
     };
@@ -332,6 +351,26 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                                         value={camera.stream_url || ''}
                                                         onChange={(e) => handleCameraChange(idx, 'stream_url', e.target.value)}
                                                         title="View-only live preview shown in the PTZ card. Leave blank to disable."
+                                                    />
+                                                </div>
+                                                <div className="camera-rtsp-auth-row">
+                                                    <input
+                                                        type="text"
+                                                        className="camera-rtsp-auth-input"
+                                                        placeholder="RTSP User"
+                                                        value={camera.rtsp_user || ''}
+                                                        onChange={(e) => handleCameraChange(idx, 'rtsp_user', e.target.value)}
+                                                        autoComplete="off"
+                                                        title="Camera RTSP username (auto-embedded into the stream URL)"
+                                                    />
+                                                    <input
+                                                        type="password"
+                                                        className="camera-rtsp-auth-input"
+                                                        placeholder="RTSP Password"
+                                                        value={camera.rtsp_password || ''}
+                                                        onChange={(e) => handleCameraChange(idx, 'rtsp_password', e.target.value)}
+                                                        autoComplete="off"
+                                                        title="Camera RTSP password"
                                                     />
                                                 </div>
                                             </React.Fragment>
