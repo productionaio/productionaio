@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  build-mac-arm64:
+  build-mac:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
@@ -28,19 +28,14 @@ jobs:
           cd py_backend
           pip install -r requirements.txt pyinstaller
 
-      - name: Build Python backend (arm64)
+      - name: Build Python backend
         run: |
           cd py_backend
           pyinstaller paio-backend.spec --clean --noconfirm
           file dist/paio-backend/paio-backend
 
-      - name: Download go2rtc (mac arm64)
-        run: |
-          mkdir -p build/bin
-          curl -fsSL "https://github.com/AlexxIT/go2rtc/releases/download/v1.9.14/go2rtc_mac_arm64.zip" -o /tmp/go2rtc.zip
-          unzip -o /tmp/go2rtc.zip -d /tmp/go2rtc_extract/
-          mv /tmp/go2rtc_extract/go2rtc build/bin/go2rtc
-          chmod +x build/bin/go2rtc
+      - name: Download go2rtc binaries (arm64 + amd64)
+        run: bash scripts/download-go2rtc.sh
 
       - name: Install Node dependencies
         run: npm install
@@ -50,89 +45,23 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Build Electron app (mac x64)
+        run: npx electron-builder --mac --x64 --publish never
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Upload Mac artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: mac-arm64
+          name: mac-builds
           path: |
             dist/*.dmg
-            dist/*.zip
             dist/*.blockmap
             dist/latest-mac.yml
           retention-days: 1
 
-  build-win:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install Python dependencies & PyInstaller
-        run: |
-          cd py_backend
-          pip install -r requirements.txt pyinstaller
-
-      - name: Build Python backend (Windows x64)
-        run: |
-          cd py_backend
-          pyinstaller paio-backend.spec --clean --noconfirm
-          dir dist\paio-backend\
-
-      - name: Smoke-test Python backend
-        shell: pwsh
-        run: |
-          $proc = Start-Process `
-            -FilePath "py_backend\dist\paio-backend\paio-backend.exe" `
-            -RedirectStandardOutput "backend_out.txt" `
-            -RedirectStandardError  "backend_err.txt" `
-            -PassThru -NoNewWindow
-          Start-Sleep -Seconds 5
-          $proc | Stop-Process -Force -ErrorAction SilentlyContinue
-          $out = Get-Content "backend_out.txt" -ErrorAction SilentlyContinue
-          $err = Get-Content "backend_err.txt" -ErrorAction SilentlyContinue
-          Write-Host "=== stdout ===" ; if ($out) { $out } else { "(empty)" }
-          Write-Host "=== stderr ===" ; if ($err) { $err } else { "(empty)" }
-          if (-not ($out -match "__ZMQ_PORT__")) {
-            Write-Error "Backend did not emit __ZMQ_PORT__ — startup failed"
-            exit 1
-          }
-          Write-Host "✅ Backend smoke test passed"
-
-      - name: Download go2rtc (win64)
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path build/bin | Out-Null
-          Invoke-WebRequest -Uri "https://github.com/AlexxIT/go2rtc/releases/download/v1.9.14/go2rtc_win64.zip" -OutFile "$env:TEMP\go2rtc.zip"
-          Expand-Archive -Path "$env:TEMP\go2rtc.zip" -DestinationPath "$env:TEMP\go2rtc_extract" -Force
-          Copy-Item "$env:TEMP\go2rtc_extract\go2rtc.exe" -Destination "build\bin\go2rtc.exe"
-
-      - name: Install Node dependencies
-        run: npm install
-
-      - name: Build Electron app (Windows x64)
-        run: npx electron-builder --win --x64 --publish never
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: win-x64
-          path: |
-            dist/*.exe
-            dist/*.blockmap
-            dist/latest.yml
-          retention-days: 1
-
   finalize-release:
-    needs: [build-mac-arm64, build-win]
+    needs: [build-mac]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

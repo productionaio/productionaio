@@ -1,0 +1,197 @@
+"""go2rtc subprocess manager.
+
+Spawns a single go2rtc child process on demand and registers RTSP/RTMP
+streams with it via the REST API. Returns HLS playlist URLs that Chromium
+can play directly in a <video> element.
+
+Usage from main.py:
+    from modules.go2rtc_manager import ensure_hls_url, stop_go2rtc
+
+The process is started lazily on the first ensure_hls_url() call and
+stopped via stop_go2rtc() during shutdown.
+"""
+
+from __future__ import annotations
+
+import os
+import platform
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Dict, Optional
+
+# Local-only — go2rtc binds to 127.0.0.1
+GO2RTC_PORT = 1984
+GO2RTC_HOST = "127.0.0.1"
+GO2RTC_BASE = f"http://{GO2RTC_HOST}:{GO2RTC_PORT}"
+
+_proc: Optional[subprocess.Popen] = None
+_lock = threading.Lock()
+_registered: Dict[str, str] = {}  # name -> rtsp_url
+
+
+def _binary_name() -> str:
+    """Return the platform-appropriate go2rtc binary filename."""
+    sys_name = platform.system()
+    machine = platform.machine().lower()
+    if sys_name == "Darwin":
+        if machine in ("arm64", "aarch64"):
+            return "go2rtc_mac_arm64"
+        return "go2rtc_mac_amd64"
+    # Windows / Linux not currently shipped — caller will get FileNotFoundError
+    if sys_name == "Windows":
+        return "go2rtc.exe"
+    return "go2rtc"
+
+
+def _find_binary() -> Optional[str]:
+    """Locate the bundled go2rtc binary in the most likely Electron resource paths.
+
+    PyInstaller frozen + Electron asar packaging puts extraResources at
+    `<resources>/go2rtc/<binary>`. In dev (non-frozen) the binary lives under
+    `build/bin/<binary>` at the repo root.
+    """
+    name = _binary_name()
+    candidates = []
+
+    # PyInstaller _MEIPASS — when frozen, look for a bundled go2rtc dir
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(os.path.join(meipass, "go2rtc", name))
+
+    # Electron extraResources — relative to the executable. The PyInstaller
+    # binary lives at .../Resources/py_backend_dist/paio-backend/, and
+    # extraResources puts go2rtc at .../Resources/go2rtc/.
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        # Walk up until we find a Resources/go2rtc dir
+        for up in range(0, 6):
+            base = exe_dir
+            for _ in range(up):
+                base = os.path.dirname(base)
+            candidate = os.path.join(base, "go2rtc", name)
+            candidates.append(candidate)
+
+    # Dev mode — repo build/bin/
+    here = os.path.dirname(os.path.abspath(__file__))
+    repo_root = os.path.dirname(os.path.dirname(here))
+    candidates.append(os.path.join(repo_root, "build", "bin", name))
+
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _is_running() -> bool:
+    """Return True if go2rtc API responds on the expected port."""
+    try:
+        with urllib.request.urlopen(f"{GO2RTC_BASE}/api", timeout=0.5) as resp:
+            return resp.status == 200
+    except (urllib.error.URLError, OSError):
+        return False
+
+
+def _start_process() -> bool:
+    """Start the go2rtc subprocess if not already running. Returns success."""
+    global _proc
+
+    if _proc is not None and _proc.poll() is None:
+        return True
+
+    if _is_running():
+        # Something else (or a leftover) is on 1984 — assume it's usable.
+        return True
+
+    binary = _find_binary()
+    if binary is None:
+        print(f"  ⚠️  go2rtc: binary '{_binary_name()}' not found in any expected location", flush=True)
+        return False
+
+    try:
+        os.chmod(binary, 0o755)
+    except OSError:
+        pass
+
+    try:
+        # -listen restricts go2rtc's HTTP API to loopback. No config file —
+        # streams are added via REST after startup.
+        _proc = subprocess.Popen(
+            [binary, "-api", f"{GO2RTC_HOST}:{GO2RTC_PORT}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            close_fds=True,
+        )
+    except (OSError, FileNotFoundError) as e:
+        print(f"  ❌ go2rtc: failed to spawn ({e})", flush=True)
+        return False
+
+    # Wait up to 3s for the API to come online
+    for _ in range(30):
+        if _is_running():
+            print(f"  ✅ go2rtc started (pid {_proc.pid}, port {GO2RTC_PORT})", flush=True)
+            return True
+        time.sleep(0.1)
+
+    print("  ❌ go2rtc: process started but API never came online", flush=True)
+    return False
+
+
+def _register_stream(name: str, src: str) -> bool:
+    """Register an upstream RTSP/RTMP source under `name` via the go2rtc API."""
+    qs = urllib.parse.urlencode({"name": name, "src": src})
+    url = f"{GO2RTC_BASE}/api/streams?{qs}"
+    req = urllib.request.Request(url, method="PUT")
+    try:
+        with urllib.request.urlopen(req, timeout=2) as resp:
+            return 200 <= resp.status < 300
+    except (urllib.error.URLError, OSError) as e:
+        print(f"  ⚠️  go2rtc: PUT /api/streams failed for '{name}': {e}", flush=True)
+        return False
+
+
+def ensure_hls_url(stream_name: str, rtsp_url: str) -> Optional[str]:
+    """Make sure go2rtc is running and the given stream is registered.
+
+    Returns the HLS playlist URL Chromium can load, or None on failure.
+    """
+    if not stream_name or not rtsp_url:
+        return None
+
+    with _lock:
+        if not _start_process():
+            return None
+
+        # Re-register if the URL changed (camera IP edit, substream toggle, etc.)
+        if _registered.get(stream_name) != rtsp_url:
+            if not _register_stream(stream_name, rtsp_url):
+                return None
+            _registered[stream_name] = rtsp_url
+
+    encoded = urllib.parse.quote(stream_name, safe="")
+    return f"{GO2RTC_BASE}/api/stream.m3u8?src={encoded}"
+
+
+def stop_go2rtc() -> None:
+    """Terminate the go2rtc subprocess. Safe to call when not started."""
+    global _proc
+    with _lock:
+        if _proc is None:
+            return
+        try:
+            _proc.terminate()
+            try:
+                _proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                _proc.kill()
+                _proc.wait(timeout=1)
+        except Exception:
+            pass
+        _proc = None
+        _registered.clear()
+        print("  🛑 go2rtc stopped", flush=True)

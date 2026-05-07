@@ -1062,6 +1062,19 @@ ipcMain.handle('send-command', async (event, args) => {
     }
 });
 
+// Resolve an RTSP/RTMP camera URL to an HLS playlist served by the bundled
+// go2rtc subprocess. The renderer hands us {stream_name, rtsp_url} and we
+// forward to the Python backend, which lazy-spawns go2rtc on first call.
+ipcMain.handle('get-ptz-hls-url', async (event, { stream_name, rtsp_url }) => {
+    try {
+        const response = await sendToPython('GET_PTZ_HLS_URL', { stream_name, rtsp_url });
+        return response;
+    } catch (error) {
+        if (error && error.status === 'error') return error;
+        return { status: 'error', message: error?.message || String(error) };
+    }
+});
+
 // Remote bridge connection
 ipcMain.handle('connect-remote-bridge', async (event, { url, authToken }) => {
     try {

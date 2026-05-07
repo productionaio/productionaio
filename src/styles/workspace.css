@@ -187,9 +187,14 @@
     min-width: 0;
     border-bottom: none;
     border-right: 1px solid var(--line);
-    aspect-ratio: auto;
+    /* Keep the 16:9 aspect ratio inherited from the base .ptz-preview rule.
+     * Without this the preview stretched to fill the controls column height
+     * and PTZOptics streams looked squashed. The controls column is fixed
+     * at flex: 0 0 280px so the joystick stays at its designed size. */
+    aspect-ratio: 16 / 9;
+    align-self: flex-start;
 }
-.ptz-stage .ptz-preview-video { object-fit: contain; }
+.ptz-stage .ptz-preview-video { object-fit: cover; }
 .ptz-preview-placeholder {
     background: repeating-linear-gradient(45deg, #0a0d12 0 6px, #0d1118 6px 12px);
 }

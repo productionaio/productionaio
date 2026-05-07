@@ -126,6 +126,7 @@ try:
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
     from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
+    from modules.go2rtc_manager import ensure_hls_url, stop_go2rtc
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -890,12 +891,40 @@ def dispatch_command(cmd_type, data):
         except Exception as e:
             response = {"status": "error", "message": f"Reset failed: {str(e)}"}
 
+    elif cmd_type == 'GET_PTZ_HLS_URL':
+        # Spawn go2rtc on first call, register the RTSP stream, and return
+        # an HLS playlist URL the renderer can play directly.
+        stream_name = data.get('stream_name')
+        rtsp_url = data.get('rtsp_url')
+        if not stream_name or not rtsp_url:
+            response = {"status": "error", "message": "stream_name and rtsp_url are required"}
+        else:
+            try:
+                hls = ensure_hls_url(stream_name, rtsp_url)
+                if hls:
+                    response["hls_url"] = hls
+                else:
+                    response = {"status": "error", "message": "go2rtc unavailable or failed to register stream"}
+            except Exception as e:
+                response = {"status": "error", "message": f"go2rtc error: {e}"}
+
+    elif cmd_type == 'STOP_GO2RTC':
+        try:
+            stop_go2rtc()
+            response["message"] = "go2rtc stopped"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
     elif cmd_type == 'SHUTDOWN':
         # Electron sends this before killing the process to allow a clean exit.
         # Setting the event causes the main ZMQ loop to break, close sockets,
         # and call sys.exit(0) — producing a clean exit code that won't trigger
         # the crash-restart logic in main.js.
         print("🛑 Received SHUTDOWN command — initiating clean exit", flush=True)
+        try:
+            stop_go2rtc()
+        except Exception:
+            pass
         _shutdown_event.set()
         response["message"] = "Shutdown initiated"
 

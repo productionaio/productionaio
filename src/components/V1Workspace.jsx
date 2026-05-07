@@ -4,6 +4,8 @@
 // joystick when a camera has stream_url set; otherwise the controls take
 // the full card width.
 
+const { ipcRenderer } = require('electron');
+
 // ────────────────────────────────────────────────────────────────────────────
 // V1Joystick — visual joystick that emits the same move commands as PTZJoystick.
 // Pure pan/tilt; zoom is controlled separately via slider in this design.
@@ -139,20 +141,56 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// PtzStreamPreview — minimal HTML5 video element for an HLS / HTTP MP4 URL.
-// View-only, no transcoding. Renders nothing when streamUrl is empty so the
-// rest of the card layout is unaffected for cameras without a preview URL.
-// RTSP / RTMP URLs aren't natively playable in Chromium and will simply show
-// the "no signal" state — that's fine; this component is intentionally simple.
+// PtzStreamPreview — HTML5 video element for HLS / HTTP MP4 / RTSP URLs.
+// HTTP(S) URLs are passed through; RTSP / RTMP get resolved through the
+// bundled go2rtc subprocess (Chromium can't play RTSP natively) which gives
+// us back an HLS playlist URL on localhost. Renders nothing when streamUrl
+// is empty so the rest of the card layout is unaffected.
 // ────────────────────────────────────────────────────────────────────────────
 function PtzStreamPreview({ streamUrl, cameraId }) {
     const videoRef = React.useRef(null);
+    const [resolvedUrl, setResolvedUrl] = React.useState(null);
     const [errored, setErrored] = React.useState(false);
 
     React.useEffect(() => {
         setErrored(false);
+        setResolvedUrl(null);
+        if (!streamUrl) return undefined;
+
+        let cancelled = false;
+        const lower = streamUrl.toLowerCase();
+        const needsBridge = lower.startsWith('rtsp://') || lower.startsWith('rtmp://');
+
+        if (!needsBridge) {
+            // HLS / HTTP(S) MP4 — Chromium plays these directly.
+            setResolvedUrl(streamUrl);
+            return undefined;
+        }
+
+        // RTSP / RTMP — ask the backend to register the stream with go2rtc
+        // and hand us back a playable HLS URL. Without this, the <video>
+        // element shows the "no signal" overlay because Chromium can't
+        // open RTSP at all.
+        ipcRenderer
+            .invoke('get-ptz-hls-url', { stream_name: cameraId, rtsp_url: streamUrl })
+            .then((res) => {
+                if (cancelled) return;
+                if (res && res.hls_url) {
+                    setResolvedUrl(res.hls_url);
+                } else {
+                    setErrored(true);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setErrored(true);
+            });
+
+        return () => { cancelled = true; };
+    }, [streamUrl, cameraId]);
+
+    React.useEffect(() => {
         const v = videoRef.current;
-        if (!v || !streamUrl) return;
+        if (!v || !resolvedUrl) return undefined;
         const onError = () => setErrored(true);
         v.addEventListener('error', onError);
         return () => {
@@ -165,19 +203,21 @@ function PtzStreamPreview({ streamUrl, cameraId }) {
                 v.load();
             } catch (_) { /* ignore */ }
         };
-    }, [streamUrl]);
+    }, [resolvedUrl]);
 
     if (!streamUrl) return null;
     return (
         <div className="ptz-preview" data-camera-id={cameraId}>
-            <video
-                ref={videoRef}
-                className="ptz-preview-video"
-                src={streamUrl}
-                autoPlay
-                muted
-                playsInline
-            />
+            {resolvedUrl && (
+                <video
+                    ref={videoRef}
+                    className="ptz-preview-video"
+                    src={resolvedUrl}
+                    autoPlay
+                    muted
+                    playsInline
+                />
+            )}
             {errored && (
                 <div className="ptz-preview-overlay">No signal</div>
             )}
@@ -257,7 +297,7 @@ function V1PTZCard({
         onSendCommand('PTZ_TRACKING', { camera_id: cam.id, enabled: next });
     };
 
-    const presetSlots = Array.from({ length: 10 }, (_, i) => i + 1);
+    const presetSlots = Array.from({ length: 6 }, (_, i) => i + 1);
     const camAnimPresets = (cam && animationPresets[cam.id]) || {};
     const recState = (cam && animRecording[cam.id]) || null;
     const playState = (cam && animPlaying[cam.id]) || null;
