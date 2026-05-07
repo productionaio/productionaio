@@ -143,88 +143,141 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
 // ────────────────────────────────────────────────────────────────────────────
 // PtzStreamPreview — HTML5 video element for HLS / HTTP MP4 / RTSP URLs.
 // HTTP(S) URLs are passed through; RTSP / RTMP get resolved through the
-// bundled go2rtc subprocess (Chromium can't play RTSP natively) which gives
-// us back an HLS playlist URL on localhost. Renders nothing when streamUrl
-// is empty so the rest of the card layout is unaffected.
+// Registers an RTSP stream with the bundled go2rtc subprocess and plays it
+// back via WebRTC — the only reliable path in Electron/Chromium (HLS m3u8
+// via <video src> is not supported in Chromium without a JS decoder library).
+// Renders nothing when streamUrl is empty.
 // ────────────────────────────────────────────────────────────────────────────
 function PtzStreamPreview({ streamUrl, cameraId, rtspUser, rtspPassword }) {
     const videoRef = React.useRef(null);
-    const [resolvedUrl, setResolvedUrl] = React.useState(null);
-    const [errored, setErrored] = React.useState(false);
+    const pcRef = React.useRef(null);
+    const retryRef = React.useRef(null);
+    const mountedRef = React.useRef(true);
+    const [status, setStatus] = React.useState('idle'); // idle | registering | connecting | connected | error
+    const [errMsg, setErrMsg] = React.useState('');
 
-    React.useEffect(() => {
-        setErrored(false);
-        setResolvedUrl(null);
-        if (!streamUrl) return undefined;
+    const doCleanup = () => {
+        if (retryRef.current) { clearTimeout(retryRef.current); retryRef.current = null; }
+        if (pcRef.current) { try { pcRef.current.close(); } catch (_) {} pcRef.current = null; }
+        const v = videoRef.current;
+        if (v && v.srcObject) { v.srcObject.getTracks().forEach(t => t.stop()); v.srcObject = null; }
+    };
 
-        let cancelled = false;
-        const lower = streamUrl.toLowerCase();
-        const needsBridge = lower.startsWith('rtsp://') || lower.startsWith('rtmp://');
+    const connect = React.useCallback(async () => {
+        if (!streamUrl || !cameraId || !mountedRef.current) return;
+        doCleanup();
+        setStatus('registering');
+        setErrMsg('');
 
-        if (!needsBridge) {
-            // HLS / HTTP(S) MP4 — Chromium plays these directly.
-            setResolvedUrl(streamUrl);
-            return undefined;
+        // Step 1 — register RTSP stream in go2rtc via the Python backend.
+        // The IPC handler injects credentials into the URL and calls go2rtc's
+        // PUT /api/streams endpoint. We only need confirmation it worked.
+        let registered = false;
+        try {
+            const lower = streamUrl.toLowerCase();
+            if (lower.startsWith('rtsp://') || lower.startsWith('rtmp://')) {
+                const res = await ipcRenderer.invoke('get-ptz-hls-url', {
+                    stream_name: cameraId,
+                    rtsp_url: streamUrl,
+                    rtsp_user: rtspUser || '',
+                    rtsp_password: rtspPassword || '',
+                });
+                registered = !!(res && res.hls_url);
+            } else {
+                // HTTP(S) direct — go2rtc not needed; treat as already registered
+                // so we fall through to the WebRTC path using the URL as-is.
+                registered = true;
+            }
+        } catch (_) {}
+
+        if (!registered) {
+            if (!mountedRef.current) return;
+            setStatus('error');
+            setErrMsg('go2rtc unavailable');
+            retryRef.current = setTimeout(() => { if (mountedRef.current) connect(); }, 6000);
+            return;
         }
 
-        // RTSP / RTMP — ask the backend to register the stream with go2rtc
-        // and hand us back a playable HLS URL. Credentials are passed
-        // separately so the backend can inject them into the upstream URL
-        // (camera config keeps user/pass as discrete fields).
-        ipcRenderer
-            .invoke('get-ptz-hls-url', {
-                stream_name: cameraId,
-                rtsp_url: streamUrl,
-                rtsp_user: rtspUser || '',
-                rtsp_password: rtspPassword || '',
-            })
-            .then((res) => {
-                if (cancelled) return;
-                if (res && res.hls_url) {
-                    setResolvedUrl(res.hls_url);
-                } else {
-                    setErrored(true);
+        // Step 2 — WebRTC signaling with go2rtc's /api/webrtc endpoint.
+        // Chromium supports WebRTC natively; HLS m3u8 via <video src> does not
+        // work in Chromium without an external JS decoder library.
+        if (!mountedRef.current) return;
+        setStatus('connecting');
+        try {
+            const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+            pcRef.current = pc;
+            pc.addTransceiver('video', { direction: 'recvonly' });
+            pc.addTransceiver('audio', { direction: 'recvonly' });
+
+            pc.ontrack = (e) => {
+                if (!mountedRef.current) return;
+                const v = videoRef.current;
+                if (v && e.streams[0]) { v.srcObject = e.streams[0]; setStatus('connected'); }
+            };
+
+            pc.oniceconnectionstatechange = () => {
+                if (!mountedRef.current) return;
+                const s = pc.iceConnectionState;
+                if (s === 'failed' || s === 'disconnected') {
+                    setStatus('error');
+                    setErrMsg('Connection lost');
+                    retryRef.current = setTimeout(() => { if (mountedRef.current) connect(); }, 4000);
                 }
-            })
-            .catch(() => {
-                if (!cancelled) setErrored(true);
+            };
+
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+
+            // Wait for ICE gathering (go2rtc /api/webrtc is a one-shot exchange, no trickle)
+            await new Promise(resolve => {
+                if (pc.iceGatheringState === 'complete') { resolve(); return; }
+                const t = setTimeout(resolve, 5000);
+                pc.onicegatheringstatechange = () => {
+                    if (pc.iceGatheringState === 'complete') { clearTimeout(t); resolve(); }
+                };
             });
 
-        return () => { cancelled = true; };
+            const resp = await fetch(
+                `http://localhost:1984/api/webrtc?src=${encodeURIComponent(cameraId)}`,
+                { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp }
+            );
+            if (!resp.ok) throw new Error(`go2rtc ${resp.status}`);
+            const answerSdp = await resp.text();
+            await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+        } catch (e) {
+            if (!mountedRef.current) return;
+            setStatus('error');
+            setErrMsg(e.message || 'WebRTC failed');
+            retryRef.current = setTimeout(() => { if (mountedRef.current) connect(); }, 6000);
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [streamUrl, cameraId, rtspUser, rtspPassword]);
 
     React.useEffect(() => {
-        const v = videoRef.current;
-        if (!v || !resolvedUrl) return undefined;
-        const onError = () => setErrored(true);
-        v.addEventListener('error', onError);
-        return () => {
-            v.removeEventListener('error', onError);
-            // Detach src and reset so the previous stream is fully torn down
-            // before the next URL takes over (prevents memory growth on switch).
-            try {
-                v.pause();
-                v.removeAttribute('src');
-                v.load();
-            } catch (_) { /* ignore */ }
-        };
-    }, [resolvedUrl]);
+        mountedRef.current = true;
+        if (streamUrl) connect();
+        return () => { mountedRef.current = false; doCleanup(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [connect]);
 
     if (!streamUrl) return null;
     return (
         <div className="ptz-preview" data-camera-id={cameraId}>
-            {resolvedUrl && (
-                <video
-                    ref={videoRef}
-                    className="ptz-preview-video"
-                    src={resolvedUrl}
-                    autoPlay
-                    muted
-                    playsInline
-                />
-            )}
-            {errored && (
-                <div className="ptz-preview-overlay">No signal</div>
+            <video
+                ref={videoRef}
+                className="ptz-preview-video"
+                autoPlay
+                muted
+                playsInline
+                style={{ display: status === 'connected' ? 'block' : 'none' }}
+            />
+            {status !== 'connected' && (
+                <div className="ptz-preview-overlay">
+                    {(status === 'registering' || status === 'connecting') ? 'Connecting…' : 'No signal'}
+                    {errMsg && status === 'error' && (
+                        <div style={{ fontSize: '10px', opacity: 0.7, marginTop: 4 }}>{errMsg}</div>
+                    )}
+                </div>
             )}
         </div>
     );
