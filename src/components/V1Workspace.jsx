@@ -1,5 +1,8 @@
-// Production AIO — v1.0 Workspace
-// 4-card control surface: PTZ, Video, ATEM, Mixer
+// Production AIO — Workspace
+// Two-card control surface (PTZ + ATEM) over a full-width Scenes rail.
+// PTZ card embeds the optional HLS / HTTP MP4 stream preview alongside the
+// joystick when a camera has stream_url set; otherwise the controls take
+// the full card width.
 
 // ────────────────────────────────────────────────────────────────────────────
 // V1Joystick — visual joystick that emits the same move commands as PTZJoystick.
@@ -297,113 +300,124 @@ function V1PTZCard({
                 </div>
             )}
 
-            {cam && cam.stream_url && (
-                <PtzStreamPreview streamUrl={cam.stream_url} cameraId={cam.id} />
-            )}
-
-            <V1Joystick
-                onMove={(d) => cam && onPTZMove(cam.id, d)}
-                onStop={() => cam && onPTZStop(cam.id)}
-                speedMultiplier={ptzSpeed}
-            />
-
-            <div className="ptz-zoom-controls" style={{ justifyContent: 'center', marginTop: 4, marginBottom: 4 }}>
-                <span className="ptz-zoom-label">Zoom</span>
-                <button
-                    type="button"
-                    className="ptz-zoom-btn"
-                    title="Zoom out (wide)"
-                    onMouseDown={() => cam && onPTZMove(cam.id, { direction: 'zoom_out', speed: zoomSpeed })}
-                    onMouseUp={() => cam && onPTZStop(cam.id)}
-                    onMouseLeave={(e) => { if (e.buttons) cam && onPTZStop(cam.id); }}
-                    onTouchStart={(e) => { e.preventDefault(); cam && onPTZMove(cam.id, { direction: 'zoom_out', speed: zoomSpeed }); }}
-                    onTouchEnd={(e) => { e.preventDefault(); cam && onPTZStop(cam.id); }}
-                >−</button>
-                <button
-                    type="button"
-                    className="ptz-zoom-btn"
-                    title="Zoom in (tele)"
-                    onMouseDown={() => cam && onPTZMove(cam.id, { direction: 'zoom_in', speed: zoomSpeed })}
-                    onMouseUp={() => cam && onPTZStop(cam.id)}
-                    onMouseLeave={(e) => { if (e.buttons) cam && onPTZStop(cam.id); }}
-                    onTouchStart={(e) => { e.preventDefault(); cam && onPTZMove(cam.id, { direction: 'zoom_in', speed: zoomSpeed }); }}
-                    onTouchEnd={(e) => { e.preventDefault(); cam && onPTZStop(cam.id); }}
-                >+</button>
-            </div>
-
-            <div className="slider-row">
-                <div className="slider-head">
-                    <span className="v1-label">Zoom Speed</span>
-                    <span className="slider-val">{zoomSpeed}</span>
-                </div>
-                <input
-                    type="range" min="1" max="7" step="1"
-                    value={zoomSpeed}
-                    onChange={(e) => onZoomSpeedChange(parseInt(e.target.value, 10))}
-                    className="v1-slider"
-                />
-            </div>
-            <div className="slider-row">
-                <div className="slider-head">
-                    <span className="v1-label">Pan/Tilt Speed</span>
-                    <span className="slider-val">{ptzSpeed.toFixed(1)}x</span>
-                </div>
-                <input
-                    type="range" min="0.2" max="2" step="0.1"
-                    value={ptzSpeed}
-                    onChange={(e) => onPtzSpeedChange(parseFloat(e.target.value))}
-                    className="v1-slider"
-                />
-            </div>
-
-            <div className="focus-row">
-                <div className="af-mode-pick">
-                    {[['auto', 'AF'], ['one_push', 'One-Push'], ['manual', 'Manual']].map(([m, label]) => (
-                        <button
-                            key={m}
-                            className={`focus-btn${afMode === m ? ' active' : ''}`}
-                            onClick={() => selectAfMode(m)}
-                            type="button"
-                        >{label}</button>
-                    ))}
-                </div>
-                {afMode === 'manual' && (
-                    <div className="focus-drive-row">
-                        <button
-                            className="focus-btn"
-                            onMouseDown={() => sendFocusDir('near', false)}
-                            onMouseUp={() => sendFocusDir('near', true)}
-                            onMouseLeave={() => sendFocusDir('near', true)}
-                            type="button"
-                        >NEAR</button>
-                        <button
-                            className="focus-btn"
-                            onMouseDown={() => sendFocusDir('far', false)}
-                            onMouseUp={() => sendFocusDir('far', true)}
-                            onMouseLeave={() => sendFocusDir('far', true)}
-                            type="button"
-                        >FAR</button>
+            <div className={`ptz-stage${cam && cam.stream_url ? ' has-preview' : ''}`}>
+                {cam && cam.stream_url ? (
+                    <PtzStreamPreview streamUrl={cam.stream_url} cameraId={cam.id} />
+                ) : (
+                    <div className="ptz-preview ptz-preview-placeholder">
+                        <div className="ptz-preview-overlay">
+                            <span>No preview configured</span>
+                            <span className="ptz-preview-hint">Set Stream URL in Settings → Cameras</span>
+                        </div>
                     </div>
                 )}
-            </div>
-            <div className="tracking-row" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                <button
-                    className={`focus-btn${trackingEnabled ? ' active' : ''}`}
-                    onClick={toggleTracking}
-                    type="button"
-                    title="Toggle onboard auto-tracking (PTZOptics / BirdDog / Lumens)"
-                    style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
-                >
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="6" cy="6" r="2" />
-                        <circle cx="6" cy="6" r="4.5" />
-                        <line x1="6" y1="1" x2="6" y2="0" />
-                        <line x1="6" y1="11" x2="6" y2="12" />
-                        <line x1="1" y1="6" x2="0" y2="6" />
-                        <line x1="11" y1="6" x2="12" y2="6" />
-                    </svg>
-                    <span>Auto-track</span>
-                </button>
+
+                <div className="ptz-controls">
+                    <V1Joystick
+                        onMove={(d) => cam && onPTZMove(cam.id, d)}
+                        onStop={() => cam && onPTZStop(cam.id)}
+                        speedMultiplier={ptzSpeed}
+                    />
+
+                    <div className="ptz-zoom-controls" style={{ justifyContent: 'center', marginTop: 4, marginBottom: 4 }}>
+                        <span className="ptz-zoom-label">Zoom</span>
+                        <button
+                            type="button"
+                            className="ptz-zoom-btn"
+                            title="Zoom out (wide)"
+                            onMouseDown={() => cam && onPTZMove(cam.id, { direction: 'zoom_out', speed: zoomSpeed })}
+                            onMouseUp={() => cam && onPTZStop(cam.id)}
+                            onMouseLeave={(e) => { if (e.buttons) cam && onPTZStop(cam.id); }}
+                            onTouchStart={(e) => { e.preventDefault(); cam && onPTZMove(cam.id, { direction: 'zoom_out', speed: zoomSpeed }); }}
+                            onTouchEnd={(e) => { e.preventDefault(); cam && onPTZStop(cam.id); }}
+                        >−</button>
+                        <button
+                            type="button"
+                            className="ptz-zoom-btn"
+                            title="Zoom in (tele)"
+                            onMouseDown={() => cam && onPTZMove(cam.id, { direction: 'zoom_in', speed: zoomSpeed })}
+                            onMouseUp={() => cam && onPTZStop(cam.id)}
+                            onMouseLeave={(e) => { if (e.buttons) cam && onPTZStop(cam.id); }}
+                            onTouchStart={(e) => { e.preventDefault(); cam && onPTZMove(cam.id, { direction: 'zoom_in', speed: zoomSpeed }); }}
+                            onTouchEnd={(e) => { e.preventDefault(); cam && onPTZStop(cam.id); }}
+                        >+</button>
+                    </div>
+
+                    <div className="slider-row">
+                        <div className="slider-head">
+                            <span className="v1-label">Zoom Speed</span>
+                            <span className="slider-val">{zoomSpeed}</span>
+                        </div>
+                        <input
+                            type="range" min="1" max="7" step="1"
+                            value={zoomSpeed}
+                            onChange={(e) => onZoomSpeedChange(parseInt(e.target.value, 10))}
+                            className="v1-slider"
+                        />
+                    </div>
+                    <div className="slider-row">
+                        <div className="slider-head">
+                            <span className="v1-label">Pan/Tilt Speed</span>
+                            <span className="slider-val">{ptzSpeed.toFixed(1)}x</span>
+                        </div>
+                        <input
+                            type="range" min="0.2" max="2" step="0.1"
+                            value={ptzSpeed}
+                            onChange={(e) => onPtzSpeedChange(parseFloat(e.target.value))}
+                            className="v1-slider"
+                        />
+                    </div>
+
+                    <div className="focus-row">
+                        <div className="af-mode-pick">
+                            {[['auto', 'AF'], ['one_push', 'One-Push'], ['manual', 'Manual']].map(([m, label]) => (
+                                <button
+                                    key={m}
+                                    className={`focus-btn${afMode === m ? ' active' : ''}`}
+                                    onClick={() => selectAfMode(m)}
+                                    type="button"
+                                >{label}</button>
+                            ))}
+                        </div>
+                        {afMode === 'manual' && (
+                            <div className="focus-drive-row">
+                                <button
+                                    className="focus-btn"
+                                    onMouseDown={() => sendFocusDir('near', false)}
+                                    onMouseUp={() => sendFocusDir('near', true)}
+                                    onMouseLeave={() => sendFocusDir('near', true)}
+                                    type="button"
+                                >NEAR</button>
+                                <button
+                                    className="focus-btn"
+                                    onMouseDown={() => sendFocusDir('far', false)}
+                                    onMouseUp={() => sendFocusDir('far', true)}
+                                    onMouseLeave={() => sendFocusDir('far', true)}
+                                    type="button"
+                                >FAR</button>
+                            </div>
+                        )}
+                    </div>
+                    <div className="tracking-row" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                        <button
+                            className={`focus-btn${trackingEnabled ? ' active' : ''}`}
+                            onClick={toggleTracking}
+                            type="button"
+                            title="Toggle onboard auto-tracking (PTZOptics / BirdDog / Lumens)"
+                            style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
+                        >
+                            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                                <circle cx="6" cy="6" r="2" />
+                                <circle cx="6" cy="6" r="4.5" />
+                                <line x1="6" y1="1" x2="6" y2="0" />
+                                <line x1="6" y1="11" x2="6" y2="12" />
+                                <line x1="1" y1="6" x2="0" y2="6" />
+                                <line x1="11" y1="6" x2="12" y2="6" />
+                            </svg>
+                            <span>Auto-track</span>
+                        </button>
+                    </div>
+                </div>
             </div>
 
             <div className="preset-area">
@@ -939,6 +953,82 @@ function V1Shell({
                         </div>
                     )}
                 </div>
+            </div>
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// V1ScenesRail — full-width row of 8 scene slots integrated into the
+// workspace (replaces the old "tacked on" toolbar popover behavior). Click a
+// stored slot to recall, right-click any slot to store the current state,
+// double-click the name to rename.
+// ────────────────────────────────────────────────────────────────────────────
+function V1ScenesRail({
+    storedSceneIds, sceneNames, sceneLoading,
+    onStoreScene, onRecallScene, onSceneNamesChange,
+}) {
+    const [renaming, setRenaming] = React.useState(null); // { id, value } | null
+    if (!onStoreScene || !onRecallScene) return null;
+
+    const commit = (id, value) => {
+        if (!onSceneNamesChange) { setRenaming(null); return; }
+        const trimmed = (value || '').trim();
+        const updated = { ...(sceneNames || {}) };
+        if (trimmed) updated[id] = trimmed; else delete updated[id];
+        onSceneNamesChange(updated);
+        setRenaming(null);
+    };
+
+    return (
+        <div className="scenes-rail">
+            <div className="scenes-rail-head">
+                <span className="v1-label">Scenes</span>
+                <span className="v1-label-dim">Click recall · Right-click store · Double-click rename · Ctrl+1-8</span>
+            </div>
+            <div className="scenes-rail-grid">
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((id) => {
+                    const stored = (storedSceneIds || []).includes(id);
+                    const name = (sceneNames || {})[id];
+                    const isLoading = sceneLoading && sceneLoading.id === id;
+                    const isRenaming = renaming?.id === id;
+                    return (
+                        <div
+                            key={id}
+                            className={`scene-slot${stored ? ' stored' : ''}${isLoading ? ' loading' : ''}`}
+                            onClick={() => !isRenaming && stored && !isLoading && onRecallScene(id)}
+                            onContextMenu={(e) => {
+                                e.preventDefault();
+                                if (!isLoading && !isRenaming) onStoreScene(id);
+                            }}
+                            onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                if (onSceneNamesChange && !isLoading) setRenaming({ id, value: name || '' });
+                            }}
+                            title={stored ? `Recall ${name || `Scene ${id}`}` : `Empty slot — right-click to store`}
+                        >
+                            <span className="scene-slot-n">{id}</span>
+                            {isRenaming ? (
+                                <input
+                                    className="scene-slot-rename"
+                                    value={renaming.value}
+                                    autoFocus
+                                    onChange={(e) => setRenaming(r => ({ ...r, value: e.target.value }))}
+                                    onBlur={() => commit(id, renaming.value)}
+                                    onKeyDown={(e) => {
+                                        e.stopPropagation();
+                                        if (e.key === 'Enter') commit(id, renaming.value);
+                                        if (e.key === 'Escape') setRenaming(null);
+                                    }}
+                                    onClick={(e) => e.stopPropagation()}
+                                    maxLength={16}
+                                />
+                            ) : (
+                                <span className="scene-slot-name">{name || (stored ? `Scene ${id}` : 'Empty')}</span>
+                            )}
+                        </div>
+                    );
+                })}
             </div>
         </div>
     );

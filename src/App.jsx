@@ -1990,6 +1990,15 @@ function App() {
                                 </div>
                             )}
 
+                            {/* Scenes Rail — full-width integrated row */}
+                            <V1ScenesRail
+                                storedSceneIds={storedSceneIds}
+                                sceneNames={sceneNames}
+                                sceneLoading={sceneLoading}
+                                onStoreScene={connectedChurch && !connectedChurch._relay ? handleStoreScene : null}
+                                onRecallScene={connectedChurch ? handleRecallScene : null}
+                                onSceneNamesChange={connectedChurch && !connectedChurch._relay ? handleSceneNamesChange : null}
+                            />
                         </div>
                         </div>
                     )}
