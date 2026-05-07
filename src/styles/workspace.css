@@ -178,6 +178,7 @@
 .ptz-stage {
     display: flex;
     flex-direction: row;
+    align-items: flex-start;     /* preview keeps its 16:9; controls stay natural height */
     flex: 0 0 auto;
     border-bottom: 1px solid var(--line);
     min-height: 0;
@@ -187,7 +188,9 @@
     min-width: 0;
     border-bottom: none;
     border-right: 1px solid var(--line);
-    aspect-ratio: auto;
+    /* Force 16:9 — preview tile scales to fill the flex width; the inner
+     * <video> element fits-contain to preserve the source frame. */
+    aspect-ratio: 16 / 9;
 }
 .ptz-stage .ptz-preview-video { object-fit: contain; }
 .ptz-preview-placeholder {
@@ -318,8 +321,10 @@
 .preset-btn:hover:not(.active) { background: var(--card-3); color: var(--fg); }
 .preset-btn.recording { border-color: var(--program); color: #f3a299; }
 
-.preset-anim-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; flex: 1; min-height: 0; }
-.preset-anim-row { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 8px; background: var(--card-2); border: 1px solid var(--line); border-radius: 3px; color: var(--fg); cursor: pointer; font-family: var(--mono-v1); }
+/* Cap visible rows at 6 — both still (12 slots) and anim (6 slots) tabs share
+ * the same max-height so the still tab scrolls instead of expanding the card. */
+.preset-anim-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; flex: 1; min-height: 0; max-height: calc(6 * 36px + 5 * 4px); }
+.preset-anim-row { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 8px; background: var(--card-2); border: 1px solid var(--line); border-radius: 3px; color: var(--fg); cursor: default; font-family: var(--mono-v1); }
 .preset-anim-row:hover { background: var(--card-3); }
 .preset-anim-row.active { background: var(--active-bg); border-color: var(--active); color: #8aaaff; }
 .preset-anim-row.recording { background: var(--program-bg); border-color: var(--program); color: #f3a299; }

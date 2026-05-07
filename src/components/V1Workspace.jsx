@@ -257,7 +257,8 @@ function V1PTZCard({
         onSendCommand('PTZ_TRACKING', { camera_id: cam.id, enabled: next });
     };
 
-    const presetSlots = Array.from({ length: 10 }, (_, i) => i + 1);
+    // 12 slots; the list caps visible rows at 6 via CSS max-height + overflow-y.
+    const presetSlots = Array.from({ length: 12 }, (_, i) => i + 1);
     const camAnimPresets = (cam && animationPresets[cam.id]) || {};
     const recState = (cam && animRecording[cam.id]) || null;
     const playState = (cam && animPlaying[cam.id]) || null;

@@ -66,7 +66,19 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const handleCameraChange = (index, field, value) => {
         setFormData(prev => {
             const cameras = [...prev.cameras];
-            cameras[index] = { ...cameras[index], [field]: value };
+            const current = cameras[index];
+            const next = { ...current, [field]: value };
+            // When the IP looks complete and the user hasn't set a custom stream URL,
+            // auto-fill with the PTZOptics default (rtsp://<ip>:554/1). Don't overwrite
+            // a URL the user has already entered.
+            if (
+                field === 'ip'
+                && (!current.stream_url || current.stream_url === '')
+                && /^\d{1,3}(\.\d{1,3}){3}$/.test(value)
+            ) {
+                next.stream_url = `rtsp://${value}:554/1`;
+            }
+            cameras[index] = next;
             return { ...prev, cameras };
         });
     };

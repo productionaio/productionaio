@@ -1045,6 +1045,19 @@ function App() {
                 }
             } else if (data.reconnecting) {
                 setRelayBridgeReconnecting(true);
+            } else if (data.error) {
+                // Hard failure (e.g. websockets module missing). Clear the
+                // reconnecting spinner and surface the actionable message so
+                // the UI doesn't sit on "connecting…" forever.
+                setRelayBridgeReconnecting(false);
+                setBridgeStatus(prev => ({
+                    ...prev,
+                    relay: { connected: false, error: data.error, message: data.message }
+                }));
+                const title = data.error === 'websockets-missing'
+                    ? 'Relay unavailable'
+                    : 'Relay error';
+                toast.error(title, data.message || 'Relay bridge could not start.');
             }
         };
 
@@ -1336,6 +1349,16 @@ function App() {
             if (persistentId) bridgeData.persistent_id = persistentId;
             const resp = await handleCommand('START_RELAY_BRIDGE', bridgeData);
             console.log('🔗 Relay bridge response:', resp);
+            // Hard error from the backend (e.g. missing websockets dep). Don't
+            // sit on a 16-second join-code poll — surface the actionable message
+            // immediately so the user knows what to do.
+            if (resp?.status === 'error') {
+                const title = resp.error_code === 'websockets-missing'
+                    ? 'Relay unavailable'
+                    : 'Relay bridge failed to start';
+                toast.error(title, resp.message || 'Could not start the relay bridge.');
+                return;
+            }
             // Poll for join code with retries (relay connection takes a moment)
             const pollJoinCode = async (retries) => {
                 try {

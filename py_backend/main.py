@@ -832,19 +832,35 @@ def dispatch_command(cmd_type, data):
         bridge_name = data.get('bridge_name', 'Unnamed Bridge')
         metadata = data.get('metadata', {})
         persistent_id = data.get('persistent_id', None)
+        # Fail fast if the websockets dependency is missing — otherwise the
+        # relay thread silently exits and the UI sits on "connecting…" until
+        # the join-code poll gives up. Returning an error here lets the
+        # frontend show a clear, actionable message to the user.
         try:
-            start_relay_client(
-                dispatch_fn=dispatch_command,
-                relay_url=relay_url,
-                relay_token=relay_token,
-                bridge_name=bridge_name,
-                metadata=metadata,
-                persistent_id=persistent_id,
-                notify_fn=publish_event,
-            )
-            response["message"] = f"Relay bridge starting: {bridge_name}"
-        except Exception as e:
-            response = {"status": "error", "message": f"Failed to start relay bridge: {str(e)}"}
+            import websockets  # noqa: F401
+        except ImportError:
+            response = {
+                "status": "error",
+                "error_code": "websockets-missing",
+                "message": (
+                    'The Python "websockets" package is not installed in this '
+                    'environment. Run: pip3 install websockets'
+                ),
+            }
+        else:
+            try:
+                start_relay_client(
+                    dispatch_fn=dispatch_command,
+                    relay_url=relay_url,
+                    relay_token=relay_token,
+                    bridge_name=bridge_name,
+                    metadata=metadata,
+                    persistent_id=persistent_id,
+                    notify_fn=publish_event,
+                )
+                response["message"] = f"Relay bridge starting: {bridge_name}"
+            except Exception as e:
+                response = {"status": "error", "message": f"Failed to start relay bridge: {str(e)}"}
 
     elif cmd_type == 'UPDATE_RELAY_METADATA':
         try:

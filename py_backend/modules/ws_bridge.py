@@ -414,7 +414,25 @@ def _run_relay_client(metadata: Dict[str, Any], generation: int = 0):
     try:
         import websockets
     except ImportError:
-        print("  ⚠️  websockets package not installed — relay mode disabled", flush=True)
+        msg = (
+            'The Python "websockets" package is not installed in this environment. '
+            'Run: pip3 install websockets'
+        )
+        print(f"  ⚠️  websockets package not installed — relay mode disabled", flush=True)
+        print(f"     Install with: pip3 install websockets", flush=True)
+        # Surface the failure to the frontend so the UI doesn't sit on
+        # "connecting…" forever. The handler reads `error` to render a clear
+        # actionable message instead of a generic spinner.
+        if _relay_notify_fn:
+            try:
+                _relay_notify_fn('RELAY_BRIDGE_STATUS', {
+                    'connected': False,
+                    'reconnecting': False,
+                    'error': 'websockets-missing',
+                    'message': msg,
+                })
+            except Exception:
+                pass
         return
 
     _relay_loop = asyncio.new_event_loop()
