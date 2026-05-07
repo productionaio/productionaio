@@ -298,12 +298,16 @@ def _detect_input_count(switcher) -> int:
         pass
 
     # Fallback: walk inputProperties for indices 1..40 and count only entries
-    # that report as real external video inputs. ATEMs expose many non-physical
-    # sources at low indices (Black=1, ColorBars=2, MediaPlayer=3-4, M/E
-    # outputs, AUX channels) — including those would massively over-report
-    # the input count (e.g. 24 for a Mini that has 8 real HDMI inputs). Filter
-    # by portType.value == 0 (external) and externalPortType.value != 0
-    # (HDMI/SDI, not internal).
+    # that report as real physical inputs.  ATEMs expose many non-physical
+    # sources at low indices (Black, ColorBars, MediaPlayer, M/E outputs,
+    # AUX channels) — including those would massively over-report the input
+    # count (e.g. 24 for a Mini that has 8 real HDMI inputs).
+    #
+    # Primary signal: ATEMExternalPortTypes — internal=0, sdi=1, hdmi=2,
+    # composite=3, component=4, sVideo=5. Anything > 0 is a real physical
+    # connector. portType (ATEMSwitcherPortTypes) is unreliable on some
+    # firmware versions, so we lead with externalPortType. If it's missing
+    # entirely we fall through to the name-presence heuristic.
     last_real = 0
     misses_in_a_row = 0
     try:
@@ -321,31 +325,35 @@ def _detect_input_count(switcher) -> int:
                     break
                 continue
 
-            # Only count real external video inputs. ATEMSwitcherPortTypes:
-            # external=0, black=1, colorBars=2, mediaPlayerFill=4,
-            # mEOutput=128, auxiliary=129, etc. We want exactly value==0.
-            port_type = getattr(prop, 'portType', None)
-            port_type_val = getattr(port_type, 'value', None)
-            if port_type_val is None:
-                # Some PyATEMMax versions expose portType as an int directly
-                port_type_val = port_type if isinstance(port_type, int) else None
-
+            # externalPortType is the authoritative signal: 0 means "internal"
+            # (Black / ColorBars / MediaPlayer / M-E / AUX), > 0 means a real
+            # physical input (SDI/HDMI/Composite/etc.).
             ext_port_type = getattr(prop, 'externalPortType', None)
             ext_port_type_val = getattr(ext_port_type, 'value', None)
-            if ext_port_type_val is None:
-                ext_port_type_val = ext_port_type if isinstance(ext_port_type, int) else None
+            if ext_port_type_val is None and isinstance(ext_port_type, int):
+                ext_port_type_val = ext_port_type
 
-            is_external = (port_type_val == 0)
-            is_real_signal = (ext_port_type_val is None) or (ext_port_type_val != 0)
+            counts_as_real = None
+            if ext_port_type_val is not None:
+                # Definitive answer — internal -> skip, real connector -> count.
+                counts_as_real = (ext_port_type_val > 0)
+            else:
+                # Older firmware / PyATEMMax versions don't populate this field.
+                # Fall through to the original heuristic: a populated name means
+                # the slot exists, even if we can't classify it.
+                short = str(getattr(prop, 'shortName', '') or '').strip()
+                long_ = str(getattr(prop, 'longName', '') or '').strip()
+                if short or long_:
+                    counts_as_real = True
 
-            if is_external and is_real_signal:
+            if counts_as_real:
                 last_real = i
                 misses_in_a_row = 0
             else:
-                # Not a real input — but don't terminate the scan yet; some
-                # ATEMs interleave aux/M/E entries with real inputs in the
-                # property table. Only break after several misses past a
-                # known-good index.
+                # Internal source or empty slot — don't bail immediately because
+                # some ATEMs interleave M/E and AUX entries with real inputs in
+                # the property table. Break only after several consecutive
+                # misses past a known-good index.
                 misses_in_a_row += 1
                 if last_real and misses_in_a_row >= 4:
                     break

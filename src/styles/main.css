@@ -1403,6 +1403,26 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 
 .camera-rtsp-input:focus { outline: none; border-color: var(--active); background: var(--card-3); }
 
+.camera-rtsp-auth-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.camera-rtsp-auth-input {
+  width: 100%;
+  padding: 6px 8px; border: 1px solid var(--line);
+  border-radius: 3px; color: var(--fg);
+  background: var(--card-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.camera-rtsp-auth-input:focus { outline: none; border-color: var(--active); background: var(--card-3); }
+
 /* ────────────────────── Device Cards ────────────────────── */
 
 .device-card {
