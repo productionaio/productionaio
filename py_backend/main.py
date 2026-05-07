@@ -58,8 +58,6 @@ _args = _parser.parse_args()
 if _args.config_dir:
     os.makedirs(_args.config_dir, exist_ok=True)
     CONFIG_PATH = os.path.join(_args.config_dir, 'config.json')
-    # Expose the writable data dir to other modules (stream_server uses it
-    # for go2rtc binary/config download, which can't live inside the .app).
     os.environ['PAIO_DATA_DIR'] = _args.config_dir
 else:
     CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')
@@ -126,13 +124,8 @@ try:
     from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status, send_visca_focus_command, send_visca_tracking_command
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status, get_atem_labels, set_atem_notify_fn
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
-    from modules.stream_server import start_stream_server, stop_stream_server, add_stream, ensure_streams_registered, is_running as stream_server_running
-    from modules.video_capture import configure_capture as configure_decklink, start_capture as start_decklink, stop_capture as stop_decklink, list_capture_devices, register_devices_as_streams
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
     from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
-    from modules.x32_client import connect_x32, disconnect_x32, set_fader as x32_set_fader, set_mute as x32_set_mute, get_state as x32_get_state, get_status as x32_get_status, set_broadcast_callback as x32_set_broadcast_callback
-    from modules.stream_output import start_stream as stream_start, stop_stream as stream_stop, stop_all as stream_stop_all, get_status as stream_get_status
-    from modules import ai_engine
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -172,20 +165,8 @@ print(f"📡 Listening on tcp://127.0.0.1:{_zmq_port}", flush=True)
 # Module-level bind IP for hardware connections (set by CONNECT_CHURCH from device_interface)
 _device_bind_ip = None
 
-# Track the currently connected ATEM id so ai_engine knows where to dispatch cuts.
+# Track the currently connected ATEM id.
 _active_atem_id = None
-
-
-def _current_atem_id():
-    return _active_atem_id
-
-
-# Wire ai_engine to backend command paths once at module load.
-ai_engine.initialize(
-    send_atem_fn=send_atem_command,
-    recall_ptz_fn=recall_preset,
-    atem_id_supplier_fn=_current_atem_id,
-)
 
 
 def _is_valid_ip(ip):
@@ -312,40 +293,6 @@ def dispatch_command(cmd_type, data):
                 visca_successes[cam_id] = None  # null = not configured (vs False = failed)
                 print(f"  ⏭️  Camera {cam_id}: IP blank — skipping")
 
-        # Queue camera RTSP streams (go2rtc will be started after all are queued)
-        for camera in cameras:
-            cam_id = camera.get('id', '')
-            rtsp_url = (camera.get('rtsp_url') or '').strip()
-            if rtsp_url and cam_id:
-                add_stream(cam_id, rtsp_url)
-                print(f"  📹 Stream queued: {cam_id} -> {rtsp_url}")
-
-        # DeckLink SDI capture (also queues streams via add_stream)
-        decklink_cfg = data.get('decklink', {})
-        if decklink_cfg.get('enabled'):
-            configure_decklink(decklink_cfg)
-            start_decklink()
-        else:
-            # No DeckLink — start go2rtc now with any RTSP streams
-            ensure_streams_registered()
-
-        # Enumerate capture devices so the frontend knows what's available.
-        # We list only — we do NOT register exec sources here, so go2rtc won't
-        # hold any camera resource until the user actually starts a stream.
-        capture_devices = []
-        try:
-            from modules.video_capture import refresh_capture_devices, list_capture_devices
-            refresh_capture_devices()
-            raw_devices = list_capture_devices()
-            # Annotate with the streamId they'll get when registered (capture_N)
-            from modules.video_capture import CAPTURE_STREAM_PREFIX
-            for dev in raw_devices:
-                dev['streamId'] = f"{CAPTURE_STREAM_PREFIX}{dev['index']}"
-            capture_devices = raw_devices
-            print(f"  📷 Found {len(capture_devices)} capture device(s)")
-        except Exception as e:
-            print(f"  ⚠️ Capture device scan failed: {e}", flush=True)
-
         atem_ip = data.get('atem_ip', '').strip()
         atem_id = data.get('atem_id', 'atem1')
         atem_success = False
@@ -354,44 +301,11 @@ def dispatch_command(cmd_type, data):
         else:
             print(f"  ⏭️  ATEM IP blank or invalid — skipping ATEM connection")
 
-        # Track the active ATEM id so ai_engine can dispatch cuts to the right switcher.
         _active_atem_id = atem_id if atem_success else None
-
-        # Audio mixer (X32/M32)
-        mixer_ip = (data.get('mixer_ip') or '').strip()
-        mixer_connected = False
-        mixer_state = None
-        mix_bus = None
-        if _is_valid_ip(mixer_ip):
-            try:
-                mix_bus = data.get('mixer_bus') or None
-                mixer_state = connect_x32(mixer_ip, 10023, mix_bus=mix_bus, source_ip=_device_bind_ip)
-                mixer_connected = True
-            except Exception as e:
-                print(f"  ⚠️ Mixer connection failed: {e}")
-        else:
-            if mixer_ip.upper() in ('SIM', 'SIMULATOR'):
-                try:
-                    mix_bus = data.get('mixer_bus') or None
-                    mixer_state = connect_x32(mixer_ip, 10023, mix_bus=mix_bus)
-                    mixer_connected = True
-                except Exception:
-                    pass
 
         response["message"] = f"Connected to {church_name}"
         response["cameras"] = visca_successes
         response["atem_connected"] = atem_success
-        response["mixer_connected"] = mixer_connected
-        response["capture_devices"] = capture_devices
-        if mixer_state:
-            response["mixer"] = mixer_state
-
-        # Register broadcast callback so x32 events reach WebSocket operators
-        if mixer_connected:
-            try:
-                x32_set_broadcast_callback(broadcast_event)
-            except Exception as e:
-                print(f"  ⚠️ Could not set x32 broadcast callback: {e}", flush=True)
 
         # Update API state cache
         update_state("connected", True)
@@ -399,15 +313,6 @@ def dispatch_command(cmd_type, data):
         update_state("cameras", visca_successes)
         update_state("atem", {"id": atem_id, "ip": atem_ip, "connected": atem_success})
         publish_event("CONNECTED", {"church": church_name})
-
-        # Configure AI production engine from profile (no-op when disabled).
-        try:
-            ai_cfg = data.get('ai_production') or {}
-            ai_engine.configure(ai_cfg)
-            if ai_cfg.get('enabled'):
-                ai_engine.start()
-        except Exception as e:
-            print(f"  ⚠️ AI engine init failed: {e}")
 
         # Auto-save last connected profile + ensure profile exists in config
         try:
@@ -435,7 +340,7 @@ def dispatch_command(cmd_type, data):
         except Exception:
             pass
 
-        # Gather ATEM labels and mixer channel names for relay metadata
+        # Gather ATEM labels for relay metadata
         atem_labels = {}
         if atem_success:
             try:
@@ -444,23 +349,13 @@ def dispatch_command(cmd_type, data):
             except Exception:
                 pass
 
-        channel_names = {}
-        if mixer_state and mixer_state.get('channels'):
-            for idx, ch in mixer_state['channels'].items():
-                if ch.get('name'):
-                    channel_names[str(idx)] = ch['name']
-
         # Push updated metadata to relay so operators see labels on join/reconnect
         try:
             relay_meta = {
-                'mixer_type': 'x32' if mixer_connected else None,
-                'mixer_ip': mixer_ip,
-                'mixer_bus': mix_bus,
                 'cameras': visca_successes,
                 'atem_ip': atem_ip,
                 'atem_inputs': data.get('atem_inputs', 8),
                 'atem_labels': atem_labels,
-                'channel_names': channel_names,
             }
             update_relay_metadata(relay_meta)
         except Exception:
@@ -473,11 +368,7 @@ def dispatch_command(cmd_type, data):
             "atem_connected": atem_success,
             "atem_ip": atem_ip,
             "atem_id": atem_id,
-            "mixer_connected": mixer_connected,
-            "mixer_ip": mixer_ip,
             "atem_labels": atem_labels,
-            "channel_names": channel_names,
-            "mixer_bus": mix_bus,
         })
 
     elif cmd_type == 'ATEM_COMMAND':
@@ -490,19 +381,8 @@ def dispatch_command(cmd_type, data):
 
     elif cmd_type == 'DISCONNECT_CHURCH':
         print("🔌 Disconnecting from church...")
-        try:
-            ai_engine.stop()
-        except Exception:
-            pass
         disconnect_visca()
         disconnect_atem()
-        try:
-            disconnect_x32()
-        except Exception:
-            pass
-        stop_decklink()
-        stream_stop_all()
-        stop_stream_server()
         _active_atem_id = None
         response["message"] = "Disconnected"
         update_state("connected", False)
@@ -817,21 +697,6 @@ def dispatch_command(cmd_type, data):
                         print(f"📍 Scene recall: PTZ {cam_id} -> preset {preset_id}")
                     except Exception as pe:
                         print(f"⚠️ Scene recall PTZ failed for {cam_id}: {pe}")
-                # Restore mixer mute states
-                mixer_mutes = scene_data.get('mixer', {})
-                if mixer_mutes:
-                    try:
-                        for ch_idx, muted in (mixer_mutes.get('channels') or {}).items():
-                            x32_set_mute('ch', int(ch_idx), muted)
-                        for dca_idx, muted in (mixer_mutes.get('dcas') or {}).items():
-                            x32_set_mute('dca', int(dca_idx), muted)
-                        for bus_idx, muted in (mixer_mutes.get('buses') or {}).items():
-                            x32_set_mute('bus', int(bus_idx), muted)
-                        if 'main' in mixer_mutes:
-                            x32_set_mute('main', 0, mixer_mutes['main'])
-                        print(f"🔇 Scene recall: mixer mutes restored")
-                    except Exception as me:
-                        print(f"⚠️ Scene recall mixer mutes failed: {me}")
                 response["message"] = f"Scene {scene_id} recalled"
                 response["scene_data"] = scene_data
                 print(f"📍 Recalled scene: {scene_id}")
@@ -858,82 +723,9 @@ def dispatch_command(cmd_type, data):
         except Exception as e:
             response = {"status": "error", "message": f"Failed to load scenes: {str(e)}"}
 
-    elif cmd_type == 'LIST_CAPTURE_DEVICES':
-        try:
-            # Force a hardware re-scan — AVFoundation only exposes DeckLink
-            # sub-devices when they're receiving a signal, so the cache from
-            # a cold-start scan (before user plugs in SDI) would stay empty.
-            from modules.video_capture import refresh_capture_devices
-            refresh_capture_devices()
-            devices = list_capture_devices()
-            response["devices"] = devices
-            response["message"] = f"Found {len(devices)} capture device(s)"
-            # Best-effort: register with go2rtc if it's already running.
-            # This may fail if called from the setup wizard before connecting
-            # to a church (go2rtc not yet started) — that's fine.
-            try:
-                devices = register_devices_as_streams(devices)
-                ensure_streams_registered()
-            except Exception:
-                pass
-        except Exception as e:
-            response["devices"] = []
-            response["message"] = f"Device scan error: {str(e)}"
-
-    elif cmd_type == 'START_STREAM':
-        stream_id = data.get('stream_id', 'stream-1')
-        source = data.get('source', '')
-        # If source is a capture device (capture_N), register it with go2rtc
-        # on demand now — this is the moment we actually need the camera.
-        if source.startswith('capture_'):
-            try:
-                from modules.video_capture import refresh_capture_devices, register_devices_as_streams, list_capture_devices
-                refresh_capture_devices()
-                devices = list_capture_devices()
-                register_devices_as_streams(devices)
-                ensure_streams_registered()
-                print(f"  📷 Registered capture sources for streaming", flush=True)
-                # Give go2rtc a moment to start/reload with the new source
-                time.sleep(1.5)
-            except Exception as e:
-                print(f"  ⚠️ Could not register capture source: {e}", flush=True)
-        result = stream_start(stream_id, data)
-        response.update(result)
-
-    elif cmd_type == 'STOP_STREAM':
-        stream_id = data.get('stream_id', 'stream-1')
-        result = stream_stop(stream_id)
-        response.update(result)
-
-    elif cmd_type == 'STREAM_STATUS':
-        response["streams"] = stream_get_status()
-        response["message"] = "Stream status"
-
     elif cmd_type == 'BRIDGE_STATUS':
         response["bridge"] = bridge_get_status()
         response["message"] = "Bridge status"
-
-    elif cmd_type == 'VIDEO_OFFER':
-        # WebRTC signaling proxy: operator sends SDP offer, we forward to go2rtc.
-        # go2rtc handles quality negotiation natively via WebRTC codec negotiation —
-        # no server-side re-encoding needed.
-        stream_src = data.get('src', 'decklink-multiview')
-        sdp_offer = data.get('offer', '')
-        if not sdp_offer:
-            response = {"status": "error", "message": "No SDP offer provided"}
-        else:
-            try:
-                from modules.stream_server import GO2RTC_PORT
-                from urllib import request as urlreq
-                url = f"http://localhost:{GO2RTC_PORT}/api/webrtc?src={stream_src}"
-                req = urlreq.Request(url, data=sdp_offer.encode('utf-8'), method='POST')
-                req.add_header('Content-Type', 'application/sdp')
-                with urlreq.urlopen(req, timeout=10) as resp:
-                    answer = resp.read().decode('utf-8')
-                response["answer"] = answer
-                response["message"] = "WebRTC answer generated"
-            except Exception as e:
-                response = {"status": "error", "message": f"WebRTC signaling failed: {str(e)}"}
 
     elif cmd_type == 'PING':
         response["message"] = "pong"
@@ -979,17 +771,9 @@ def dispatch_command(cmd_type, data):
         response["message"] = "Ping complete"
 
     elif cmd_type == 'QUERY_DEVICE_STATUS':
-        mixer_status = x32_get_status()
         response["devices"] = {
             "atem": atem_get_status(),
             "cameras": visca_get_status(),
-            "mixer": {
-                "connected": mixer_status.get("connected", False),
-                "sim": mixer_status.get("sim", False),
-            },
-            "go2rtc": {
-                "running": stream_server_running(),
-            },
         }
         response["message"] = "Device status"
 
@@ -1080,184 +864,6 @@ def dispatch_command(cmd_type, data):
         except Exception as e:
             response = {"status": "error", "message": f"Failed to stop relay bridge: {str(e)}"}
 
-    # ── Audio Mixer (X32/M32) ─────────────────────────────────────
-    elif cmd_type == 'CONNECT_MIXER':
-        mixer_ip = (data.get('ip') or '').strip()
-        mixer_port = data.get('port', 10023)
-        mix_bus = data.get('mix_bus') or None  # e.g. '01' for Bus 1
-        try:
-            state = connect_x32(mixer_ip, mixer_port, mix_bus=mix_bus)
-            response["mixer"] = state
-            response["message"] = f"Mixer connected: {mixer_ip}"
-        except Exception as e:
-            response = {"status": "error", "message": f"Mixer connection failed: {str(e)}"}
-
-    elif cmd_type == 'DISCONNECT_MIXER':
-        try:
-            disconnect_x32()
-            response["message"] = "Mixer disconnected"
-        except Exception as e:
-            response = {"status": "error", "message": f"Mixer disconnect failed: {str(e)}"}
-
-    elif cmd_type == 'MIXER_FADER':
-        target = data.get('target', 'ch')  # 'ch', 'dca', 'bus', 'main'
-        index = data.get('index', 1)
-        value = data.get('value', 0.0)
-        bus = data.get('bus')  # Optional: send level to this bus
-        try:
-            x32_set_fader(target, index, value, bus=bus)
-            response["message"] = f"Fader set: {target}/{index} = {value}"
-        except Exception as e:
-            response = {"status": "error", "message": f"Mixer fader failed: {str(e)}"}
-
-    elif cmd_type == 'MIXER_MUTE':
-        target = data.get('target', 'ch')
-        index = data.get('index', 1)
-        muted = data.get('muted', True)
-        bus = data.get('bus')
-        try:
-            x32_set_mute(target, index, muted, bus=bus)
-            response["message"] = f"Mute set: {target}/{index} = {muted}"
-        except Exception as e:
-            response = {"status": "error", "message": f"Mixer mute failed: {str(e)}"}
-
-    elif cmd_type == 'QUERY_MIXER_STATE':
-        try:
-            state = x32_get_state()
-            response["mixer"] = state
-            response["message"] = "Mixer state retrieved"
-        except Exception as e:
-            response = {"status": "error", "message": f"Mixer query failed: {str(e)}"}
-
-    elif cmd_type == 'MIXER_SET_PAN':
-        try:
-            from modules.x32_client import set_pan as x32_set_pan
-            x32_set_pan(data.get('target', 'ch'), data.get('index', 1), data.get('value', 0.5))
-            response["message"] = "Pan set"
-        except Exception as e:
-            response = {"status": "error", "message": str(e)}
-
-    elif cmd_type == 'MIXER_RENAME':
-        try:
-            from modules.x32_client import set_name as x32_set_name
-            x32_set_name(data.get('target', 'ch'), data.get('index', 1), data.get('name', ''))
-            response["message"] = "Channel renamed"
-        except Exception as e:
-            response = {"status": "error", "message": str(e)}
-
-    elif cmd_type == 'MIXER_SET_EQ':
-        try:
-            from modules.x32_client import set_eq as x32_set_eq
-            x32_set_eq(data.get('channel', 1), data.get('band', 1), data.get('param', 'g'), data.get('value', 0))
-            response["message"] = "EQ set"
-        except Exception as e:
-            response = {"status": "error", "message": str(e)}
-
-    elif cmd_type == 'MIXER_SET_GATE':
-        try:
-            from modules.x32_client import set_gate as x32_set_gate
-            x32_set_gate(data.get('channel', 1), data.get('param', 'thr'), data.get('value', 0))
-            response["message"] = "Gate set"
-        except Exception as e:
-            response = {"status": "error", "message": str(e)}
-
-    elif cmd_type == 'MIXER_SET_DYN':
-        try:
-            from modules.x32_client import set_dyn as x32_set_dyn
-            x32_set_dyn(data.get('channel', 1), data.get('param', 'thr'), data.get('value', 0))
-            response["message"] = "Dynamics set"
-        except Exception as e:
-            response = {"status": "error", "message": str(e)}
-
-    elif cmd_type == 'MIXER_SET_SOURCE':
-        try:
-            from modules.x32_client import set_source as x32_set_source
-            x32_set_source(data.get('channel', 1), data.get('source', 0))
-            response["message"] = "Source set"
-        except Exception as e:
-            response = {"status": "error", "message": str(e)}
-
-    # ── AI Production (Phase 5a) ─────────────────────────────────
-    elif cmd_type == 'GET_AI_PRODUCTION_CONFIG':
-        try:
-            response["config"] = ai_engine.get_config()
-            response["message"] = "AI production config"
-        except Exception as e:
-            response = {"status": "error", "message": str(e)}
-
-    elif cmd_type == 'SET_AI_PRODUCTION_CONFIG':
-        try:
-            new_cfg = data.get('config') or {}
-            project_name = data.get('project_name') or ''
-            ai_engine.configure(new_cfg)
-
-            # Persist into the profile so it survives reconnects.
-            if project_name:
-                cfg_file = _read_config()
-                churches = cfg_file.get('churches', [])
-                proj_idx = next(
-                    (i for i, c in enumerate(churches) if c.get('name') == project_name),
-                    None,
-                )
-                if proj_idx is not None:
-                    churches[proj_idx]['ai_production'] = ai_engine.get_config()
-                    cfg_file['churches'] = churches
-                    _write_config(cfg_file)
-
-            # Reflect the enabled flag on the live engine.
-            if ai_engine.get_config().get('enabled'):
-                ai_engine.start()
-            else:
-                ai_engine.stop()
-
-            response["config"] = ai_engine.get_config()
-            response["message"] = "AI production config updated"
-        except Exception as e:
-            response = {"status": "error", "message": str(e)}
-
-    elif cmd_type == 'SET_AI_PRODUCTION_ENABLED':
-        try:
-            enabled = bool(data.get('enabled', False))
-            project_name = data.get('project_name') or ''
-            ai_engine.set_enabled(enabled)
-
-            if project_name:
-                cfg_file = _read_config()
-                churches = cfg_file.get('churches', [])
-                proj_idx = next(
-                    (i for i, c in enumerate(churches) if c.get('name') == project_name),
-                    None,
-                )
-                if proj_idx is not None:
-                    section = churches[proj_idx].get('ai_production') or {}
-                    section['enabled'] = enabled
-                    churches[proj_idx]['ai_production'] = section
-                    cfg_file['churches'] = churches
-                    _write_config(cfg_file)
-
-            response["config"] = ai_engine.get_config()
-            response["state"] = ai_engine.get_state()
-            response["message"] = f"AI production {'enabled' if enabled else 'disabled'}"
-        except Exception as e:
-            response = {"status": "error", "message": str(e)}
-
-    elif cmd_type == 'GET_AI_PRODUCTION_STATE':
-        try:
-            response["state"] = ai_engine.get_state()
-            response["config"] = ai_engine.get_config()
-            response["message"] = "AI production state"
-        except Exception as e:
-            response = {"status": "error", "message": str(e)}
-
-    elif cmd_type == 'AI_PRODUCTION_OVERRIDE':
-        try:
-            duration_s = float(data.get('duration_s', 30.0))
-            ai_engine.override(duration_s)
-            response["state"] = ai_engine.get_state()
-            response["message"] = f"AI production paused for {int(duration_s)}s"
-        except Exception as e:
-            response = {"status": "error", "message": str(e)}
-
     elif cmd_type == 'RESET_ALL':
         # Wipe all persistent data — config.json back to empty
         try:
@@ -1276,10 +882,6 @@ def dispatch_command(cmd_type, data):
                 disconnect_visca()
             except Exception:
                 pass
-            try:
-                disconnect_x32()
-            except Exception:
-                pass
 
             _write_config({})
 
@@ -1294,16 +896,6 @@ def dispatch_command(cmd_type, data):
         # and call sys.exit(0) — producing a clean exit code that won't trigger
         # the crash-restart logic in main.js.
         print("🛑 Received SHUTDOWN command — initiating clean exit", flush=True)
-        # Stop go2rtc and streaming even if DISCONNECT_CHURCH was never called
-        # (e.g. user quit the app without explicitly disconnecting).
-        try:
-            stream_stop_all()
-        except Exception:
-            pass
-        try:
-            stop_stream_server()
-        except Exception:
-            pass
         _shutdown_event.set()
         response["message"] = "Shutdown initiated"
 

@@ -536,11 +536,6 @@ function ConnectionsSection({ connectedChurch, bridgeStatus, onOpenProjectSettin
             value: connectedChurch.atem_ip,
             connected: true,
         },
-        connectedChurch.mixer_ip && {
-            label: 'Mixer',
-            value: connectedChurch.mixer_ip,
-            connected: true,
-        },
         {
             label: 'Relay',
             value: relayConnected
