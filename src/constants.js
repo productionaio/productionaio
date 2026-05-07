@@ -24,7 +24,7 @@ const PAIO = {
     RELAY: {
         URL:   'wss://bridge.productionaio.com',
         WS:    'wss://bridge.productionaio.com/bridge',
-        TOKEN: '8b9c1c7ee544ccf15b7670804410e473f400b95a4de877c1341d31c5e55f7c8f',
+        TOKEN: '765d8d3a813066fcc7c68ff1e24925643e9f50222dce3cac6fa2a3a64a220342',
     },
 
     // ─── Device Types ────────────────────────────────────────────
