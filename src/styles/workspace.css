@@ -182,6 +182,36 @@
 .cam-pill.active { background: var(--active-bg); border-color: #2a4276; color: #8aaaff; }
 .cam-pill .v1-tdot { width: 5px; height: 5px; }
 
+/* PTZ live preview (optional HLS / HTTP MP4 stream) */
+.ptz-preview {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #000;
+    border-bottom: 1px solid var(--line);
+    overflow: hidden;
+}
+.ptz-preview-video {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
+    background: #000;
+}
+.ptz-preview-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.55);
+    color: var(--fg-muted);
+    font-family: var(--mono-v1);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+
 .joystick-zone { padding: 12px 14px 8px; display: flex; flex-direction: column; align-items: center; border-bottom: 1px solid var(--line); }
 .joystick {
     width: 168px; height: 168px; border-radius: 50%;
