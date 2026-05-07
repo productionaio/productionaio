@@ -7,9 +7,9 @@ const zmq = require('zeromq');
 const WebSocket = require('ws');
 
 // Augment PATH on macOS packaged builds. The .app bundle does not inherit the
-// user's shell PATH, so Homebrew-installed binaries (ffmpeg, go2rtc) are
-// invisible to shutil.which() and any exec() calls in child processes.
-// Prepending here covers every spawn() in this process and all children.
+// user's shell PATH, so Homebrew binaries are invisible to shutil.which() and
+// any exec() calls in child processes. Prepending here covers every spawn()
+// in this process and all children.
 if (process.platform === 'darwin') {
   const extraPaths = ['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin'];
   const existing = process.env.PATH || '';
@@ -19,7 +19,6 @@ if (process.platform === 'darwin') {
 let pythonProcess = null;
 let mainWindow = null;
 let zmqSocket = null;
-let zmqMeterSubSocket = null;
 let requestQueue = [];
 let isProcessing = false;
 let pythonRestartAttempts = 0;
@@ -282,7 +281,6 @@ function startPythonBackend() {
                 safeLog(`🔌 Python backend is on ZMQ port ${port}`);
                 zmqConnected = true;
                 setupZMQConnection(port);
-                setupMeterSubscription();
                 startConnectionHealthCheck();
             }
         }
@@ -317,7 +315,6 @@ function startPythonBackend() {
             safeLog('⚠️  No port signal from Python after 5s, defaulting to 5555');
             zmqConnected = true;
             setupZMQConnection(5555);
-            setupMeterSubscription();
             startConnectionHealthCheck();
         }
     }, 5000);
@@ -351,15 +348,6 @@ function restartPythonBackend() {
             }
             zmqSocket = null;
         }
-        if (zmqMeterSubSocket) {
-            try {
-                zmqMeterSubSocket.close();
-            } catch (e) {
-                console.error('Error closing meter socket:', e);
-            }
-            zmqMeterSubSocket = null;
-        }
-        
         // Restart Python backend
         startPythonBackend();
     }, delay);
@@ -402,75 +390,6 @@ function setupZMQConnection(port) {
     }
 }
 
-// 2b. Setup ZMQ Subscriber Socket (To receive meter updates)
-async function setupMeterSubscription() {
-    try {
-        if (zmqMeterSubSocket) {
-            zmqMeterSubSocket.close();
-        }
-        zmqMeterSubSocket = new zmq.Subscriber();
-        zmqMeterSubSocket.connect("tcp://127.0.0.1:5556");
-        zmqMeterSubSocket.subscribe(''); // Subscribe to all messages
-        
-        // Listen for meter updates using async iterator
-        (async () => {
-            try {
-                for await (const [message] of zmqMeterSubSocket) {
-                    try {
-                        // ZMQ PUB/SUB sends messages as buffers
-                        const messageStr = message.toString();
-                        const data = JSON.parse(messageStr);
-                        
-                        if (mainWindow && !mainWindow.isDestroyed()) {
-                            if (data.type === 'DEVICE_STATUS') {
-                                // Forward device status update (connection state changes)
-                                mainWindow.webContents.send('device-status-update', data.data);
-                            } else if (data.type === 'OPERATOR_JOINED') {
-                                mainWindow.webContents.send('operator-joined', data.data);
-                            } else if (data.type === 'OPERATOR_LEFT') {
-                                mainWindow.webContents.send('operator-left', data.data);
-                            } else if (data.type === 'OPERATOR_LIST_SYNC') {
-                                mainWindow.webContents.send('operator-list-sync', data.data);
-                            } else if (data.type === 'CONFIG_PUSHED') {
-                                mainWindow.webContents.send('config-pushed', data.data);
-                            } else if (data.type === 'MIXER_STATE' || data.type === 'MIXER_FADER_CHANGE' || data.type === 'MIXER_MUTE_CHANGE') {
-                                mainWindow.webContents.send('mixer-state-update', data);
-                            } else if (data.type === 'PROJECT_CONNECTED') {
-                                mainWindow.webContents.send('project-connected', data.data);
-                            } else if (data.type === 'PROJECT_DISCONNECTED') {
-                                mainWindow.webContents.send('project-disconnected', data.data);
-                            } else if (data.type === 'RELAY_BRIDGE_STATUS') {
-                                mainWindow.webContents.send('relay-bridge-status', data.data);
-                            } else if (data.type === 'ATEM_STATUS') {
-                                mainWindow.webContents.send('atem-status', data.data);
-                            } else if (data.type === 'AI_PRODUCTION_STATE'
-                                    || data.type === 'AI_PRODUCTION_CONFIG'
-                                    || data.type === 'SPEAKER_CHANGE'
-                                    || data.type === 'AI_PRODUCTION_SWITCH') {
-                                mainWindow.webContents.send('ai-production-event', data);
-                            } else if (data.type === 'METER_UPDATE') {
-                                mainWindow.webContents.send('meter-update', data.data);
-                            }
-                        }
-                    } catch (error) {
-                        console.error('Error parsing update:', error);
-                    }
-                }
-            } catch (error) {
-                console.error('Meter subscription error:', error);
-                // Retry connection
-                setTimeout(() => setupMeterSubscription(), 2000);
-            }
-        })();
-        
-        safeLog('📊 ZMQ meter subscriber connected');
-    } catch (error) {
-        safeLog(`❌ Failed to setup meter subscription: ${error.message}`, true);
-        // Retry connection
-        setTimeout(() => setupMeterSubscription(), 2000);
-    }
-}
-
 // ────────────────────── Remote Bridge Transport ──────────────────────
 
 function connectRemoteBridge(url, authToken) {
@@ -485,10 +404,6 @@ function connectRemoteBridge(url, authToken) {
         if (zmqSocket) {
             try { zmqSocket.close(); } catch (e) {}
             zmqSocket = null;
-        }
-        if (zmqMeterSubSocket) {
-            try { zmqMeterSubSocket.close(); } catch (e) {}
-            zmqMeterSubSocket = null;
         }
 
         safeLog(`🌐 Connecting to remote bridge: ${url}`);
@@ -553,8 +468,6 @@ function connectRemoteBridge(url, authToken) {
                         mainWindow.webContents.send('project-connected', eventData);
                     } else if (eventType === 'PROJECT_DISCONNECTED') {
                         mainWindow.webContents.send('project-disconnected', eventData);
-                    } else if (eventType === 'MIXER_STATE' || eventType === 'MIXER_FADER_CHANGE' || eventType === 'MIXER_MUTE_CHANGE') {
-                        mainWindow.webContents.send('mixer-state-update', { type: eventType, ...eventData });
                     }
                     return;
                 }
@@ -749,8 +662,6 @@ function doRelayJoin() {
                     mainWindow.webContents.send('project-connected', eventData);
                 } else if (eventType === 'PROJECT_DISCONNECTED') {
                     mainWindow.webContents.send('project-disconnected', eventData);
-                } else if (eventType === 'MIXER_STATE' || eventType === 'MIXER_FADER_CHANGE' || eventType === 'MIXER_MUTE_CHANGE') {
-                    mainWindow.webContents.send('mixer-state-update', { type: eventType, ...eventData });
                 }
             }
         } catch (e) {
@@ -792,10 +703,6 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode,
         if (zmqSocket) {
             try { zmqSocket.close(); } catch (e) {}
             zmqSocket = null;
-        }
-        if (zmqMeterSubSocket) {
-            try { zmqMeterSubSocket.close(); } catch (e) {}
-            zmqMeterSubSocket = null;
         }
 
         // Ensure the URL ends with /operate
@@ -911,8 +818,6 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode,
                         mainWindow.webContents.send('project-connected', eventData);
                     } else if (eventType === 'PROJECT_DISCONNECTED') {
                         mainWindow.webContents.send('project-disconnected', eventData);
-                    } else if (eventType === 'MIXER_STATE' || eventType === 'MIXER_FADER_CHANGE' || eventType === 'MIXER_MUTE_CHANGE') {
-                        mainWindow.webContents.send('mixer-state-update', { type: eventType, ...eventData });
                     }
                     return;
                 }
@@ -1717,9 +1622,6 @@ app.on('will-quit', () => {
 
     if (zmqSocket) {
         try { zmqSocket.close(); } catch (e) {}
-    }
-    if (zmqMeterSubSocket) {
-        try { zmqMeterSubSocket.close(); } catch (e) {}
     }
     if (pythonProcess) {
         try {

@@ -139,8 +139,6 @@ function HomeScreen({
         const camCount = (profile.cameras || []).filter(c => c.ip && c.ip !== '').length;
         if (camCount > 0) items.push(`${camCount} Cam${camCount > 1 ? 's' : ''}`);
         if (profile.atem_ip && profile.atem_ip !== '') items.push('ATEM');
-        if (profile.decklink && profile.decklink.enabled) items.push('DeckLink');
-        if (profile.mixer_ip && profile.mixer_ip !== '') items.push('Mixer');
         return items;
     };
 
@@ -375,7 +373,7 @@ function HomeScreen({
                         <div className="home-empty-projects">
                             <span className="label">No projects yet</span>
                             <p className="empty-hint">
-                                A project saves your switcher, cameras, mixer, and labels in one place. Create one to load it instantly the next time you open the app.
+                                A project saves your switcher, cameras, and labels in one place. Create one to load it instantly the next time you open the app.
                             </p>
                             <button className="home-action-btn" onClick={onNewProject}>
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

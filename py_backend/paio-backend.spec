@@ -76,12 +76,8 @@ a = Analysis(
         'websockets.legacy',
         'websockets.legacy.client',
         'websockets.legacy.server',
-        # requests (for API server / network scanner)
-        'requests',
+        # certifi — bundled CA cert path for wss:// in packaged builds
         'certifi',
-        'charset_normalizer',
-        'idna',
-        'urllib3',
         # psutil (optional — network info)
         'psutil',
         # stdlib modules used dynamically
