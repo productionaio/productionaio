@@ -1063,11 +1063,17 @@ ipcMain.handle('send-command', async (event, args) => {
 });
 
 // Resolve an RTSP/RTMP camera URL to an HLS playlist served by the bundled
-// go2rtc subprocess. The renderer hands us {stream_name, rtsp_url} and we
-// forward to the Python backend, which lazy-spawns go2rtc on first call.
-ipcMain.handle('get-ptz-hls-url', async (event, { stream_name, rtsp_url }) => {
+// go2rtc subprocess. The renderer hands us {stream_name, rtsp_url} and
+// optional rtsp_user / rtsp_password; we forward to the Python backend,
+// which lazy-spawns go2rtc and injects the credentials into the upstream URL.
+ipcMain.handle('get-ptz-hls-url', async (event, { stream_name, rtsp_url, rtsp_user, rtsp_password }) => {
     try {
-        const response = await sendToPython('GET_PTZ_HLS_URL', { stream_name, rtsp_url });
+        const response = await sendToPython('GET_PTZ_HLS_URL', {
+            stream_name,
+            rtsp_url,
+            rtsp_user: rtsp_user || '',
+            rtsp_password: rtsp_password || '',
+        });
         return response;
     } catch (error) {
         if (error && error.status === 'error') return error;

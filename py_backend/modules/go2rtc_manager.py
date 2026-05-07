@@ -155,23 +155,57 @@ def _register_stream(name: str, src: str) -> bool:
         return False
 
 
-def ensure_hls_url(stream_name: str, rtsp_url: str) -> Optional[str]:
+def _inject_credentials(rtsp_url: str, user: str, password: str) -> str:
+    """Embed user:pass into an rtsp:// or rtmp:// URL.
+
+    Camera config keeps username/password in separate fields so we can show
+    a password input in the UI; go2rtc, however, picks up credentials from
+    the URL itself. We inject them only when:
+      - scheme is rtsp/rtmp,
+      - the URL doesn't already carry an `@` userinfo segment, and
+      - a username is actually set.
+    """
+    if not user:
+        return rtsp_url
+    try:
+        parsed = urllib.parse.urlparse(rtsp_url)
+    except Exception:
+        return rtsp_url
+    scheme = (parsed.scheme or '').lower()
+    if scheme not in ('rtsp', 'rtmp'):
+        return rtsp_url
+    if '@' in (parsed.netloc or ''):
+        return rtsp_url  # caller already embedded credentials
+    auth = urllib.parse.quote(user, safe='')
+    if password:
+        auth += ':' + urllib.parse.quote(password, safe='')
+    new_netloc = f"{auth}@{parsed.netloc}"
+    return urllib.parse.urlunparse(parsed._replace(netloc=new_netloc))
+
+
+def ensure_hls_url(stream_name: str, rtsp_url: str,
+                   rtsp_user: str = '', rtsp_password: str = '') -> Optional[str]:
     """Make sure go2rtc is running and the given stream is registered.
 
     Returns the HLS playlist URL Chromium can load, or None on failure.
+    Credentials are inlined into the upstream URL before registration so
+    go2rtc can authenticate.
     """
     if not stream_name or not rtsp_url:
         return None
+
+    upstream = _inject_credentials(rtsp_url, rtsp_user or '', rtsp_password or '')
 
     with _lock:
         if not _start_process():
             return None
 
-        # Re-register if the URL changed (camera IP edit, substream toggle, etc.)
-        if _registered.get(stream_name) != rtsp_url:
-            if not _register_stream(stream_name, rtsp_url):
+        # Re-register if the URL changed (camera IP edit, substream toggle,
+        # or new credentials).
+        if _registered.get(stream_name) != upstream:
+            if not _register_stream(stream_name, upstream):
                 return None
-            _registered[stream_name] = rtsp_url
+            _registered[stream_name] = upstream
 
     encoded = urllib.parse.quote(stream_name, safe="")
     return f"{GO2RTC_BASE}/api/stream.m3u8?src={encoded}"
