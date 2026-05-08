@@ -1,0 +1,77 @@
+name: Deploy Relay
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'relay/**'
+      - '.github/workflows/relay-deploy.yml'
+  workflow_dispatch:
+
+# Don't let two relay deploys race — the second push waits for the first.
+concurrency:
+  group: relay-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        run: |
+          if [ -z "${{ secrets.VPS_SSH_KEY }}" ]; then
+            echo "::error::VPS_SSH_KEY secret is not set on this repo. Add an Ed25519 private key whose public counterpart is in /root/.ssh/authorized_keys on the VPS."
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H 178.156.243.186 >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Sync relay/ → /opt/productionaio-relay/
+        run: |
+          # Excludes that protect runtime state and other deploy targets:
+          #   bridge-registry.json — runtime registry of connected bridges
+          #   .env, .env.*        — secrets (managed on VPS only)
+          #   node_modules/        — installed by the next step
+          #   web-operator/        — has its own pipeline (productionaio-website)
+          #   *.bak*, *.bak[0-9]*  — manual rollback snapshots
+          #   nginx-bridge.conf    — repo reference only; not auto-deployed
+          #                          (changing it requires a manual nginx test
+          #                          + reload to avoid taking the proxy down)
+          VPS="root@178.156.243.186"
+          RELAY_ROOT="/opt/productionaio-relay"
+
+          rsync -avz --delete \
+            --exclude '.git' \
+            --exclude '.gitignore' \
+            --exclude 'bridge-registry.json' \
+            --exclude '.env' \
+            --exclude '.env.*' \
+            --exclude 'node_modules' \
+            --exclude 'web-operator' \
+            --exclude '*.bak' \
+            --exclude '*.bak[0-9]*' \
+            --exclude '*.bak.*' \
+            --exclude 'nginx-bridge.conf' \
+            -e "ssh -o StrictHostKeyChecking=no" \
+            ./relay/ "$VPS:$RELAY_ROOT/"
+
+      - name: Install deps + restart relay services
+        run: |
+          # The bridge relay (server.js, port 3100) and the Stripe payments
+          # helper (server-payments.js, port 3101) both run out of this
+          # directory and share node_modules. Install once, then bounce both
+          # systemd units. The relay drops its WebSocket connections during
+          # restart but bridges and operators auto-reconnect within seconds.
+          VPS="root@178.156.243.186"
+          RELAY_ROOT="/opt/productionaio-relay"
+
+          ssh -o StrictHostKeyChecking=no "$VPS" \
+            "cd $RELAY_ROOT && \
+             npm install --omit=dev && \
+             systemctl restart productionaio-relay paio-payments && \
+             sleep 2 && \
+             systemctl is-active productionaio-relay paio-payments"
