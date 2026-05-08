@@ -32,15 +32,28 @@ jobs:
 
       - name: Sync relay/ → /opt/productionaio-relay/
         run: |
-          # Excludes that protect runtime state and other deploy targets:
-          #   bridge-registry.json — runtime registry of connected bridges
-          #   .env, .env.*        — secrets (managed on VPS only)
-          #   node_modules/        — installed by the next step
-          #   web-operator/        — has its own pipeline (productionaio-website)
-          #   *.bak*, *.bak[0-9]*  — manual rollback snapshots
-          #   nginx-bridge.conf    — repo reference only; not auto-deployed
-          #                          (changing it requires a manual nginx test
-          #                          + reload to avoid taking the proxy down)
+          # Runtime files we DO want shipped to the VPS:
+          #   server.js, server-payments.js   the two Node services
+          #   package.json, package-lock.json npm metadata
+          #   .env.example                    template for operators (not a secret)
+          #
+          # Everything else in relay/ — Dockerfile, docker-compose.yml, the
+          # other nginx-*.conf reference copies, setup-*.sh provisioning
+          # scripts, update-mirror.js (the live one runs from /opt/productionaio-updates),
+          # *.md docs — are kept in the repo for source-of-truth visibility but
+          # don't belong on /opt/productionaio-relay/. They're listed in the
+          # excludes below so a fresh deploy doesn't pollute the runtime dir.
+          #
+          # Runtime state we MUST preserve on the receiver:
+          #   bridge-registry.json   live registry of connected bridges
+          #   .env, .env.bak*        secrets (managed only on the VPS)
+          #   node_modules/          re-installed by the next step
+          #   web-operator/          has its own pipeline (productionaio-website)
+          #   *.bak / *.bak[0-9]* / *.bak.*   manual rollback snapshots
+          #
+          # `--include '.env.example'` comes BEFORE `--exclude '.env.*'` so
+          # rsync's first-match-wins rule lets the template through while
+          # blocking real .env files.
           VPS="root@178.156.243.186"
           RELAY_ROOT="/opt/productionaio-relay"
 
@@ -48,6 +61,7 @@ jobs:
             --exclude '.git' \
             --exclude '.gitignore' \
             --exclude 'bridge-registry.json' \
+            --include '.env.example' \
             --exclude '.env' \
             --exclude '.env.*' \
             --exclude 'node_modules' \
@@ -55,7 +69,14 @@ jobs:
             --exclude '*.bak' \
             --exclude '*.bak[0-9]*' \
             --exclude '*.bak.*' \
-            --exclude 'nginx-bridge.conf' \
+            --exclude 'Dockerfile' \
+            --exclude 'docker-compose.yml' \
+            --exclude 'nginx*.conf' \
+            --exclude 'setup-*.sh' \
+            --exclude 'update-mirror.js' \
+            --exclude '*.md' \
+            --exclude 'docs' \
+            --exclude 'docs/**' \
             -e "ssh -o StrictHostKeyChecking=no" \
             ./relay/ "$VPS:$RELAY_ROOT/"
 
