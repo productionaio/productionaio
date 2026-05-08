@@ -187,15 +187,14 @@
     min-width: 0;
     border-bottom: none;
     border-right: 1px solid var(--line);
-    /* Stretch to match the controls column's height so there's no dead
-     * space below the preview. The base .ptz-preview rule sets a 16:9
-     * aspect-ratio for standalone use; here we let the flex row drive
-     * height and let object-fit: cover crop the video to fill cleanly. */
-    aspect-ratio: auto;
-    align-self: stretch;
-    min-height: 320px;
+    /* Enforce 16:9 so the live camera feed displays at the correct aspect
+     * ratio. The video uses object-fit: contain to letterbox rather than
+     * crop when the camera stream doesn't exactly match. */
+    aspect-ratio: 16 / 9;
+    align-self: flex-start;
+    min-height: 0;
 }
-.ptz-stage .ptz-preview-video { object-fit: cover; }
+.ptz-stage .ptz-preview-video { object-fit: contain; background: #000; }
 .ptz-stage .ptz-preview-placeholder { aspect-ratio: auto; }
 .ptz-preview-placeholder {
     background: repeating-linear-gradient(45deg, #0a0d12 0 6px, #0d1118 6px 12px);
