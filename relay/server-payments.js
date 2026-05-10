@@ -86,11 +86,18 @@ for (const dir of [ISSUED_DIR, RENEWAL_DIR, CANCELLED_DIR]) {
 
 // ── License key generation ──────────────────────────────────────────────────
 //
-// MUST stay in lock-step with main.js (Electron app validator) and
-// scripts/gen-license.js (CLI generator). Same secret, same algorithm.
-// Rotating LICENSE_SECRET invalidates every previously issued key, so all three
-// copies must update together if you ever change it.
-const LICENSE_SECRET = 'paio-LK-2f9a4d7c1b8e5630aabd9e5f3104872e';
+// LICENSE_SECRET is the HMAC key for license signatures. Sourced from the
+// systemd EnvironmentFile at /etc/productionaio-relay/payments.env so the
+// secret never lives in the repo.
+//
+// MUST stay in lock-step with the Electron app's validator and any CLI
+// generator — same secret, same algorithm. Rotating it invalidates every
+// previously-issued key, so coordinate the rotation across all consumers.
+const LICENSE_SECRET = process.env.LICENSE_SECRET;
+if (!LICENSE_SECRET) {
+    console.error('FATAL: LICENSE_SECRET env var is not set. Add it to /etc/productionaio-relay/payments.env and restart paio-payments.');
+    process.exit(1);
+}
 const LICENSE_APP_ID = 'com.productionaio.app';
 
 function generateLicenseKey() {
