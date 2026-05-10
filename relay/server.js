@@ -37,7 +37,8 @@ const BRIDGE_TIMEOUT = 90000;
 
 // ─── Join Code Helpers ──────────────────────────────────────────────
 // Generates fully random codes like "XKPT-M7WN" — easy to read aloud
-const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I/O/0/1 (avoid ambiguity)
+// No I/O/0/1 (visual ambiguity) and no vowels A/E/U (prevents accidental words)
+const CODE_CHARS = 'BCDFGHJKLMNPQRSTVWXYZ23456789';
 
 function generateJoinCode() {
   let attempts = 0;
