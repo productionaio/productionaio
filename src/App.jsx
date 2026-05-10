@@ -1765,10 +1765,12 @@ function App() {
                 machineIdRef.current
             );
 
-            // Fetch license/trial status — banner reads from this
+            // Fetch unified auth status — banner reads from this. Returns the
+            // Clerk device-token state when the user has signed in, or the
+            // legacy license/trial state for fallback installs.
             try {
-                const lic = await ipcRenderer.invoke('license:get-status');
-                if (lic) setLicenseStatus(lic);
+                const status = await ipcRenderer.invoke('auth:get-status');
+                if (status) setLicenseStatus(status);
             } catch (e) { /* best effort */ }
 
             // Check for first-launch setup
@@ -2061,8 +2063,8 @@ function App() {
 
     const handleLicenseActivated = async () => {
         try {
-            const lic = await ipcRenderer.invoke('license:get-status');
-            if (lic) setLicenseStatus(lic);
+            const status = await ipcRenderer.invoke('auth:get-status');
+            if (status) setLicenseStatus(status);
             toast.success('License activated', 'Thanks for purchasing Production AIO.');
         } catch (e) { /* best effort */ }
     };

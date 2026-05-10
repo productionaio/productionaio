@@ -1,5 +1,10 @@
-// Subtle banner shown while the 30-day trial is active. Lets the user enter a
-// license key inline without interrupting their workflow. Hidden once licensed.
+// Subtle banner shown above the workspace while the user is on a trial or
+// hasn't fully completed onboarding. Two flavors:
+//   - Legacy 30-day local trial (status.source === 'license', state === 'trial')
+//     → shows day countdown + inline license-key activation
+//   - Clerk subscription trial (status.source === 'clerk', state === 'trialing')
+//     → shows "Trial active" + "Manage subscription" link to pricing page
+// Hidden once the customer is fully on a paid plan or has activated a key.
 function TrialBanner({ status, onActivated }) {
     const { ipcRenderer, shell } = require('electron');
     const [showInput, setShowInput] = React.useState(false);
@@ -7,7 +12,27 @@ function TrialBanner({ status, onActivated }) {
     const [submitting, setSubmitting] = React.useState(false);
     const [error, setError] = React.useState(null);
 
-    if (!status || status.state !== 'trial') return null;
+    if (!status) return null;
+
+    // ── Clerk subscription trial ─────────────────────────────────────────
+    if (status.source === 'clerk' && status.state === 'trialing') {
+        return (
+            <div className="trial-banner">
+                <span className="trial-banner-text">
+                    Trial active — subscribe to continue after trial ends
+                </span>
+                <button
+                    className="trial-banner-action"
+                    onClick={() => ipcRenderer.invoke('auth:open-pricing')}
+                >
+                    Manage subscription
+                </button>
+            </div>
+        );
+    }
+
+    // ── Legacy 30-day trial (license-key path) ───────────────────────────
+    if (status.source !== 'license' || status.state !== 'trial') return null;
 
     const handleActivate = async (e) => {
         e.preventDefault();
