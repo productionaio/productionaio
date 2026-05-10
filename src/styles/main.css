@@ -3119,6 +3119,42 @@ select option { background: var(--card-2); color: var(--fg); }
 }
 
 /* ════════════════════════════════════════════════════════════════════
+   TRIAL BANNER
+   ════════════════════════════════════════════════════════════════════ */
+
+.trial-banner {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 5px 16px;
+  background: rgba(109, 209, 127, 0.08);
+  border-bottom: 1px solid rgba(109, 209, 127, 0.2);
+  font-size: 11px; color: var(--preview);
+  flex-shrink: 0;
+  position: relative;
+  z-index: 10;
+  -webkit-app-region: no-drag;
+}
+
+.trial-banner-text {
+  color: rgba(109, 209, 127, 0.8);
+  font-size: 11px;
+}
+
+.trial-banner-action {
+  background: none;
+  border: 1px solid rgba(109, 209, 127, 0.3);
+  border-radius: var(--radius);
+  color: var(--preview);
+  font-size: 10px; font-weight: 600; cursor: pointer;
+  padding: 2px 8px;
+  transition: all 0.12s;
+  font-family: inherit;
+}
+.trial-banner-action:hover {
+  background: rgba(109, 209, 127, 0.12);
+  border-color: rgba(109, 209, 127, 0.5);
+}
+
+/* ════════════════════════════════════════════════════════════════════
    UPDATE BANNER
    ════════════════════════════════════════════════════════════════════ */
 
