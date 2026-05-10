@@ -135,7 +135,7 @@ const safeLog = (message, isError = false) => {
 // validation. The real defense is the Stripe purchase flow, not the HMAC.
 const DEVICE_TOKEN_SECRET = 'paio-DT-9f3a8b2c5e6d40718aabd9e5f3104872e';
 const AUTH_SIGN_IN_URL = 'https://productionaio.com/app-auth';
-const AUTH_PRICING_URL = 'https://productionaio.com/pricing.html';
+const AUTH_PORTAL_URL = 'https://app.productionaio.com/portal.html';
 const AUTH_SUBSCRIBE_ANNUAL_URL = 'https://buy.stripe.com/3cIbJ2gBjeu3d0t5MbfEk01';
 const AUTH_SUBSCRIBE_MONTHLY_URL = 'https://buy.stripe.com/bJefZibgZ1Hh4tXa2rfEk02';
 const DEVICE_TOKEN_OFFLINE_GRACE_DAYS = 7;
@@ -1438,8 +1438,8 @@ ipcMain.handle('auth:open-subscribe-monthly', async () => {
     catch (e) { return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('auth:open-pricing', async () => {
-    try { await shell.openExternal(AUTH_PRICING_URL); return { ok: true }; }
+ipcMain.handle('auth:open-portal', async () => {
+    try { await shell.openExternal(AUTH_PORTAL_URL); return { ok: true }; }
     catch (e) { return { ok: false, error: e.message }; }
 });
 

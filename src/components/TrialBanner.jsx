@@ -13,7 +13,7 @@ function TrialBanner({ status }) {
             </span>
             <button
                 className="trial-banner-action"
-                onClick={() => ipcRenderer.invoke('auth:open-pricing')}
+                onClick={() => ipcRenderer.invoke('auth:open-portal')}
             >
                 Manage subscription
             </button>
