@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Production AIO — License Required</title>
+    <style>
+        :root {
+            --void: #050508;
+            --card: #131317;
+            --raised: #1a1a20;
+            --water: #0077cc;
+            --glow: #00aaff;
+            --bright: #33bbff;
+            --text: #c0c8d8;
+            --text-muted: #606878;
+            --error: #f87171;
+            --error-dim: rgba(248, 113, 113, 0.15);
+            --success: #4ade80;
+            --metal-border: rgba(255, 255, 255, 0.08);
+        }
+        * { box-sizing: border-box; }
+        html, body {
+            margin: 0; padding: 0; height: 100%;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+            background: var(--void); color: var(--text);
+            -webkit-user-select: none; user-select: none;
+        }
+        body {
+            display: flex; align-items: center; justify-content: center;
+            padding: 24px;
+        }
+        .gate {
+            width: 100%; max-width: 460px;
+            background: var(--card);
+            border: 1px solid var(--metal-border);
+            border-radius: 8px;
+            padding: 32px 32px 28px;
+            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+        }
+        .brand {
+            display: inline-flex; align-items: center; gap: 8px;
+            font-size: 11px; letter-spacing: 2px; text-transform: uppercase;
+            color: var(--text); font-weight: 600; margin-bottom: 18px;
+        }
+        .brand-mark {
+            display: grid; grid-template-columns: 1fr 1fr; gap: 2px;
+            width: 14px; height: 14px;
+        }
+        .brand-mark span { display: block; border-radius: 1px; }
+        .brand-mark span:nth-child(1) { background: #2563eb; }
+        .brand-mark span:nth-child(2) { background: #dc2626; }
+        .brand-mark span:nth-child(3) { background: #16a34a; }
+        .brand-mark span:nth-child(4) { background: #2563eb; }
+        h1 {
+            margin: 0 0 8px; font-size: 22px; font-weight: 600; color: #fff;
+        }
+        p.lead {
+            margin: 0 0 22px; font-size: 14px; line-height: 1.5;
+            color: var(--text-muted);
+        }
+        label {
+            display: block; font-size: 11px; letter-spacing: 0.5px;
+            text-transform: uppercase; color: var(--text-muted);
+            margin-bottom: 6px; font-weight: 600;
+        }
+        input[type="text"] {
+            width: 100%; padding: 10px 12px;
+            background: var(--raised);
+            border: 1px solid var(--metal-border);
+            border-radius: 4px;
+            color: var(--text);
+            font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+            font-size: 13px; letter-spacing: 0.5px;
+            -webkit-user-select: text; user-select: text;
+            outline: none;
+            transition: border-color 0.15s;
+        }
+        input[type="text"]:focus {
+            border-color: var(--glow);
+            box-shadow: 0 0 0 1px rgba(0, 170, 255, 0.35);
+        }
+        button {
+            width: 100%;
+            padding: 11px 16px; margin-top: 16px;
+            background: var(--water);
+            border: none; border-radius: 4px;
+            color: #fff; font-size: 13px; font-weight: 600;
+            letter-spacing: 0.3px;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+        button:hover:not(:disabled) { background: var(--bright); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        .message {
+            margin-top: 14px; padding: 10px 12px;
+            border-radius: 4px; font-size: 12px;
+            display: none;
+        }
+        .message.error {
+            display: block;
+            background: var(--error-dim);
+            border: 1px solid rgba(248, 113, 113, 0.3);
+            color: var(--error);
+        }
+        .message.success {
+            display: block;
+            background: rgba(74, 222, 128, 0.12);
+            border: 1px solid rgba(74, 222, 128, 0.3);
+            color: var(--success);
+        }
+        .footer {
+            margin-top: 22px; padding-top: 18px;
+            border-top: 1px solid var(--metal-border);
+            font-size: 12px; color: var(--text-muted);
+            text-align: center;
+        }
+        .footer a {
+            color: var(--glow); text-decoration: none;
+            cursor: pointer;
+        }
+        .footer a:hover { text-decoration: underline; }
+    </style>
+</head>
+<body>
+    <div class="gate">
+        <div class="brand">
+            <span class="brand-mark"><span></span><span></span><span></span><span></span></span>
+            <span>Production AIO</span>
+        </div>
+        <h1>Your trial has ended</h1>
+        <p class="lead">Enter your license key to continue using Production AIO.</p>
+
+        <form id="activate-form" autocomplete="off">
+            <label for="key-input">License Key</label>
+            <input type="text" id="key-input" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" autofocus spellcheck="false" />
+            <button type="submit" id="activate-btn">Activate</button>
+            <div class="message" id="message" role="alert"></div>
+        </form>
+
+        <div class="footer">
+            Need a license? <a id="contact-link">Contact us</a>
+        </div>
+    </div>
+
+    <script>
+        const { ipcRenderer } = require('electron');
+
+        const form = document.getElementById('activate-form');
+        const input = document.getElementById('key-input');
+        const btn = document.getElementById('activate-btn');
+        const message = document.getElementById('message');
+        const contactLink = document.getElementById('contact-link');
+
+        function showMessage(text, kind) {
+            message.textContent = text;
+            message.className = 'message ' + kind;
+        }
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const key = input.value.trim();
+            if (!key) return;
+            btn.disabled = true;
+            showMessage('Validating…', '');
+            message.style.display = 'block';
+            try {
+                const result = await ipcRenderer.invoke('license:activate', key);
+                if (result && result.ok) {
+                    showMessage('License activated. Loading Production AIO…', 'success');
+                    // The main process closes this window once it spawns the main app.
+                } else {
+                    showMessage((result && result.error) || 'Could not activate license.', 'error');
+                    btn.disabled = false;
+                }
+            } catch (err) {
+                showMessage('Activation failed: ' + (err && err.message ? err.message : String(err)), 'error');
+                btn.disabled = false;
+            }
+        });
+
+        contactLink.addEventListener('click', (e) => {
+            e.preventDefault();
+            ipcRenderer.invoke('license:contact-sales');
+        });
+    </script>
+</body>
+</html>

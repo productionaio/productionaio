@@ -108,6 +108,7 @@ function App() {
     const [lastConnectedProfile, setLastConnectedProfile] = React.useState(null);
 
     const [showFirstLaunchSetup, setShowFirstLaunchSetup] = React.useState(false);
+    const [authStatus, setAuthStatus] = React.useState(null); // { source, state, email?, ... } from auth:get-status
     const [bridgeStatus, setBridgeStatus] = React.useState(null);
     const [savedBridges, setSavedBridges] = React.useState([]);
     const [connectedOperators, setConnectedOperators] = React.useState([]);
@@ -1441,6 +1442,13 @@ function App() {
                 machineIdRef.current
             );
 
+            // Fetch unified auth status — TrialBanner reads from this. Returns
+            // the Clerk device-token state (active/trialing/cancelled/etc).
+            try {
+                const status = await ipcRenderer.invoke('auth:get-status');
+                if (status) setAuthStatus(status);
+            } catch (e) { /* best effort */ }
+
             // Check for first-launch setup
             try {
                 const flResp = await ipcRenderer.invoke('check-first-launch');
@@ -1729,6 +1737,9 @@ function App() {
 
     return (
         <div className="app">
+            {/* Trial / subscription status banner */}
+            <TrialBanner status={authStatus} />
+
             {/* Update Available Banner */}
             {updateAvailable && (
                 <div className="update-banner">

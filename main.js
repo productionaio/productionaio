@@ -1,6 +1,7 @@
-const { app, BrowserWindow, ipcMain, Menu, dialog, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, dialog, powerSaveBlocker, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const zmq = require('zeromq');
 
@@ -15,6 +16,45 @@ if (process.platform === 'darwin') {
   const existing = process.env.PATH || '';
   process.env.PATH = [...extraPaths, existing].join(':');
 }
+
+// ─── paio:// protocol registration ─────────────────────────────────────────
+// The Clerk sign-in page redirects back to paio://auth/callback?token=… so
+// the OS needs to associate this app with the scheme. On Windows the launcher
+// path must include argv[1] in dev to handle deep links during `electron .`.
+if (process.defaultApp) {
+    if (process.argv.length >= 2) {
+        app.setAsDefaultProtocolClient('paio', process.execPath, [path.resolve(process.argv[1])]);
+    }
+} else {
+    app.setAsDefaultProtocolClient('paio');
+}
+
+// Single-instance lock — required for Windows deep-link delivery (deep links
+// arrive as argv on a second-instance launch). On macOS the OS routes them
+// through 'open-url' on the running instance, but the lock is harmless there.
+const _gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!_gotSingleInstanceLock) {
+    app.quit();
+} else {
+    app.on('second-instance', (event, argv) => {
+        const url = argv.find(a => typeof a === 'string' && a.startsWith('paio://'));
+        if (url) handleAuthCallback(url);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            if (mainWindow.isMinimized()) mainWindow.restore();
+            mainWindow.focus();
+        } else if (authGateWindow && !authGateWindow.isDestroyed()) {
+            authGateWindow.focus();
+        }
+    });
+}
+
+// macOS deep-link delivery — fires whether the app was already running or
+// launched by the link. event.preventDefault() suppresses Electron's default
+// new-window behavior.
+app.on('open-url', (event, url) => {
+    event.preventDefault();
+    if (url && url.startsWith('paio://')) handleAuthCallback(url);
+});
 
 let pythonProcess = null;
 let mainWindow = null;
@@ -83,6 +123,215 @@ const safeLog = (message, isError = false) => {
         try { _logStream.write(`[${new Date().toISOString()}] ${message}\n`); } catch (e) {}
     }
 };
+
+// ─── Clerk-backed account auth ─────────────────────────────────────────────
+// Account-based auth via Clerk + Stripe subscriptions. The renderer signs in
+// on productionaio.com/app-auth, the relay exchanges the Clerk JWT for a
+// 7-day device token, and the page redirects back via paio:// deep link.
+//
+// DEVICE_TOKEN_SECRET MUST match the value in the relay's env file
+// (/etc/productionaio-relay/payments.env). Anyone with the binary can extract
+// this secret and mint tokens — that's an accepted trade-off for offline
+// validation. The real defense is the Stripe purchase flow, not the HMAC.
+const DEVICE_TOKEN_SECRET = 'paio-DT-9f3a8b2c5e6d40718aabd9e5f3104872e';
+const AUTH_SIGN_IN_URL = 'https://productionaio.com/app-auth';
+const AUTH_PRICING_URL = 'https://productionaio.com/pricing.html';
+const AUTH_SUBSCRIBE_ANNUAL_URL = 'https://buy.stripe.com/3cIbJ2gBjeu3d0t5MbfEk01';
+const AUTH_SUBSCRIBE_MONTHLY_URL = 'https://buy.stripe.com/bJefZibgZ1Hh4tXa2rfEk02';
+const DEVICE_TOKEN_OFFLINE_GRACE_DAYS = 7;
+let authState = null; // { source, state, email?, status?, offline?, daysRemaining? }
+let authGateWindow = null;
+
+function getAuthCachePath() {
+    return path.join(app.getPath('userData'), 'auth-cache.json');
+}
+
+function readAuthCache() {
+    try {
+        const p = getAuthCachePath();
+        if (!fs.existsSync(p)) return null;
+        return JSON.parse(fs.readFileSync(p, 'utf8'));
+    } catch (e) {
+        safeLog(`⚠️  Could not read auth cache: ${e.message}`, true);
+        return null;
+    }
+}
+
+function writeAuthCache(data) {
+    try {
+        fs.writeFileSync(getAuthCachePath(), JSON.stringify(data, null, 2), 'utf8');
+        return true;
+    } catch (e) {
+        safeLog(`⚠️  Could not write auth cache: ${e.message}`, true);
+        return false;
+    }
+}
+
+function clearAuthCache() {
+    try {
+        const p = getAuthCachePath();
+        if (fs.existsSync(p)) fs.unlinkSync(p);
+        return true;
+    } catch (e) {
+        safeLog(`⚠️  Could not clear auth cache: ${e.message}`, true);
+        return false;
+    }
+}
+
+// Verify the HMAC produced by relay/server-payments.js signDeviceToken().
+// Returns the decoded payload on success or null on failure. Constant-time
+// signature compare prevents timing attacks.
+function validateDeviceToken(token) {
+    if (!token || typeof token !== 'string') return null;
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [bodyB64, sig] = parts;
+    let json;
+    try {
+        json = Buffer.from(bodyB64, 'base64url').toString('utf8');
+    } catch (e) { return null; }
+    const expected = crypto.createHmac('sha256', DEVICE_TOKEN_SECRET)
+        .update(json)
+        .digest('base64url');
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    try {
+        return JSON.parse(json);
+    } catch (e) { return null; }
+}
+
+function evaluateAuth() {
+    const cache = readAuthCache();
+    if (cache && cache.token) {
+        const decoded = validateDeviceToken(cache.token);
+        if (decoded && decoded.userId) {
+            const expiresAt = new Date(decoded.expiresAt).getTime();
+            const now = Date.now();
+            if (expiresAt > now) {
+                authState = {
+                    source: 'clerk',
+                    state: cache.status || decoded.status || 'unauthenticated',
+                    email: decoded.email || cache.email || null,
+                    userId: decoded.userId,
+                    expiresAt: decoded.expiresAt,
+                };
+                return authState;
+            }
+            // Expired — but still within the offline grace window? Honor it
+            // so a network-down launch doesn't lock the user out.
+            const graceMs = DEVICE_TOKEN_OFFLINE_GRACE_DAYS * 86400 * 1000;
+            if (now - expiresAt < graceMs) {
+                authState = {
+                    source: 'clerk',
+                    state: cache.status || decoded.status || 'unauthenticated',
+                    email: decoded.email || cache.email || null,
+                    userId: decoded.userId,
+                    expiresAt: decoded.expiresAt,
+                    offline: true,
+                };
+                return authState;
+            }
+        }
+    }
+    authState = { source: 'none', state: 'unauthenticated' };
+    return authState;
+}
+
+// State indicating the app should run normally vs. show the gate window.
+function authAllowsApp(state) {
+    if (!state) return false;
+    if (state.source === 'clerk') {
+        return state.state === 'active' || state.state === 'trialing';
+    }
+    return false;
+}
+
+function handleAuthCallback(rawUrl) {
+    let parsed;
+    try {
+        parsed = new URL(rawUrl);
+    } catch (e) {
+        safeLog(`⚠️  Invalid auth callback URL: ${rawUrl}`, true);
+        return;
+    }
+    if (parsed.protocol !== 'paio:') return;
+    // host/pathname differ across platforms — accept either /auth/callback or
+    // host=auth/path=/callback shapes.
+    const isAuthCallback = (parsed.hostname === 'auth' && parsed.pathname.startsWith('/callback'))
+        || parsed.pathname === '//auth/callback'
+        || parsed.pathname.endsWith('/auth/callback');
+    if (!isAuthCallback) return;
+
+    const token = parsed.searchParams.get('token');
+    const status = parsed.searchParams.get('status');
+    const email = parsed.searchParams.get('email');
+
+    if (!token) {
+        safeLog('⚠️  Auth callback missing token', true);
+        return;
+    }
+    const decoded = validateDeviceToken(token);
+    if (!decoded || !decoded.userId) {
+        safeLog('⚠️  Auth callback token failed HMAC validation', true);
+        if (authGateWindow && !authGateWindow.isDestroyed()) {
+            authGateWindow.webContents.send('auth:callback-error', { error: 'Invalid token signature' });
+        }
+        return;
+    }
+
+    writeAuthCache({
+        token,
+        userId: decoded.userId,
+        email: email || decoded.email || null,
+        status: status || decoded.status || 'unauthenticated',
+        expiresAt: decoded.expiresAt,
+        issuedAt: decoded.issuedAt,
+    });
+    safeLog(`🔐 Auth callback received for ${email || decoded.userId} (status=${status})`);
+
+    const state = evaluateAuth();
+    if (authAllowsApp(state)) {
+        if (authGateWindow && !authGateWindow.isDestroyed()) {
+            const w = authGateWindow;
+            authGateWindow = null;
+            try { w.close(); } catch (e) {}
+        }
+        if (!mainWindow || mainWindow.isDestroyed()) {
+            startPythonBackend();
+            createWindow();
+        } else {
+            mainWindow.focus();
+            try { mainWindow.webContents.send('auth:status-changed', state); } catch (e) {}
+        }
+    } else if (authGateWindow && !authGateWindow.isDestroyed()) {
+        // Token resolved but subscription is cancelled/expired — re-render
+        // the gate in the appropriate state.
+        try { authGateWindow.webContents.send('auth:status-changed', state); } catch (e) {}
+    }
+}
+
+function createAuthGateWindow() {
+    authGateWindow = new BrowserWindow({
+        title: 'Production AIO — Sign In',
+        width: 540,
+        height: 560,
+        resizable: false,
+        minimizable: false,
+        maximizable: false,
+        fullscreenable: false,
+        webPreferences: {
+            nodeIntegration: true,
+            contextIsolation: false,
+        },
+    });
+    if (typeof authGateWindow.removeMenu === 'function') {
+        authGateWindow.removeMenu();
+    }
+    authGateWindow.loadFile(path.join(__dirname, 'src', 'auth-gate.html'));
+    authGateWindow.on('closed', () => { authGateWindow = null; });
+    return authGateWindow;
+}
 
 // Kill zombie Python processes holding our ports (best-effort, all platforms)
 function killZombiePython() {
@@ -1159,6 +1408,41 @@ ipcMain.handle('get-connection-mode', async () => {
     return { mode: 'local', connected: !!zmqSocket };
 });
 
+// Clerk-backed auth handlers
+ipcMain.handle('auth:get-status', async () => {
+    return evaluateAuth();
+});
+
+ipcMain.handle('auth:sign-out', async () => {
+    clearAuthCache();
+    authState = null;
+    // Relaunch so we land back on the gate cleanly (avoids dealing with
+    // partially-torn-down workspace state).
+    app.relaunch();
+    app.exit(0);
+    return { ok: true };
+});
+
+ipcMain.handle('auth:open-sign-in', async () => {
+    try { await shell.openExternal(AUTH_SIGN_IN_URL); return { ok: true }; }
+    catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('auth:open-subscribe-annual', async () => {
+    try { await shell.openExternal(AUTH_SUBSCRIBE_ANNUAL_URL); return { ok: true }; }
+    catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('auth:open-subscribe-monthly', async () => {
+    try { await shell.openExternal(AUTH_SUBSCRIBE_MONTHLY_URL); return { ok: true }; }
+    catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('auth:open-pricing', async () => {
+    try { await shell.openExternal(AUTH_PRICING_URL); return { ok: true }; }
+    catch (e) { return { ok: false, error: e.message }; }
+});
+
 // First-launch setup flag
 ipcMain.handle('check-first-launch', async () => {
     const setupFlagPath = path.join(app.getPath('userData'), 'setup-complete.json');
@@ -1422,8 +1706,19 @@ app.whenReady().then(() => {
     const menu = Menu.buildFromTemplate(menuTemplate);
     Menu.setApplicationMenu(menu);
 
-    startPythonBackend();
-    createWindow();
+    // Gate startup on Clerk-backed auth. An active or trialing subscription
+    // brings up the workspace; anything else shows the sign-in gate and
+    // keeps the backend dormant until the user resolves it.
+    const auth = evaluateAuth();
+    safeLog(`🔐 Auth state: source=${auth.source} state=${auth.state}`
+        + (auth.email ? ` (${auth.email})` : '')
+        + (auth.offline ? ' [offline grace]' : ''));
+    if (authAllowsApp(auth)) {
+        startPythonBackend();
+        createWindow();
+    } else {
+        createAuthGateWindow();
+    }
 
     // Auto-updater — check for updates on launch (packaged builds only)
     let appAutoUpdater = null;
@@ -1584,7 +1879,12 @@ app.whenReady().then(() => {
 
     app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) {
-            createWindow();
+            const a = authState || evaluateAuth();
+            if (authAllowsApp(a)) {
+                createWindow();
+            } else {
+                createAuthGateWindow();
+            }
         }
     });
 });

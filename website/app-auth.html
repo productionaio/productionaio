@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sign in — Production AIO</title>
+  <meta name="description" content="Sign in to Production AIO to authorize your installed app.">
+  <meta name="robots" content="noindex,nofollow">
+  <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="/assets/img/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="alternate icon" href="/assets/img/favicon-16.png" sizes="16x16" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/img/favicon-180.png">
+  <meta name="theme-color" content="#0a0c10">
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    .auth-shell {
+      min-height: calc(100vh - 64px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 48px 16px;
+    }
+    .auth-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--bg-1);
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      padding: 36px 36px 28px;
+    }
+    .auth-card h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+    }
+    .auth-card p.lead {
+      margin: 0 0 24px;
+      color: var(--fg-muted);
+      font-size: 14.5px;
+      line-height: 1.55;
+    }
+    .auth-status {
+      padding: 14px 16px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--bg-2);
+      font-size: 13.5px;
+      color: var(--fg-muted);
+      margin-bottom: 18px;
+    }
+    .auth-status.error {
+      border-color: rgba(248, 113, 113, 0.4);
+      color: #f87171;
+      background: rgba(248, 113, 113, 0.06);
+    }
+    .auth-status.success {
+      border-color: rgba(74, 222, 128, 0.4);
+      color: #4ade80;
+      background: rgba(74, 222, 128, 0.06);
+    }
+    .deeplink-fallback {
+      margin-top: 20px;
+      padding-top: 20px;
+      border-top: 1px solid var(--line);
+      font-size: 13px;
+      color: var(--fg-muted);
+      text-align: center;
+    }
+    .deeplink-fallback a {
+      color: var(--accent);
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .deeplink-fallback a:hover { text-decoration: underline; }
+    #clerk-mount { min-height: 320px; }
+    .spinner {
+      width: 24px; height: 24px;
+      border: 2px solid var(--line);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin: 0 auto 12px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .center-state { text-align: center; padding: 24px 0; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+          data-clerk-publishable-key="pk_live_Y2xlcmsucHJvZHVjdGlvbmFpby5jb20k"></script>
+
+  <script type="text/babel" src="/shared.jsx"></script>
+
+  <script type="text/babel">
+    const RELAY_URL = 'https://bridge.productionaio.com';
+    const CLERK_PUBLISHABLE_KEY = 'pk_live_Y2xlcmsucHJvZHVjdGlvbmFpby5jb20k';
+
+    // Sequence:
+    //   1. Load Clerk → mount sign-in component if signed-out
+    //   2. On signed-in, fetch session JWT
+    //   3. POST it to relay /api/generate-device-token
+    //   4. Build paio://auth/callback URL and redirect
+    // The fallback link below the card lets the user retry the redirect if the
+    // OS didn't catch it (common on Windows when the app isn't fully installed).
+
+    const AppAuth = () => {
+      const [phase, setPhase] = React.useState('loading'); // loading | sign-in | exchanging | success | error
+      const [errorMsg, setErrorMsg] = React.useState('');
+      const [deepLink, setDeepLink] = React.useState('');
+      const clerkRef = React.useRef(null);
+      const mountRef = React.useRef(null);
+
+      const exchangeAndRedirect = React.useCallback(async (clerk) => {
+        setPhase('exchanging');
+        try {
+          const session = clerk.session;
+          if (!session) throw new Error('No active Clerk session');
+          const jwt = await session.getToken();
+          if (!jwt) throw new Error('Could not get session token');
+
+          const res = await fetch(`${RELAY_URL}/api/generate-device-token`, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${jwt}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({}),
+          });
+          if (!res.ok) {
+            const detail = await res.text().catch(() => '');
+            throw new Error(`Relay HTTP ${res.status}: ${detail.slice(0, 200)}`);
+          }
+          const data = await res.json();
+          if (!data || !data.token) throw new Error('Relay returned no token');
+
+          const params = new URLSearchParams();
+          params.set('token', data.token);
+          if (data.status) params.set('status', data.status);
+          if (data.email) params.set('email', data.email);
+          const url = `paio://auth/callback?${params.toString()}`;
+          setDeepLink(url);
+          setPhase('success');
+          // Fire the deep link. window.location.href is the most reliable cross-
+          // browser way to invoke a custom-protocol handler.
+          setTimeout(() => { window.location.href = url; }, 250);
+        } catch (err) {
+          console.error('[app-auth] exchange failed:', err);
+          setErrorMsg(err && err.message ? err.message : String(err));
+          setPhase('error');
+        }
+      }, []);
+
+      React.useEffect(() => {
+        let cancelled = false;
+        const init = async () => {
+          // Wait for the Clerk script tag to attach `window.Clerk`.
+          let waited = 0;
+          while (!window.Clerk && waited < 5000) {
+            await new Promise(r => setTimeout(r, 50));
+            waited += 50;
+          }
+          if (cancelled) return;
+          if (!window.Clerk) {
+            setErrorMsg('Clerk failed to load. Check your network and refresh.');
+            setPhase('error');
+            return;
+          }
+          try {
+            await window.Clerk.load({ publishableKey: CLERK_PUBLISHABLE_KEY });
+          } catch (err) {
+            setErrorMsg('Clerk init failed: ' + (err.message || String(err)));
+            setPhase('error');
+            return;
+          }
+          if (cancelled) return;
+          clerkRef.current = window.Clerk;
+
+          if (window.Clerk.user) {
+            // Already signed in — go straight to the exchange.
+            exchangeAndRedirect(window.Clerk);
+          } else {
+            setPhase('sign-in');
+          }
+
+          // Watch for sign-in to finish. Clerk emits 'addListener' callbacks on
+          // any auth-state change.
+          window.Clerk.addListener(({ user }) => {
+            if (user && phase !== 'success' && phase !== 'exchanging') {
+              exchangeAndRedirect(window.Clerk);
+            }
+          });
+        };
+        init();
+        return () => { cancelled = true; };
+      }, []);
+
+      // Mount the Clerk sign-in component once we're in the sign-in phase.
+      React.useEffect(() => {
+        if (phase !== 'sign-in' || !clerkRef.current || !mountRef.current) return;
+        try {
+          clerkRef.current.mountSignIn(mountRef.current, {
+            afterSignInUrl: window.location.href,
+            afterSignUpUrl: window.location.href,
+          });
+          return () => {
+            try { clerkRef.current.unmountSignIn(mountRef.current); } catch (e) {}
+          };
+        } catch (err) {
+          console.error('[app-auth] mountSignIn failed:', err);
+        }
+      }, [phase]);
+
+      return (
+        <>
+          <Nav current="" />
+          <div className="auth-shell">
+            <div className="auth-card">
+              <div className="label" style={{marginBottom: 12}}>PRODUCTION AIO</div>
+              <h1>Sign in to authorize the app</h1>
+              <p className="lead">
+                After signing in, your installed copy of Production AIO will activate automatically.
+              </p>
+
+              {phase === 'loading' && (
+                <div className="center-state">
+                  <div className="spinner"></div>
+                  <div style={{color: 'var(--fg-muted)', fontSize: 13}}>Loading sign-in…</div>
+                </div>
+              )}
+
+              {phase === 'sign-in' && (
+                <div id="clerk-mount" ref={mountRef}></div>
+              )}
+
+              {phase === 'exchanging' && (
+                <div className="center-state">
+                  <div className="spinner"></div>
+                  <div style={{color: 'var(--fg-muted)', fontSize: 13}}>Authorizing your device…</div>
+                </div>
+              )}
+
+              {phase === 'success' && (
+                <>
+                  <div className="auth-status success">
+                    Opening Production AIO…
+                  </div>
+                  <div className="deeplink-fallback">
+                    If the app didn't open automatically,&nbsp;
+                    <a href={deepLink}>click here</a>.
+                  </div>
+                </>
+              )}
+
+              {phase === 'error' && (
+                <>
+                  <div className="auth-status error">
+                    {errorMsg || 'Something went wrong.'}
+                  </div>
+                  <div className="deeplink-fallback">
+                    Need help? Email <a href="mailto:hello@productionaio.com">hello@productionaio.com</a>.
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+          <Footer />
+        </>
+      );
+    };
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<AppAuth />);
+  </script>
+</body>
+</html>
