@@ -5,6 +5,19 @@
  * used across the app. Import via: const { VIEW, MODE, RELAY } = window.PAIO;
  */
 
+// Build-time injected secrets. The release workflow writes ./secrets.js
+// from a GitHub Actions secret before electron-builder runs; that file is
+// gitignored so the value never lives in the repo. For local development,
+// either copy ./secrets.example.js → ./secrets.js and fill it in, or set
+// PAIO_RELAY_TOKEN in your environment before launching `npm start`.
+let _injectedSecrets = {};
+try {
+    _injectedSecrets = require('./secrets');
+} catch (_) { /* not present — will fall back to env var or empty */ }
+const _envRelayToken = (typeof process !== 'undefined' && process && process.env)
+    ? (process.env.PAIO_RELAY_TOKEN || '')
+    : '';
+
 const PAIO = {
     // ─── View States ─────────────────────────────────────────────
     VIEW: {
@@ -24,7 +37,11 @@ const PAIO = {
     RELAY: {
         URL:   'wss://bridge.productionaio.com',
         WS:    'wss://bridge.productionaio.com/bridge',
-        TOKEN: '765d8d3a813066fcc7c68ff1e24925643e9f50222dce3cac6fa2a3a64a220342',
+        // Loaded from src/secrets.js (CI-injected, gitignored) or
+        // process.env.PAIO_RELAY_TOKEN. Empty string in dev when neither
+        // is present — the relay will reject the connection but the rest
+        // of the UI still works.
+        TOKEN: _injectedSecrets.RELAY_TOKEN || _envRelayToken || '',
     },
 
     // ─── Device Types ────────────────────────────────────────────
