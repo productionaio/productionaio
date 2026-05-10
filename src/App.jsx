@@ -2059,18 +2059,10 @@ function App() {
         return () => clearInterval(interval);
     }, [currentView, connectionMode]);
 
-    const handleLicenseActivated = async () => {
-        try {
-            const lic = await ipcRenderer.invoke('license:get-status');
-            if (lic) setLicenseStatus(lic);
-            toast.success('License activated', 'Thanks for purchasing Production AIO.');
-        } catch (e) { /* best effort */ }
-    };
-
     return (
         <div className="app">
             {/* Trial Banner — only shows during the 30-day trial */}
-            <TrialBanner status={licenseStatus} onActivated={handleLicenseActivated} />
+            <TrialBanner status={licenseStatus} />
 
             {/* Update Available Banner */}
             {updateAvailable && (
