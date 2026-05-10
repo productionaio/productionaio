@@ -903,8 +903,13 @@ function App() {
         // Bridge/remote disconnection handler
         const handleBackendStatus = (event, data) => {
             if (data.status === 'bridge_disconnected' || (data.status === 'disconnected' && (data.relay || data.remote))) {
+                const isClean = data.status === 'bridge_disconnected';
                 const msg = data.relay ? 'The remote bridge has gone offline' : 'Remote connection lost — switched to local mode';
-                toast.error('Disconnected', msg);
+                if (isClean) {
+                    toast.warning('Bridge Offline', msg);
+                } else {
+                    toast.error('Disconnected', msg);
+                }
                 // Clean up operator/remote state
                 setConnectedChurch(null);
                 setCameras([]);
@@ -925,6 +930,7 @@ function App() {
                 ...prev.filter(o => o.operatorId !== data.operatorId),
                 { operatorId: data.operatorId, name: data.name, connectedAt: Date.now() }
             ]);
+            setLocalControlDisabled(true);
             toast.info('Operator Connected', `${data.name} joined`);
         };
         const handleOperatorLeft = (event, data) => {
@@ -1658,6 +1664,13 @@ function App() {
                     handleCommand('QUERY_ATEM_STATE', { atem_id: virtualChurch.atem_id })
                         .catch(() => {});
                 }
+
+                // Load saved scenes/presets from the remote bridge
+                handleCommand('LOAD_SCENES', { project_name: virtualChurch.name || '' }).then(resp => {
+                    if (resp?.status === 'ok' && Array.isArray(resp.scenes)) {
+                        setStoredSceneIds(resp.scenes.map(s => s.id));
+                    }
+                }).catch(() => {});
 
             } else {
                 throw new Error(result?.message || result?.error || 'Connection failed');
