@@ -1,57 +1,52 @@
 name: Sync Update Mirror
-
 on:
   workflow_dispatch:
   workflow_run:
     workflows: ["Release"]
     types: [completed]
-
 permissions:
   contents: read
-
 jobs:
   sync:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Get latest release yml asset IDs
+      - name: Get latest release asset IDs
         id: assets
         run: |
-          LATEST_YML_ID=$(gh api repos/productionaio/productionaio/releases/latest \
-            --jq '.assets[] | select(.name == "latest.yml") | .id')
           LATEST_MAC_YML_ID=$(gh api repos/productionaio/productionaio/releases/latest \
             --jq '.assets[] | select(.name == "latest-mac.yml") | .id')
-          echo "latest_yml_id=$LATEST_YML_ID" >> $GITHUB_OUTPUT
+          LATEST_YML_ID=$(gh api repos/productionaio/productionaio/releases/latest \
+            --jq '.assets[] | select(.name == "latest.yml") | .id')
           echo "latest_mac_yml_id=$LATEST_MAC_YML_ID" >> $GITHUB_OUTPUT
+          echo "latest_yml_id=$LATEST_YML_ID" >> $GITHUB_OUTPUT
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Push yml files to VPS mirror
+      - name: Push yml files and trigger mirror sync on VPS
         uses: appleboy/ssh-action@v1
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LATEST_YML_ID: ${{ steps.assets.outputs.latest_yml_id }}
           LATEST_MAC_YML_ID: ${{ steps.assets.outputs.latest_mac_yml_id }}
+          LATEST_YML_ID: ${{ steps.assets.outputs.latest_yml_id }}
         with:
           host: updates.productionaio.com
           username: root
           key: ${{ secrets.VPS_SSH_KEY }}
-          envs: GH_TOKEN,LATEST_YML_ID,LATEST_MAC_YML_ID
+          envs: GH_TOKEN,LATEST_MAC_YML_ID,LATEST_YML_ID
           script: |
-            set -e
-            curl -fsSL \
-              -H "Authorization: token $GH_TOKEN" \
-              -H "Accept: application/octet-stream" \
-              "https://api.github.com/repos/productionaio/productionaio/releases/assets/$LATEST_YML_ID" \
-              -o /var/www/updates/latest.yml
-
-            curl -fsSL \
-              -H "Authorization: token $GH_TOKEN" \
-              -H "Accept: application/octet-stream" \
-              "https://api.github.com/repos/productionaio/productionaio/releases/assets/$LATEST_MAC_YML_ID" \
-              -o /var/www/updates/latest-mac.yml
-
-            echo "=== Written ==="
-            head -5 /var/www/updates/latest.yml
-            echo "---"
-            head -5 /var/www/updates/latest-mac.yml
+            if [ -n "$LATEST_MAC_YML_ID" ]; then
+              curl -fsSL \
+                -H "Authorization: token $GH_TOKEN" \
+                -H "Accept: application/octet-stream" \
+                "https://api.github.com/repos/productionaio/productionaio/releases/assets/$LATEST_MAC_YML_ID" \
+                -o /var/www/updates/latest-mac.yml
+            fi
+            if [ -n "$LATEST_YML_ID" ]; then
+              curl -fsSL \
+                -H "Authorization: token $GH_TOKEN" \
+                -H "Accept: application/octet-stream" \
+                "https://api.github.com/repos/productionaio/productionaio/releases/assets/$LATEST_YML_ID" \
+                -o /var/www/updates/latest.yml
+            fi
+            systemctl start paio-update-mirror.service
+            echo "Mirror sync triggered"
