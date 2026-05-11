@@ -48,7 +48,7 @@ jobs:
           #   bridge-registry.json   live registry of connected bridges
           #   .env, .env.bak*        secrets (managed only on the VPS)
           #   node_modules/          re-installed by the next step
-          #   web-operator/          has its own pipeline (productionaio-website)
+          #   web-operator/          deployed by the step below (not via rsync --delete)
           #   *.bak / *.bak[0-9]* / *.bak.*   manual rollback snapshots
           #
           # `--include '.env.example'` comes BEFORE `--exclude '.env.*'` so
@@ -79,6 +79,16 @@ jobs:
             --exclude 'docs/**' \
             -e "ssh -o StrictHostKeyChecking=no" \
             ./relay/ "$VPS:$RELAY_ROOT/"
+
+      - name: Deploy web-operator HTML files
+        run: |
+          VPS="root@178.156.243.186"
+          WEB_OP="/opt/productionaio-relay/web-operator"
+          rsync -avz \
+            --exclude '*.bak' \
+            --exclude '*.bak[0-9]*' \
+            -e "ssh -o StrictHostKeyChecking=no" \
+            ./relay/web-operator/ "$VPS:$WEB_OP/"
 
       - name: Install deps + restart relay services
         run: |
