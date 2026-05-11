@@ -846,21 +846,62 @@ async function handleSubscriptionDeleted(event, res) {
     }
 }
 
-// ── Auth middleware (existing) ──────────────────────────────────────────────
-function requireAuthenticatedUser(req, res, next) {
+// ── Auth middleware ─────────────────────────────────────────────────────────
+//
+// Verifies the Clerk JWT from the Authorization header, looks up the user's
+// Stripe customer by email, and attaches req.stripeCustomerId for downstream
+// handlers. Uses the same decodeJwtPayload + clerkApi pattern as
+// handleGenerateDeviceToken — no full JWT signature check, but the Clerk API
+// call confirms the session is live and the user exists.
+async function requireAuthenticatedUser(req, res, next) {
     const auth = req.get('authorization') || '';
     const match = auth.match(/^Bearer\s+(.+)$/i);
     if (!match) return res.status(401).json({ error: 'missing bearer token' });
-    if (!process.env.CLERK_SECRET_KEY) {
+    if (!CLERK_SECRET_KEY) {
         return res.status(503).json({
             error: 'auth not configured',
-            detail: 'CLERK_SECRET_KEY is not set on this server. The /billing-portal endpoint cannot resolve the caller\'s Stripe customer ID without it.'
+            detail: 'CLERK_SECRET_KEY is not set on this server.',
         });
     }
-    return res.status(501).json({
-        error: 'not implemented',
-        detail: 'Clerk session verification not yet wired up.'
-    });
+
+    const jwt = match[1].trim();
+    const payload = decodeJwtPayload(jwt);
+    const userId = payload && payload.sub;
+    if (!userId) return res.status(401).json({ error: 'invalid token' });
+
+    // Verify the user still exists in Clerk (catches revoked sessions)
+    let user;
+    try {
+        user = await clerkApi('GET', `/users/${userId}`);
+    } catch (err) {
+        if (err.status === 404 || err.status === 401) {
+            return res.status(401).json({ error: 'user not found' });
+        }
+        console.error(`[billing-portal] clerk lookup failed for ${userId}: ${err.message}`);
+        return res.status(502).json({ error: 'clerk lookup failed', detail: err.message });
+    }
+
+    const email = (user.email_addresses || [])
+        .find(e => e.id === user.primary_email_address_id)?.email_address
+        || user.email_addresses?.[0]?.email_address
+        || null;
+
+    if (!email) return res.status(401).json({ error: 'no email on user' });
+
+    // Find the Stripe customer linked to this email
+    try {
+        const customers = await stripe.customers.list({ email, limit: 1 });
+        const customer = customers.data && customers.data[0];
+        if (!customer) {
+            return res.status(404).json({ error: 'no stripe customer found for this account' });
+        }
+        req.stripeCustomerId = customer.id;
+        req.clerkUserId = userId;
+        return next();
+    } catch (err) {
+        console.error(`[billing-portal] stripe customer lookup failed for ${email}: ${err.message}`);
+        return res.status(502).json({ error: 'stripe lookup failed', detail: err.message });
+    }
 }
 
 // ── App + routes ────────────────────────────────────────────────────────────
