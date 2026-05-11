@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Download — Production AIO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Geist:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --bg:           #0a0c0f;
+      --bg-1:         #0f1216;
+      --bg-2:         #161a20;
+      --line:         #232830;
+      --line-strong:  #2e343d;
+      --fg:           #e6e8eb;
+      --fg-muted:     #8a929c;
+      --fg-dim:       #5b626c;
+      --active:       #2563eb;
+      --preview:      #6dd17f;
+      --warn:         #f5bf4f;
+      --danger:       #ed6a5e;
+      --sans:         'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+      --mono:         'JetBrains Mono', ui-monospace, Menlo, monospace;
+    }
+
+    html, body {
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image: radial-gradient(circle, rgba(255,255,255,0.018) 1px, transparent 1px);
+      background-size: 24px 24px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    .label, .label-dim {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .label { color: var(--fg-muted); }
+    .label-dim { color: var(--fg-dim); }
+
+    .mono { font-family: var(--mono); }
+
+    /* ── NAV ────────────────────────────────────────────────────────────── */
+    .nav {
+      position: relative;
+      z-index: 2;
+      border-bottom: 1px solid var(--line);
+      background: rgba(10,12,15,0.85);
+      backdrop-filter: blur(8px);
+    }
+
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 14px 32px;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--fg);
+    }
+
+    .brand-mark {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2.5px;
+      width: 18px;
+      height: 18px;
+    }
+
+    .brand-mark span {
+      background: var(--fg);
+      border-radius: 1px;
+      display: block;
+    }
+
+    .brand-name {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .nav-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+      padding-left: 14px;
+      border-left: 1px solid var(--line);
+      white-space: nowrap;
+    }
+
+    .nav-cta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* ── LAYOUT ─────────────────────────────────────────────────────────── */
+    main {
+      position: relative;
+      z-index: 1;
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 56px 32px 80px;
+    }
+
+    .page-head { margin-bottom: 40px; }
+    .page-eyebrow { margin-bottom: 12px; }
+    .page-title {
+      font-size: clamp(28px, 4vw, 40px);
+      font-weight: 500;
+      letter-spacing: -0.025em;
+      line-height: 1.1;
+      margin-bottom: 12px;
+    }
+    .page-sub {
+      font-size: 15px;
+      color: var(--fg-muted);
+      max-width: 56ch;
+    }
+
+    /* ── CARDS ──────────────────────────────────────────────────────────── */
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--bg-1);
+      overflow: hidden;
+      margin-bottom: 20px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--line);
+      background: var(--bg-2);
+    }
+
+    .card-body { padding: 28px; }
+
+    /* ── PILL ───────────────────────────────────────────────────────────── */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--fg-muted);
+      background: var(--bg-2);
+    }
+    .pill-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--preview);
+      box-shadow: 0 0 6px var(--preview);
+    }
+
+    /* ── BUTTONS ────────────────────────────────────────────────────────── */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 9px 16px;
+      height: 36px;
+      background: transparent;
+      color: var(--fg);
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      cursor: pointer;
+      text-decoration: none;
+      transition: border-color 0.15s, background 0.15s, color 0.15s;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--line-strong); background: var(--bg-2); }
+
+    .btn-primary {
+      background: var(--active);
+      border-color: var(--active);
+      color: #fff;
+    }
+    .btn-primary:hover { opacity: 0.9; background: var(--active); border-color: var(--active); }
+
+    .btn-ghost { border-color: transparent; }
+    .btn-ghost:hover { border-color: var(--line); }
+
+    .btn-lg {
+      height: 40px;
+      padding: 10px 18px;
+      font-size: 13.5px;
+    }
+
+    .btn-disabled,
+    .btn-disabled:hover {
+      opacity: 0.5;
+      cursor: not-allowed;
+      background: transparent;
+      border-color: var(--line);
+    }
+
+    /* ── DOWNLOAD GRID ──────────────────────────────────────────────────── */
+    .builds {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+
+    .build {
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--bg-1);
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .build.primary { border-color: var(--line-strong); }
+    .build .build-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 6px;
+      background: var(--bg-2);
+      border: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--fg);
+      margin-bottom: 18px;
+    }
+    .build h3 {
+      margin: 0 0 4px;
+      font-size: 20px;
+      font-weight: 500;
+      letter-spacing: -0.015em;
+    }
+    .build .arch {
+      font-family: var(--mono);
+      color: var(--fg-muted);
+      font-size: 12px;
+      margin-bottom: 18px;
+    }
+    .build .latest-pill {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+    }
+    .build .file-line {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--fg-dim);
+      letter-spacing: 0.04em;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+      margin-top: 14px;
+      word-break: break-all;
+    }
+
+    /* ── REQUIREMENTS ───────────────────────────────────────────────────── */
+    .reqs {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--bg-1);
+      overflow: hidden;
+    }
+    .req {
+      padding: 20px 24px;
+    }
+    .req:nth-child(odd) { border-right: 1px solid var(--line); }
+    .req .req-label {
+      margin-bottom: 8px;
+    }
+    .req .req-value {
+      font-size: 14px;
+      color: var(--fg);
+    }
+
+    /* ── LOADING / SIGNED-OUT ───────────────────────────────────────────── */
+    #loading-spinner, #redirecting {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--fg-dim);
+      letter-spacing: 0.06em;
+      text-align: center;
+      padding: 64px 0;
+    }
+    #signed-in-view { display: none; }
+
+    .small-link {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+      transition: color 0.15s;
+    }
+    .small-link:hover { color: var(--fg-muted); }
+
+    .next-card {
+      margin-top: 28px;
+      padding: 20px 24px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--bg-1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    @media (max-width: 640px) {
+      .nav-inner { padding: 12px 20px; }
+      main { padding: 40px 20px 64px; }
+      .card-body { padding: 22px; }
+      .builds { grid-template-columns: 1fr; }
+      .reqs { grid-template-columns: 1fr; }
+      .req:nth-child(odd) { border-right: none; }
+      .req:not(:last-child) { border-bottom: 1px solid var(--line); }
+    }
+
+    @media (max-width: 480px) {
+      .nav-inner { padding: 10px 16px; gap: 12px; }
+      .nav-tag { display: none; }
+      main { padding: 24px 12px 56px; }
+      .card-body { padding: 18px; }
+      .page-title { font-size: 26px; }
+    }
+  </style>
+</head>
+<body>
+  <nav class="nav">
+    <div class="nav-inner">
+      <a href="https://productionaio.com" class="brand">
+        <span class="brand-mark"><span></span><span></span><span></span><span></span></span>
+        <span class="brand-name">Production&nbsp;AIO</span>
+        <span class="nav-tag">Download</span>
+      </a>
+      <div class="nav-cta">
+        <a href="/" class="btn btn-ghost">My Account</a>
+      </div>
+    </div>
+  </nav>
+
+  <main>
+    <div id="loading-spinner">Initializing…</div>
+    <div id="redirecting" style="display:none;">Redirecting to sign in…</div>
+
+    <div id="signed-in-view">
+      <div class="page-head">
+        <div class="page-eyebrow"><span class="label" id="version-label">DOWNLOAD</span></div>
+        <h1 class="page-title">Grab the console.</h1>
+        <p class="page-sub">Install Production AIO on the machine you run your booth from. Setup is under a minute. Your account unlocks all updates while your subscription is active.</p>
+      </div>
+
+      <section class="card">
+        <div class="card-header">
+          <span class="label">01 — Install the console</span>
+          <span class="pill" id="latest-pill"><span class="pill-dot"></span><span id="latest-pill-text">Loading</span></span>
+        </div>
+        <div class="card-body">
+          <div class="builds">
+            <!-- Apple Silicon (arm64) — primary -->
+            <div class="build primary" id="build-arm64">
+              <div class="build-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M17.6 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.7-3-2-3.7-2-1.6-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.3 2.5 1.3-.1 1.8-.9 3.4-.9 1.6 0 2 .9 3.4.8 1.4 0 2.3-1.3 3.2-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-3.8zM15 4.7c.7-.9 1.2-2.1 1.1-3.4-1 0-2.3.7-3 1.6-.6.8-1.2 2-1.1 3.2 1.1.1 2.3-.6 3-1.4z"/>
+                </svg>
+              </div>
+              <h3>macOS</h3>
+              <span class="arch">Apple Silicon · arm64</span>
+              <a id="arm64-btn" class="btn btn-primary btn-disabled" href="#" aria-disabled="true">Loading…</a>
+              <div class="file-line" id="arm64-file" style="display:none;"></div>
+            </div>
+
+            <!-- Intel (x64) -->
+            <div class="build" id="build-x64">
+              <div class="build-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M17.6 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.7-3-2-3.7-2-1.6-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.3 2.5 1.3-.1 1.8-.9 3.4-.9 1.6 0 2 .9 3.4.8 1.4 0 2.3-1.3 3.2-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-3.8zM15 4.7c.7-.9 1.2-2.1 1.1-3.4-1 0-2.3.7-3 1.6-.6.8-1.2 2-1.1 3.2 1.1.1 2.3-.6 3-1.4z"/>
+                </svg>
+              </div>
+              <h3>macOS</h3>
+              <span class="arch">Intel · x64</span>
+              <a id="x64-btn" class="btn btn-disabled" href="#" aria-disabled="true">Loading…</a>
+              <div class="file-line" id="x64-file" style="display:none;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <span class="label">02 — Requirements</span>
+        </div>
+        <div class="card-body" style="padding: 0;">
+          <div class="reqs">
+            <div class="req">
+              <div class="label-dim req-label">CONSOLE</div>
+              <div class="req-value">macOS 11+ · Apple Silicon &amp; Intel</div>
+            </div>
+            <div class="req">
+              <div class="label-dim req-label">STORAGE</div>
+              <div class="req-value">~120 MB binary · ~50 MB per scene library</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="next-card">
+        <div>
+          <div class="label-dim" style="margin-bottom: 6px;">NEXT</div>
+          <div style="font-size: 16px; font-weight: 500;">Walk through the quick-start guide.</div>
+        </div>
+        <a href="https://productionaio.com/docs.html" class="btn">Open docs →</a>
+      </div>
+
+      <div style="margin-top: 28px; text-align: center;">
+        <a href="mailto:admin@maybeimdreaming.com" class="small-link">Need help? admin@maybeimdreaming.com</a>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const PUBLISHABLE_KEY = 'pk_live_Y2xlcmsucHJvZHVjdGlvbmFpby5jb20k';
+    const PORTAL_URL = '/';
+    const MIRROR = 'https://updates.productionaio.com';
+    const FALLBACK_VERSION = '1.2.9';
+
+    function clerkFrontendApiHost(pk) {
+      const encoded = pk.replace(/^pk_(test|live)_/, '');
+      return atob(encoded).replace(/\$$/, '');
+    }
+
+    async function loadClerk() {
+      const host = clerkFrontendApiHost(PUBLISHABLE_KEY);
+      const script = document.createElement('script');
+      script.src = `https://${host}/npm/@clerk/clerk-js@5/dist/clerk.browser.js`;
+      script.setAttribute('data-clerk-publishable-key', PUBLISHABLE_KEY);
+      script.setAttribute('crossorigin', 'anonymous');
+      script.async = true;
+      document.head.appendChild(script);
+
+      await new Promise((resolve, reject) => {
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('Failed to load Clerk SDK'));
+      });
+
+      await window.Clerk.load();
+      return window.Clerk;
+    }
+
+    async function fetchLatestRelease() {
+      try {
+        const text = await fetch(`${MIRROR}/latest-mac.yml`).then(r => r.text());
+        const version = text.match(/^version:\s*(.+)$/m)?.[1]?.trim();
+
+        // Parse file URLs from the YAML files array
+        const urls = [...text.matchAll(/^\s+-?\s*url:\s*(.+)$/mg)].map(m => m[1].trim());
+        const arm64File = urls.find(u => u.includes('arm64'));
+        const x64File   = urls.find(u => u.includes('x64') && !u.includes('arm64'));
+
+        return {
+          version:  version ? `v${version}` : `v${FALLBACK_VERSION}`,
+          arm64: arm64File
+            ? { file: arm64File, href: `${MIRROR}/${arm64File}` }
+            : { file: `Production-AIO-${FALLBACK_VERSION}-Mac-arm64.dmg`, href: `${MIRROR}/Production-AIO-${FALLBACK_VERSION}-Mac-arm64.dmg` },
+          x64: x64File
+            ? { file: x64File, href: `${MIRROR}/${x64File}` }
+            : { file: `Production-AIO-${FALLBACK_VERSION}-Mac-x64.dmg`, href: `${MIRROR}/Production-AIO-${FALLBACK_VERSION}-Mac-x64.dmg` },
+        };
+      } catch {
+        // Mirror unreachable — use hardcoded fallback filenames
+        return {
+          version: `v${FALLBACK_VERSION}`,
+          arm64: { file: `Production-AIO-${FALLBACK_VERSION}-Mac-arm64.dmg`, href: `${MIRROR}/Production-AIO-${FALLBACK_VERSION}-Mac-arm64.dmg` },
+          x64:   { file: `Production-AIO-${FALLBACK_VERSION}-Mac-x64.dmg`,   href: `${MIRROR}/Production-AIO-${FALLBACK_VERSION}-Mac-x64.dmg`   },
+        };
+      }
+    }
+
+    function renderRelease(release) {
+      document.getElementById('version-label').textContent    = `DOWNLOAD · ${release.version}`;
+      document.getElementById('latest-pill-text').textContent = release.version;
+
+      const downloadLabel = `Download ${release.version}`;
+
+      // arm64 button
+      const arm64Btn  = document.getElementById('arm64-btn');
+      const arm64File = document.getElementById('arm64-file');
+      arm64Btn.href = release.arm64.href;
+      arm64Btn.classList.remove('btn-disabled');
+      arm64Btn.removeAttribute('aria-disabled');
+      arm64Btn.textContent = downloadLabel;
+      arm64File.style.display = 'block';
+      arm64File.textContent = release.arm64.file;
+
+      // x64 button
+      const x64Btn  = document.getElementById('x64-btn');
+      const x64File = document.getElementById('x64-file');
+      x64Btn.href = release.x64.href;
+      x64Btn.classList.remove('btn-disabled');
+      x64Btn.removeAttribute('aria-disabled');
+      x64Btn.textContent = downloadLabel;
+      x64File.style.display = 'block';
+      x64File.textContent = release.x64.file;
+    }
+
+    (async function init() {
+      let clerk;
+      try {
+        clerk = await loadClerk();
+      } catch (err) {
+        document.getElementById('loading-spinner').textContent = 'Failed to load. Please refresh.';
+        console.error('Clerk init failed:', err);
+        return;
+      }
+
+      if (!clerk.user) {
+        document.getElementById('loading-spinner').style.display = 'none';
+        document.getElementById('redirecting').style.display = 'block';
+        window.location.replace(PORTAL_URL);
+        return;
+      }
+
+      document.getElementById('loading-spinner').style.display = 'none';
+      document.getElementById('signed-in-view').style.display = 'block';
+
+      const release = await fetchLatestRelease();
+      renderRelease(release);
+    })();
+  </script>
+</body>
+</html>
