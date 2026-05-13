@@ -343,18 +343,18 @@
      *   10  padding-top
      *   22  .preset-head  (with inline pager controls)
      *    8  flex gap
-     *  266  grid  (2 rows × 130px max-height + 6px row gap)
+     *  110  grid  (1 row × 110px max-height — 4×1 layout)
      *   12  padding-bottom
      *  ───
-     *  318  total
+     *  162  total
      *
-     * 320 leaves a small breathing-room sliver. Paging the rest of the
-     * slots into separate pages instead of stacking them means this floor
-     * stays constant no matter how many total presets exist. The save bar
-     * is gone; recording is initiated per-slot (click, long-press, or
-     * right-click on an empty tile). */
+     * 170 leaves a small breathing-room sliver. The 4×1 layout claws back
+     * roughly 150px vs the previous 2×2 grid, which lets the whole
+     * workspace (PTZ stage + presets + scenes rail) fit on a 768p laptop
+     * without scrolling. The save bar is gone; recording is initiated
+     * per-slot (click, long-press, or right-click on an empty tile). */
     flex: 0 0 auto;
-    min-height: 320px;
+    min-height: 170px;
     padding: 10px 12px 12px;
     display: flex; flex-direction: column; gap: 8px;
 }
@@ -404,13 +404,14 @@
     transform: scale(1.15);
 }
 
-/* 2×2 paged thumb grid — exactly 4 tiles per page. Wider columns give
- * tiles a closer-to-square aspect at the production card width and let
- * the thumbnail read at glance distance. Centred in any horizontal gutter
- * the wider card leaves behind. Page navigation lives in .preset-head. */
+/* 4×1 paged thumb grid — exactly 4 tiles per page in a single row. The
+ * one-row layout claws back the most vertical space possible while still
+ * showing a useful page of presets at a glance. minmax(0, 170px) lets
+ * columns expand on wide cards and stay reasonable on narrow ones; the
+ * pager (in .preset-head) handles slots past the visible four. */
 .preset-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 200px));
+    grid-template-columns: repeat(4, minmax(0, 170px));
     grid-auto-rows: max-content;
     justify-content: center;
     gap: 6px;
@@ -418,12 +419,11 @@
 .preset-tile {
     position: relative;
     aspect-ratio: 1.15;
-    /* Relaxed cap so tiles read close-to-square instead of letterbox at the
-     * production card width. With 2-column minmax(0, 200px) the natural
-     * height is 200/1.15 = 174; max-height 130 caps just below that so the
-     * grid still fits within the preset-area floor without dropping all the
-     * way to a flat landscape rectangle. */
-    max-height: 130px;
+    /* Cap height tight — the 4×1 layout means total grid height equals one
+     * tile, so every pixel here multiplies straight into the preset-area
+     * floor. 110 still shows a legible thumbnail and slot number while
+     * letting the whole workspace fit on a laptop without scrolling. */
+    max-height: 110px;
     background: var(--card-2);
     border: 1px solid var(--line);
     border-radius: 4px;
