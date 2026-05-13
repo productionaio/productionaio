@@ -681,6 +681,21 @@ function PtzPresetGrid({
         Object.values(longPressTimers.current).forEach(clearTimeout);
         longPressTimers.current = {};
     }, []);
+    // Inline action menu shown on an empty tile after click. Two options
+    // (Still / Anim) rendered inside the tile itself — no floating popover,
+    // no clipping issues, dismissed by clicking outside the menu.
+    const [actionMenuSlot, setActionMenuSlot] = React.useState(null);
+    React.useEffect(() => {
+        if (actionMenuSlot == null) return;
+        const close = (e) => {
+            // Bail if the click landed on a menu button — those have their
+            // own handlers that close after firing the action.
+            if (e.target.closest && e.target.closest('.preset-tile-action-menu')) return;
+            setActionMenuSlot(null);
+        };
+        window.addEventListener('click', close);
+        return () => window.removeEventListener('click', close);
+    }, [actionMenuSlot]);
     // Hover state for the live thumbnail refresh affordance.
     const [hoverSlot, setHoverSlot] = React.useState(null);
     const [hoverFrame, setHoverFrame] = React.useState(null);
@@ -715,7 +730,10 @@ function PtzPresetGrid({
     const handleTileClick = (slot, kind) => {
         if (!cam) return;
         if (kind === 'empty') {
-            handleSaveStill(slot);
+            // Open the inline action menu instead of saving silently — the
+            // user gets to choose Still vs Anim, and it's always clear
+            // which slot the action targets.
+            setActionMenuSlot(slot);
             return;
         }
         if (kind === 'anim') {
@@ -804,8 +822,10 @@ function PtzPresetGrid({
                     // only when the backend can't confirm the slot is saved.
                     const isHwLike = kind === 'still' && !stillThumbUrl && savedSet.has(n);
 
+                    const isActionMenuOpen = kind === 'empty' && actionMenuSlot === n;
                     let className = 'preset-tile';
                     if (kind === 'empty' && !isRec) className += ' empty';
+                    if (isActionMenuOpen) className += ' menu-open';
                     if (isRec) className += ' recording';
                     else if (isPlay) className += ' playing';
                     else if (isSelected) className += ' selected';
@@ -890,7 +910,36 @@ function PtzPresetGrid({
                                 {kind === 'still' && <span className="preset-tile-type still">STILL</span>}
                             </div>
 
-                            {kind === 'empty' ? (
+                            {kind === 'empty' && actionMenuSlot === n ? (
+                                <div className="preset-tile-action-menu" onClick={(e) => e.stopPropagation()}>
+                                    <button
+                                        type="button"
+                                        className="preset-tile-action still"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleSaveStill(n);
+                                            setActionMenuSlot(null);
+                                        }}
+                                        title="Save the current PTZ position as a still preset"
+                                    >
+                                        <PresetIcon name="still" size={11} />
+                                        <span>Still</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="preset-tile-action anim"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onOpenRecorder(n);
+                                            setActionMenuSlot(null);
+                                        }}
+                                        title="Record a motion path as an animation preset"
+                                    >
+                                        <PresetIcon name="rec" size={10} />
+                                        <span>Anim</span>
+                                    </button>
+                                </div>
+                            ) : kind === 'empty' ? (
                                 <div className="preset-tile-add"><PresetIcon name="plus" size={14} /></div>
                             ) : (
                                 <div className="preset-tile-thumb">
@@ -934,7 +983,7 @@ function PtzPresetGrid({
                                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); }}
                                     onClick={(e) => e.stopPropagation()}
                                 />
-                            ) : (
+                            ) : isActionMenuOpen ? null : (
                                 <div
                                     className="preset-tile-name"
                                     onDoubleClick={(e) => {

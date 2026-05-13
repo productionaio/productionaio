@@ -534,6 +534,42 @@
 }
 .preset-tile.empty:hover .preset-tile-add { color: #8aaaff; }
 
+/* Inline action menu — replaces the "+" inside an empty tile when the user
+ * clicks it. Two stacked buttons (Still on top, Anim below) coloured the
+ * same as the dropped savebar so the affordances stay familiar. The
+ * surrounding tile gets a .menu-open modifier that promotes the border
+ * from dashed-empty to solid-active. */
+.preset-tile.menu-open {
+    background: var(--card-3);
+    border-style: solid;
+    border-color: var(--line-strong);
+}
+.preset-tile-action-menu {
+    flex: 1;
+    display: flex; flex-direction: column;
+    gap: 4px;
+    margin: 4px -2px;
+}
+.preset-tile-action {
+    flex: 1;
+    display: inline-flex; align-items: center; justify-content: center;
+    gap: 5px;
+    padding: 0 6px;
+    background: var(--card-2);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    font-family: var(--mono-v1); font-size: 9.5px; letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--fg);
+    cursor: pointer;
+    min-height: 0;
+}
+.preset-tile-action:hover { background: var(--card-3); }
+.preset-tile-action.still { color: #c8a880; border-color: #5a4628; background: rgba(212,154,58,0.06); }
+.preset-tile-action.still:hover { background: rgba(212,154,58,0.14); }
+.preset-tile-action.anim  { color: #f3a299; border-color: #6b2520; background: rgba(192,57,43,0.06); }
+.preset-tile-action.anim:hover  { background: var(--program-bg); }
+
 .preset-tile-name {
     font-family: var(--sans-v1); font-size: 10px; font-weight: 500;
     color: var(--fg);
