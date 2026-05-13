@@ -340,17 +340,17 @@ def store_preset(camera_id, preset_id):
 def recall_preset(camera_id, preset_id):
     """
     Recall a stored PTZ preset.
-    
+
     Args:
         camera_id (str): Camera identifier
         preset_id (int): Preset number (typically 0-127)
     """
     global _visca_clients
-    
+
     if camera_id not in _visca_clients:
         print(f"  ⚠️  VISCA: Camera {camera_id} not connected. Recall preset {preset_id} (simulated)")
         return False
-    
+
     try:
         client = _visca_clients[camera_id]
         client.recall_preset(preset_id)
@@ -359,6 +359,36 @@ def recall_preset(camera_id, preset_id):
     except Exception as e:
         print(f"  ❌ VISCA Error recalling preset for {camera_id}: {e}")
         return False
+
+
+def query_position(camera_id):
+    """
+    Query the camera's current pan/tilt/zoom position. Used to confirm a
+    preset recall has completed before starting an animation — the 2 s
+    fixed settle isn't enough when the camera was far from the preset, so
+    the frontend polls this and waits for two consecutive identical
+    samples before starting playback.
+
+    Returns:
+        dict | None: {pan, tilt, zoom} on success, None on failure.
+    """
+    global _visca_clients
+
+    if camera_id not in _visca_clients:
+        return None
+
+    client = _visca_clients[camera_id]
+    try:
+        if isinstance(client, ViscaSimulator):
+            return {"pan": client.pan, "tilt": client.tilt, "zoom": client.zoom}
+
+        # visca_over_ip exposes get_pantilt_position() and get_zoom_position()
+        pan, tilt = client.get_pantilt_position()
+        zoom = client.get_zoom_position()
+        return {"pan": int(pan), "tilt": int(tilt), "zoom": int(zoom)}
+    except Exception as e:
+        print(f"  ⚠️  VISCA: query position failed for {camera_id}: {e}")
+        return None
 
 def get_status():
     """Return connection status for all cameras."""
