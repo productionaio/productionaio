@@ -950,24 +950,57 @@
 .atem-trans-pick button.active { background: var(--card-3); color: var(--fg); }
 
 /* Scenes Rail — full-width row across the bottom of the workspace, sits
- * inside the grid as a first-class member alongside the cards. Replaces the
- * old toolbar popover so scenes are always visible. */
+ * inside the grid as a first-class member alongside the cards. Collapsed
+ * by default so it doesn't compete with the PTZ preset grid for vertical
+ * space; clicking the header strip toggles expansion. */
 .scenes-rail {
     grid-column: 1 / -1;
     grid-row: 2;
     background: var(--card);
     border: 1px solid var(--line);
     border-radius: 6px;
-    padding: 10px 14px 12px;
     display: flex;
     flex-direction: column;
     gap: 8px;
     box-shadow: inset 0 1px 0 rgba(255,255,255,0.02);
 }
+.scenes-rail.collapsed {
+    /* Just the header strip — no grid below — so the row stays as thin as
+     * possible and the workspace fits on a typical viewport. */
+    padding: 6px 14px;
+    gap: 0;
+}
+.scenes-rail.expanded {
+    padding: 10px 14px 12px;
+}
 .scenes-rail-head {
     display: flex; align-items: center; justify-content: space-between;
     gap: 10px;
+    /* Native button reset — entire header strip is the toggle target so the
+     * affordance is obvious even without aiming for the chevron. */
+    background: transparent;
+    border: none;
+    padding: 4px 0;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    width: 100%;
 }
+.scenes-rail-head:hover .v1-label { color: var(--fg); }
+.scenes-rail-head:focus-visible {
+    outline: 1px solid var(--active);
+    outline-offset: 2px;
+    border-radius: 3px;
+}
+.scenes-rail-chevron {
+    display: inline-flex; align-items: center; justify-content: center;
+    margin-left: auto;
+    color: var(--fg-dim);
+    transition: transform 0.18s ease, color 0.18s ease;
+}
+.scenes-rail-head:hover .scenes-rail-chevron { color: var(--fg-muted); }
+.scenes-rail.expanded .scenes-rail-chevron { transform: rotate(180deg); }
 .scenes-rail-grid {
     display: grid;
     grid-template-columns: repeat(8, 1fr);

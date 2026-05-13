@@ -1818,7 +1818,13 @@ function V1ScenesRail({
     onStoreScene, onRecallScene, onSceneNamesChange,
 }) {
     const [renaming, setRenaming] = React.useState(null); // { id, value } | null
+    // Collapsed by default — the workspace's preset grid now claims real
+    // vertical space, so we surface scenes on demand instead of always inline.
+    // Session-local only (no persistence) per spec.
+    const [expanded, setExpanded] = React.useState(false);
     if (!onStoreScene || !onRecallScene) return null;
+
+    const storedCount = (storedSceneIds || []).length;
 
     const commit = (id, value) => {
         if (!onSceneNamesChange) { setRenaming(null); return; }
@@ -1830,11 +1836,29 @@ function V1ScenesRail({
     };
 
     return (
-        <div className="scenes-rail">
-            <div className="scenes-rail-head">
+        <div className={`scenes-rail${expanded ? ' expanded' : ' collapsed'}`}>
+            <button
+                type="button"
+                className="scenes-rail-head"
+                onClick={() => setExpanded(v => !v)}
+                aria-expanded={expanded}
+                title={expanded ? 'Hide scenes' : 'Show scenes'}
+            >
                 <span className="v1-label">Scenes</span>
-                <span className="v1-label-dim">Click recall · Right-click store · Double-click rename · Ctrl+1-8</span>
-            </div>
+                {expanded ? (
+                    <span className="v1-label-dim">Click recall · Right-click store · Double-click rename · Ctrl+1-8</span>
+                ) : (
+                    <span className="v1-label-dim">
+                        {storedCount > 0 ? `${storedCount} saved` : 'None saved yet'}
+                    </span>
+                )}
+                <span className="scenes-rail-chevron" aria-hidden="true">
+                    <svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M2.5 4 L 5.5 7 L 8.5 4" />
+                    </svg>
+                </span>
+            </button>
+            {expanded && (
             <div className="scenes-rail-grid">
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((id) => {
                     const stored = (storedSceneIds || []).includes(id);
@@ -1879,6 +1903,7 @@ function V1ScenesRail({
                     );
                 })}
             </div>
+            )}
         </div>
     );
 }
