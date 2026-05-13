@@ -99,6 +99,7 @@ function App() {
     const [animPlaying, setAnimPlaying] = React.useState({});          // { [cameraId]: { slot } }
     const animPlaybackTimers = React.useRef({});                       // { [cameraId]: number[] } active setTimeout IDs
     const animLoopActive = React.useRef({});                           // { [cameraId]: { slot } } when looping
+    const animPlayIntentRef = React.useRef({});                        // { [cameraId]: slotId } — set when play starts, cleared on stop
     const manualUpdateCheck = React.useRef(false);                     // suppress IPC toasts during manual check
     const appMountedRef = React.useRef(true);                          // guard against unmounted state updates
     // Refs that always point at the latest recording/move handlers. The keydown
@@ -243,6 +244,11 @@ function App() {
                         mixer_ip: churchData.mixer_ip || null,
                         mixer_bus: churchData.mixer_bus || null,
                         mixer_show_main: churchData.mixer_show_main || false,
+                        // Forward the project-configured video sources so remote operators
+                        // see the same multiview the host sees. Without this the V1VideoCard
+                        // shows "No video sources configured" because virtualChurch.video_sources
+                        // falls back to [] on the operator side.
+                        video_sources: churchData.video_sources || [],
                         // Send decklink config so remote operators can see SDI feeds
                         decklink: churchData.decklink?.enabled ? {
                             enabled: true,
@@ -502,7 +508,18 @@ function App() {
     // All handlers below are scoped to a specific cameraId so recording and
     // playback are fully independent per camera. cameraId defaults to the
     // currently selected camera when callers don't specify one.
-    const ANIM_SETTLE_MS = 2000; // Time for camera to reach start position before playing
+    //
+    // Playback waits for the camera to physically arrive at its start
+    // preset by polling PTZ_QUERY_POSITION until two consecutive samples
+    // agree (camera stopped moving). The fixed ANIM_SETTLE_MAX_MS is a
+    // safety cap — without position confirmation, switching computers
+    // mid-show meant playback would start before the camera had reached
+    // its preset, so the recorded relative moves played from the wrong
+    // origin.
+    const ANIM_SETTLE_MIN_MS = 600;      // Don't start before the camera has had time to begin moving
+    const ANIM_SETTLE_POLL_MS = 250;     // Position-poll interval
+    const ANIM_SETTLE_MAX_MS = 6000;     // Cap on the wait (for cameras that don't answer inquiries)
+    const ANIM_POSITION_EPSILON = 4;     // VISCA pan/tilt deltas under this count as "stopped"
 
     const _clearCameraTimers = (cameraId) => {
         const timers = animPlaybackTimers.current[cameraId];
@@ -580,6 +597,48 @@ function App() {
         });
     };
 
+    // Wait for the camera to physically arrive at its start preset by
+    // polling PTZ_QUERY_POSITION. Resolves once two consecutive samples
+    // agree within ANIM_POSITION_EPSILON (camera has stopped moving), or
+    // when the safety cap fires. Cameras that don't answer inquiries fall
+    // back to the cap timeout.
+    const _waitForCameraSettled = (cam) => {
+        return new Promise((resolve) => {
+            const started = Date.now();
+            let lastSample = null;
+            let inquiryFailed = false;
+
+            const poll = async () => {
+                if (Date.now() - started >= ANIM_SETTLE_MAX_MS) { resolve(); return; }
+                try {
+                    const resp = await handleCommand('PTZ_QUERY_POSITION', { camera_id: cam });
+                    const pos = resp && resp.status === 'ok' ? resp.position : null;
+                    if (!pos) {
+                        inquiryFailed = true;
+                    } else if (lastSample
+                        && Math.abs(pos.pan - lastSample.pan) <= ANIM_POSITION_EPSILON
+                        && Math.abs(pos.tilt - lastSample.tilt) <= ANIM_POSITION_EPSILON
+                        && Math.abs(pos.zoom - lastSample.zoom) <= ANIM_POSITION_EPSILON
+                        && Date.now() - started >= ANIM_SETTLE_MIN_MS) {
+                        resolve();
+                        return;
+                    }
+                    if (pos) lastSample = pos;
+                } catch {
+                    inquiryFailed = true;
+                }
+                // If inquiries never succeed, fall back to a fixed delay so we
+                // still play (just without the wrong-origin guarantee).
+                if (inquiryFailed && !lastSample && Date.now() - started >= ANIM_SETTLE_MIN_MS * 2) {
+                    resolve();
+                    return;
+                }
+                setTimeout(poll, ANIM_SETTLE_POLL_MS);
+            };
+            setTimeout(poll, ANIM_SETTLE_POLL_MS);
+        });
+    };
+
     const handleAnimPlay = (slotId, cameraId) => {
         const cam = cameraId || selectedCamera;
         if (!cam) return;
@@ -606,6 +665,7 @@ function App() {
 
         setAnimPlaying(prev => ({ ...prev, [cam]: { slot: slotId } }));
         animLoopActive.current[cam] = loopMode !== 'none' ? { slot: slotId } : null;
+        animPlayIntentRef.current[cam] = slotId;
 
         handlePTZRecallPreset(cam, startPresetId);
 
@@ -625,10 +685,12 @@ function App() {
             }
             if (loopMode === 'loop') {
                 handlePTZRecallPreset(cam, startPresetId);
-                animPlaybackTimers.current[cam] = [setTimeout(() => {
+                // Use live position confirmation between loop iterations too,
+                // so a drifting camera doesn't compound error pass after pass.
+                _waitForCameraSettled(cam).then(() => {
                     if (!animLoopActive.current[cam]) { _clearCameraPlaying(cam); return; }
                     schedulePass(keyframesSnapshot, durationSnapshot, onForwardDone);
-                }, ANIM_SETTLE_MS)];
+                });
             } else if (loopMode === 'bounce') {
                 const bounceKf = _buildBounceKeyframes(keyframesSnapshot);
                 // Use the actual bounce duration (sum of movement segments, may
@@ -654,9 +716,19 @@ function App() {
             schedulePass(keyframesSnapshot, durationSnapshot, onForwardDone);
         };
 
-        animPlaybackTimers.current[cam] = [setTimeout(() => {
+        // Wait for the camera to physically arrive at its start position
+        // before scheduling the first keyframes. This is the fix for the
+        // "animation starts from the wrong position after switching
+        // computers" bug — a fixed 2 s delay wasn't enough when the camera
+        // had to travel far to reach its preset.
+        _waitForCameraSettled(cam).then(() => {
+            // Bail if user stopped playback while we were waiting.
+            if (animPlayIntentRef.current[cam] !== slotId) {
+                _clearCameraPlaying(cam);
+                return;
+            }
             schedulePass(keyframesSnapshot, durationSnapshot, onForwardDone);
-        }, ANIM_SETTLE_MS)];
+        });
     };
 
     const handleAnimStopPlayback = (cameraId) => {
@@ -664,6 +736,7 @@ function App() {
         if (!cam) return;
         _clearCameraTimers(cam);
         animLoopActive.current[cam] = null;
+        animPlayIntentRef.current[cam] = null;
         if (animPlaying[cam]) {
             handlePTZStop(cam);
         }
@@ -936,6 +1009,7 @@ function App() {
             });
             animPlaybackTimers.current = {};
             animLoopActive.current = {};
+            animPlayIntentRef.current = {};
         };
     }, []);
 
@@ -1887,6 +1961,18 @@ function App() {
             if (result && result.status === 'ok') {
                 // Build virtual connectedChurch from relay metadata
                 const meta = result.metadata || {};
+                // Fall back to the bridge's PTZ cameras as video sources when the
+                // bridge didn't publish an explicit video_sources list (e.g. legacy
+                // profiles). Each PTZ camera is auto-registered with go2rtc by its
+                // id, so we can stream it via VIDEO_OFFER through the relay.
+                const fallbackVideoSources = (meta.cameras || [])
+                    .filter(c => c && c.id)
+                    .map(c => ({
+                        index: c.id,
+                        name: c.label || c.id,
+                        subtitle: c.ip || '',
+                        streamId: c.id,
+                    }));
                 const virtualChurch = {
                     name: result.bridgeName || 'Remote Bridge',
                     atem_ip: meta.atem_ip || null,
@@ -1895,6 +1981,13 @@ function App() {
                     decklink: meta.decklink || null,
                     mixer_ip: meta.mixer_ip || null,
                     mixer_bus: meta.mixer_bus || null,
+                    // Carry the host's video sources through so the operator's
+                    // V1VideoCard renders the same multiview. Without this prop
+                    // the operator sees "No video sources configured" even when
+                    // the host has working feeds.
+                    video_sources: (Array.isArray(meta.video_sources) && meta.video_sources.length > 0)
+                        ? meta.video_sources
+                        : fallbackVideoSources,
                     _remote: true,
                     _relay: true,
                     _bridgeId: result.bridgeId,
