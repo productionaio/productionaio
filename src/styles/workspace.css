@@ -105,7 +105,11 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    overflow: hidden;
+    /* Let the workspace grow taller than the viewport when the cards' content
+     * demands it (presets need their full natural height — see .preset-area).
+     * The wrap is the single scroll boundary so the user sees one obvious
+     * scrollbar instead of mystery clipping inside individual cards. */
+    overflow-y: auto;
 }
 
 .v1-workspace {
@@ -117,9 +121,17 @@
     padding: 16px;
     display: grid;
     grid-template-columns: minmax(0, 1.45fr) minmax(420px, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
+    /* Row 1 (the cards) is at least each card's min-content. That keeps the
+     * 1fr share when the viewport is tall, but prevents the row from
+     * collapsing below the card's required height on short windows — which
+     * is what was clipping the preset grid before. Row 2 (scenes rail)
+     * stays auto. */
+    grid-template-rows: minmax(min-content, 1fr) auto;
     gap: 14px;
-    overflow: hidden;
+    /* overflow:visible so a card that exceeds its row spills into the wrap's
+     * scroll region rather than getting clipped here. The individual cards
+     * still own their own overflow for visual cleanliness. */
+    overflow: visible;
     min-height: 0;
 }
 .v1-workspace.controls-disabled { opacity: 0.55; pointer-events: none; }
@@ -330,9 +342,25 @@
      * spare height and shrinks (with .ptz-controls scrolling internally)
      * when the card is short. min-height is a floor that guarantees both
      * tile rows + the save bar + the head fit even on awkward viewports.
-     * flex:0 0 auto means the area never gives up its space to the stage. */
+     *
+     * Natural content height breakdown (must stay ≤ min-height for the
+     * floor to be load-bearing):
+     *   10  padding-top
+     *   20  .preset-head
+     *    8  flex gap
+     *   48  .preset-savebar  (32px buttons + 16px padding)
+     *    8  flex gap
+     *  250  grid  (2 rows × 120px max-height + 5px row gap + 5px breathing)
+     *   12  padding-bottom
+     *  ───
+     *  356  total
+     *
+     * 360 leaves a safe sliver of vertical breathing room and gives the
+     * .ptz-card a deterministic min-content height that the workspace's
+     * minmax(min-content, 1fr) row can honour. flex:0 0 auto keeps the
+     * area rigid — the stage gives up space, not the presets. */
     flex: 0 0 auto;
-    min-height: 320px;
+    min-height: 360px;
     padding: 10px 12px 12px;
     display: flex; flex-direction: column; gap: 8px;
 }
