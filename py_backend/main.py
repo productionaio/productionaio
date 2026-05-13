@@ -149,6 +149,40 @@ except ImportError as e:
     traceback.print_exc()
     sys.exit(1)
 
+# SQ metering + AI engine — optional, non-fatal if pyzmq not available
+try:
+    from modules.sq_client import connect_sq, disconnect_sq, get_status as sq_get_status
+    from modules.ai_engine import (
+        start as ai_start, stop as ai_stop,
+        enable as ai_enable, disable as ai_disable,
+        configure as ai_configure, set_callbacks as ai_set_callbacks,
+        get_status as ai_get_status,
+    )
+    # Wire ATEM + PTZ callbacks into AI engine now (lazy — no circular imports)
+    ai_set_callbacks(
+        send_atem_fn=send_atem_command,
+        recall_ptz_fn=recall_preset,
+    )
+    ai_start()   # Start the ZMQ SUB listener (disabled until explicitly enabled)
+    _sq_available = True
+    print("  ✅ SQ metering + AI engine loaded", flush=True)
+except ImportError as e:
+    _sq_available = False
+    print(f"  ⚠️  SQ/AI modules unavailable (non-fatal): {e}", flush=True)
+
+    def connect_sq(*a, **kw):
+        raise RuntimeError("sq_client not available")
+    def disconnect_sq():
+        pass
+    def sq_get_status():
+        return {"connected": False}
+    def ai_start(): pass
+    def ai_stop(): pass
+    def ai_enable(): pass
+    def ai_disable(): pass
+    def ai_configure(**kw): pass
+    def ai_get_status(): return {"running": False, "enabled": False}
+
 # Setup ZeroMQ Context (Listening for Electron)
 context = zmq.Context()
 socket = context.socket(zmq.REP)
@@ -320,9 +354,47 @@ def dispatch_command(cmd_type, data):
 
         _active_atem_id = atem_id if atem_success else None
 
+        # ── Allen & Heath SQ metering ────────────────────────────────────────
+        sq_ip           = (data.get('sq_ip') or '').strip()
+        sq_port         = int(data.get('sq_port') or 51325)
+        sq_channel_count = int(data.get('sq_channel_count') or 32)
+        sq_connected    = False
+        if _sq_available and _is_valid_ip(sq_ip):
+            try:
+                connect_sq(sq_ip, sq_port, sq_channel_count)
+                sq_connected = True
+                print(f"  🎚️ SQ connected: {sq_ip}:{sq_port} ({sq_channel_count}ch)", flush=True)
+            except Exception as sq_err:
+                print(f"  ⚠️ SQ connection failed: {sq_err}", flush=True)
+        elif _sq_available and sq_ip.upper() in ('SIM', 'SIMULATOR'):
+            try:
+                connect_sq(sq_ip, sq_port, sq_channel_count)
+                sq_connected = True
+            except Exception:
+                pass
+
+        # ── AI production engine ─────────────────────────────────────────────
+        ai_config = data.get('ai_production') or {}
+        if ai_config and sq_connected:
+            try:
+                ai_configure(
+                    mic_camera_map    = ai_config.get('mic_camera_map', {}),
+                    camera_preset_map = ai_config.get('camera_preset_map', {}),
+                    atem_id           = atem_id,
+                    threshold         = float(ai_config.get('threshold', 0.15)),
+                    attack_ms         = int(ai_config.get('attack_ms', 300)),
+                    release_ms        = int(ai_config.get('release_ms', 1500)),
+                )
+                if ai_config.get('enabled'):
+                    ai_enable()
+                    print("  🤖 AI production: auto-switching ON", flush=True)
+            except Exception as ai_err:
+                print(f"  ⚠️ AI config failed: {ai_err}", flush=True)
+
         response["message"] = f"Connected to {church_name}"
         response["cameras"] = visca_successes
         response["atem_connected"] = atem_success
+        response["sq_connected"] = sq_connected
 
         # Update API state cache
         update_state("connected", True)
@@ -401,6 +473,11 @@ def dispatch_command(cmd_type, data):
         disconnect_visca()
         disconnect_atem()
         _active_atem_id = None
+        try:
+            ai_disable()
+            disconnect_sq()
+        except Exception:
+            pass
         response["message"] = "Disconnected"
         update_state("connected", False)
         update_state("church_name", None)
@@ -881,6 +958,63 @@ def dispatch_command(cmd_type, data):
         except Exception as e:
             response = {"status": "error", "message": f"Failed to stop relay bridge: {str(e)}"}
 
+    # ── Allen & Heath SQ metering ─────────────────────────────────────────────
+    elif cmd_type == 'CONNECT_SQ':
+        sq_ip           = (data.get('ip') or '').strip()
+        sq_port         = int(data.get('port') or 51325)
+        sq_channel_count = int(data.get('channel_count') or 32)
+        try:
+            status = connect_sq(sq_ip, sq_port, sq_channel_count)
+            response["sq"] = status
+            response["message"] = f"SQ connected: {sq_ip}"
+        except Exception as e:
+            response = {"status": "error", "message": f"SQ connection failed: {str(e)}"}
+
+    elif cmd_type == 'DISCONNECT_SQ':
+        try:
+            ai_disable()
+            disconnect_sq()
+            response["message"] = "SQ disconnected"
+        except Exception as e:
+            response = {"status": "error", "message": f"SQ disconnect failed: {str(e)}"}
+
+    elif cmd_type == 'QUERY_SQ_STATUS':
+        response["sq"] = sq_get_status()
+        response["message"] = "SQ status"
+
+    # ── AI Production Engine ───────────────────────────────────────────────────
+    elif cmd_type == 'CONFIGURE_AI_PRODUCTION':
+        try:
+            ai_configure(
+                mic_camera_map    = data.get('mic_camera_map', {}),
+                camera_preset_map = data.get('camera_preset_map', {}),
+                atem_id           = data.get('atem_id', 'atem1'),
+                threshold         = float(data.get('threshold', 0.15)),
+                attack_ms         = int(data.get('attack_ms', 300)),
+                release_ms        = int(data.get('release_ms', 1500)),
+            )
+            response["message"] = "AI production configured"
+        except Exception as e:
+            response = {"status": "error", "message": f"AI configure failed: {str(e)}"}
+
+    elif cmd_type == 'ENABLE_AI_PRODUCTION':
+        try:
+            ai_enable()
+            response["message"] = "AI production enabled"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'DISABLE_AI_PRODUCTION':
+        try:
+            ai_disable()
+            response["message"] = "AI production disabled"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'QUERY_AI_STATUS':
+        response["ai"] = ai_get_status()
+        response["message"] = "AI engine status"
+
     elif cmd_type == 'RESET_ALL':
         # Wipe all persistent data — config.json back to empty
         try:
@@ -897,6 +1031,11 @@ def dispatch_command(cmd_type, data):
                 pass
             try:
                 disconnect_visca()
+            except Exception:
+                pass
+            try:
+                ai_disable()
+                disconnect_sq()
             except Exception:
                 pass
 
