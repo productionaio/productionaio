@@ -99,6 +99,57 @@ jobs:
             dist/latest-mac.yml
           retention-days: 1
 
+  build-mac-intel:
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies & PyInstaller
+        run: |
+          cd py_backend
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Python backend (x64)
+        run: |
+          cd py_backend
+          pyinstaller paio-backend.spec --clean --noconfirm
+          file dist/paio-backend/paio-backend
+
+      - name: Download go2rtc (mac amd64)
+        run: |
+          mkdir -p build/bin
+          curl -fsSL "https://github.com/AlexxIT/go2rtc/releases/download/v1.9.14/go2rtc_mac_amd64.zip" -o /tmp/go2rtc.zip
+          unzip -o /tmp/go2rtc.zip -d /tmp/go2rtc_extract/
+          mv /tmp/go2rtc_extract/go2rtc build/bin/go2rtc
+          chmod +x build/bin/go2rtc
+
+      - name: Install Node dependencies
+        run: npm install
+
+      - name: Build Electron app (mac x64)
+        run: npx electron-builder --mac --x64 --publish never
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload Mac Intel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-x64
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.blockmap
+            dist/latest-mac.yml
+          retention-days: 1
+
   build-win:
     runs-on: windows-latest
     steps:
@@ -222,7 +273,7 @@ jobs:
           retention-days: 1
 
   finalize-release:
-    needs: [build-mac-arm64, build-win]
+    needs: [build-mac-arm64, build-mac-intel, build-win]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
