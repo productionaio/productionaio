@@ -904,12 +904,10 @@ function PtzPresetGrid({
                                     : `${name} — click recall · drag to reorder · right-click for options`)}
                         >
                             {isRec && <div className="preset-tile-rec-dot" />}
-                            <div className="preset-tile-head">
-                                <span className="preset-tile-n">{n}</span>
-                                {kind === 'anim' && <span className="preset-tile-type anim">ANIM</span>}
-                                {kind === 'still' && <span className="preset-tile-type still">STILL</span>}
-                            </div>
 
+                            {/* Empty tiles keep their own visual treatment (centred + or
+                                inline action menu); saved tiles (still/anim) share an
+                                identical 3-row structure: 16:9 thumbnail → name → foot. */}
                             {kind === 'empty' && actionMenuSlot === n ? (
                                 <div className="preset-tile-action-menu" onClick={(e) => e.stopPropagation()}>
                                     <button
@@ -942,81 +940,71 @@ function PtzPresetGrid({
                             ) : kind === 'empty' ? (
                                 <div className="preset-tile-add"><PresetIcon name="plus" size={14} /></div>
                             ) : (
-                                <div className="preset-tile-thumb">
-                                    {kind === 'anim' && animThumb ? (
-                                        <AnimThumbResolved thumb={animThumb} baseUrl={thumbBaseUrl} />
-                                    ) : kind === 'still' && stillThumbUrl ? (
-                                        <img src={stillThumbUrl} alt={`Preset ${n}`} />
-                                    ) : isHwLike ? (
-                                        <HwPresetMarker slot={n} />
+                                <>
+                                    <div className="preset-tile-thumb">
+                                        {kind === 'anim' && animThumb ? (
+                                            <AnimThumbResolved thumb={animThumb} baseUrl={thumbBaseUrl} />
+                                        ) : kind === 'still' && stillThumbUrl ? (
+                                            <img src={stillThumbUrl} alt={name} />
+                                        ) : isHwLike ? (
+                                            <HwPresetMarker />
+                                        ) : (
+                                            <div className="nosig">NO PREVIEW</div>
+                                        )}
+                                        {isHovering && hoverFrame && (
+                                            <img className="preset-tile-hover" src={hoverFrame} alt="" />
+                                        )}
+                                    </div>
+
+                                    {isRenaming ? (
+                                        <input
+                                            className="preset-rename-input"
+                                            value={renaming.value}
+                                            autoFocus
+                                            onChange={(e) => setRenaming(r => ({ ...r, value: e.target.value }))}
+                                            onBlur={() => {
+                                                const v = renaming.value.trim();
+                                                if (kind === 'still') {
+                                                    if (onRenamePreset) onRenamePreset('still', n, v || null);
+                                                    else if (onPresetLabelsChange) {
+                                                        const updated = { ...(presetLabels || {}) };
+                                                        if (v) updated[n] = v; else delete updated[n];
+                                                        onPresetLabelsChange(updated);
+                                                    }
+                                                } else if (kind === 'anim') {
+                                                    if (onRenamePreset) onRenamePreset('anim', n, v || null);
+                                                    else if (onAnimRename && cam) onAnimRename(n, v || null, cam.id);
+                                                }
+                                                setRenaming(null);
+                                            }}
+                                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); }}
+                                            onClick={(e) => e.stopPropagation()}
+                                        />
                                     ) : (
-                                        <div className="nosig">NO PREVIEW</div>
+                                        <div
+                                            className="preset-tile-name"
+                                            onDoubleClick={(e) => {
+                                                e.stopPropagation();
+                                                setRenaming({ type: kind, slot: n, value: (kind === 'anim' ? anim?.label : stillLabel) || '' });
+                                            }}
+                                        >{isRec ? 'Recording…' : name}</div>
                                     )}
-                                    {kind === 'anim' && <span className="gif-badge">GIF</span>}
-                                    {isHovering && hoverFrame && (
-                                        <img className="preset-tile-hover" src={hoverFrame} alt="" />
-                                    )}
-                                </div>
-                            )}
 
-                            {isRenaming ? (
-                                <input
-                                    className="preset-rename-input"
-                                    value={renaming.value}
-                                    autoFocus
-                                    onChange={(e) => setRenaming(r => ({ ...r, value: e.target.value }))}
-                                    onBlur={() => {
-                                        const v = renaming.value.trim();
-                                        if (kind === 'still') {
-                                            if (onRenamePreset) onRenamePreset('still', n, v || null);
-                                            else if (onPresetLabelsChange) {
-                                                const updated = { ...(presetLabels || {}) };
-                                                if (v) updated[n] = v; else delete updated[n];
-                                                onPresetLabelsChange(updated);
-                                            }
-                                        } else if (kind === 'anim') {
-                                            if (onRenamePreset) onRenamePreset('anim', n, v || null);
-                                            else if (onAnimRename && cam) onAnimRename(n, v || null, cam.id);
-                                        }
-                                        setRenaming(null);
-                                    }}
-                                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); }}
-                                    onClick={(e) => e.stopPropagation()}
-                                />
-                            ) : isActionMenuOpen ? null : (
-                                <div
-                                    className="preset-tile-name"
-                                    onDoubleClick={(e) => {
-                                        if (kind === 'empty') return;
-                                        e.stopPropagation();
-                                        setRenaming({ type: kind, slot: n, value: (kind === 'anim' ? anim?.label : stillLabel) || '' });
-                                    }}
-                                >{isRec ? 'Recording…' : name}</div>
-                            )}
-
-                            {kind === 'anim' && !isRec && (
-                                <div className="preset-tile-foot">
-                                    <ModePicker
-                                        value={anim?.loopMode || 'none'}
-                                        onChange={(m) => cam && onAnimSetLoopMode(n, m, cam.id)}
-                                    />
-                                    <button
-                                        className="preset-tile-play"
-                                        type="button"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (!cam) return;
-                                            if (isPlay) onAnimStopPlayback(cam.id);
-                                            else onAnimPlay(n, cam.id);
-                                        }}
-                                        title={isPlay ? 'Stop' : `Play (${(anim.duration/1000).toFixed(1)}s)`}
-                                    >
-                                        {isPlay
-                                            ? <PresetIcon name="stop" size={9} />
-                                            : <PresetIcon name="play" size={9} />}
-                                        <span>{(anim.duration/1000).toFixed(1)}s</span>
-                                    </button>
-                                </div>
+                                    {/* Foot strip is always rendered on saved tiles so still and
+                                        anim share identical height; anim populates it with the
+                                        mode pill + duration, still leaves it empty for parity. */}
+                                    <div className="preset-tile-foot">
+                                        {kind === 'anim' && !isRec && (
+                                            <>
+                                                <ModePicker
+                                                    value={anim?.loopMode || 'none'}
+                                                    onChange={(m) => cam && onAnimSetLoopMode(n, m, cam.id)}
+                                                />
+                                                <span className="preset-tile-duration">{(anim.duration/1000).toFixed(1)}s</span>
+                                            </>
+                                        )}
+                                    </div>
+                                </>
                             )}
 
                             {isPlay && playState?.duration && (
@@ -1173,17 +1161,17 @@ function AnimThumbResolved({ thumb, baseUrl }) {
 
 // Hardware-preset marker — used when a still preset has a slot label but no
 // captured thumbnail (the actual position lives in the camera's firmware
-// and we have no way to render it). Spec wants a camera glyph + slot number
-// instead of the diagonal "NO PREVIEW" stripes.
-function HwPresetMarker({ slot }) {
+// and we have no way to render it). The preset's name still shows below
+// the thumb area; the camera glyph alone signals "stored on-camera, no
+// preview available".
+function HwPresetMarker() {
     return (
         <div className="preset-tile-hw">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M3 7 H 7 L 8.5 5 H 15.5 L 17 7 H 21 V 19 H 3 Z" />
                 <circle cx="12" cy="13" r="3.6" />
                 <circle cx="18" cy="9.5" r="0.6" fill="currentColor" />
             </svg>
-            <span className="preset-tile-hw-n">P{slot}</span>
         </div>
     );
 }

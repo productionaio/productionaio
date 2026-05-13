@@ -338,23 +338,24 @@
      * grows when the card has spare height and shrinks (with .ptz-controls
      * scrolling internally) when the card is short.
      *
-     * Natural content height breakdown (must stay ≤ min-height for the
-     * floor to be load-bearing):
+     * Tile height now derives from a 16:9 thumb + name + foot rather than
+     * a fixed max-height. At the production column widths (134–170px) the
+     * tile lands around 113–127px tall (16:9 thumb 75–96 + name 14 + foot
+     * 18 + padding 12 + gaps 8). The floor needs to cover the tallest
+     * case so the grid fits without clipping on wide cards.
+     *
+     * Natural content height breakdown (worst case ≈ 170px column):
      *   10  padding-top
      *   22  .preset-head  (with inline pager controls)
      *    8  flex gap
-     *  110  grid  (1 row × 110px max-height — 4×1 layout)
+     *  130  grid  (1 row × 16:9 thumb + name + foot ≈ 127px tile)
      *   12  padding-bottom
      *  ───
-     *  162  total
+     *  182  total
      *
-     * 170 leaves a small breathing-room sliver. The 4×1 layout claws back
-     * roughly 150px vs the previous 2×2 grid, which lets the whole
-     * workspace (PTZ stage + presets + scenes rail) fit on a 768p laptop
-     * without scrolling. The save bar is gone; recording is initiated
-     * per-slot (click, long-press, or right-click on an empty tile). */
+     * 200 leaves a small breathing-room sliver. */
     flex: 0 0 auto;
-    min-height: 170px;
+    min-height: 200px;
     padding: 10px 12px 12px;
     display: flex; flex-direction: column; gap: 8px;
 }
@@ -418,20 +419,27 @@
 }
 .preset-tile {
     position: relative;
-    aspect-ratio: 1.15;
-    /* Cap height tight — the 4×1 layout means total grid height equals one
-     * tile, so every pixel here multiplies straight into the preset-area
-     * floor. 110 still shows a legible thumbnail and slot number while
-     * letting the whole workspace fit on a laptop without scrolling. */
-    max-height: 110px;
+    /* Tile height is now derived from content: a 16:9 thumbnail box + name
+     * row + foot row. Saved still and anim tiles share an identical
+     * 3-row layout, so the row stretches them to the same height
+     * automatically. The empty state keeps its own treatment (centred + or
+     * inline menu) — it doesn't need to match the saved-tile chrome. */
     background: var(--card-2);
     border: 1px solid var(--line);
     border-radius: 4px;
     display: flex; flex-direction: column;
-    padding: 6px 6px 5px;
+    gap: 4px;
+    padding: 6px;
     cursor: pointer;
     overflow: hidden;
     transition: background .12s, border-color .12s;
+}
+/* Empty tiles need a minimum height so the + (or inline action menu) has
+ * room to render and so an all-empty row matches the height of a row with
+ * saved tiles. Approx matches a 16:9 thumb + name + foot at typical column
+ * widths. */
+.preset-tile.empty {
+    min-height: 118px;
 }
 .preset-tile:hover { background: var(--card-3); }
 .preset-tile.empty {
@@ -447,52 +455,36 @@
     border-color: var(--active);
     background: var(--active-bg);
 }
-.preset-tile.selected .preset-tile-n,
 .preset-tile.selected .preset-tile-name { color: #8aaaff; }
 .preset-tile.playing {
     border-color: var(--preview);
     background: var(--preview-bg);
 }
-.preset-tile.playing .preset-tile-n,
 .preset-tile.playing .preset-tile-name { color: #8de69e; }
 .preset-tile.recording {
     border-color: var(--program);
     background: var(--program-bg);
     animation: preset-rec-pulse 1.4s ease-in-out infinite;
 }
-.preset-tile.recording .preset-tile-n,
 .preset-tile.recording .preset-tile-name { color: #f3a299; }
 @keyframes preset-rec-pulse {
     0%,100% { box-shadow: 0 0 0 0 rgba(192,57,43,0.4); }
     50%     { box-shadow: 0 0 0 2px rgba(192,57,43,0.15); }
 }
 
-.preset-tile-head {
-    display: flex; align-items: center; justify-content: space-between;
-    flex-shrink: 0;
-}
-.preset-tile-n {
-    font-family: var(--mono-v1); font-size: 10px; font-weight: 600;
-    color: var(--fg);
-}
-.preset-tile.empty .preset-tile-n { color: var(--fg-dim); font-weight: 400; }
-.preset-tile-type {
-    font-family: var(--mono-v1); font-size: 8px; letter-spacing: 0.12em;
-    padding: 1px 4px; border-radius: 2px;
-    background: #11141a; border: 1px solid #262b33;
-    color: var(--fg-muted);
-}
-.preset-tile-type.still { color: #c8a880; border-color: #5a4628; }
-.preset-tile-type.anim  { color: #8aaaff; border-color: #2a4276; }
-
+/* 16:9 thumbnail box — identical on every saved tile, still or anim, so
+ * the two kinds look structurally indistinguishable. Width drives height
+ * via aspect-ratio; object-fit: cover crops the JPEG/GIF frames into the
+ * box without distortion. */
 .preset-tile-thumb {
-    flex: 1; margin: 4px -2px;
     position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
     border-radius: 2px;
     overflow: hidden;
     background: #0a0c10;
     display: flex; align-items: center; justify-content: center;
-    min-height: 0;
+    flex-shrink: 0;
 }
 .preset-tile-thumb img,
 .preset-tile-thumb canvas {
@@ -508,14 +500,6 @@
     pointer-events: none;
     z-index: 2;
 }
-.preset-tile-thumb .gif-badge {
-    position: absolute; left: 3px; top: 2px;
-    font-family: var(--mono-v1); font-size: 7px; letter-spacing: 0.08em;
-    color: rgba(255,255,255,0.9);
-    background: rgba(192,57,43,0.85);
-    padding: 0 3px; border-radius: 1px;
-    z-index: 3;
-}
 .preset-tile-thumb .nosig {
     position: absolute; inset: 0;
     display: flex; align-items: center; justify-content: center;
@@ -524,7 +508,6 @@
     color: var(--fg-dim);
     z-index: 1;
 }
-.preset-tile.empty .preset-tile-thumb { display: none; }
 
 .preset-tile-add {
     flex: 1;
@@ -580,11 +563,21 @@
     color: var(--fg-dim); font-style: italic; font-weight: 400;
 }
 .preset-tile-foot {
+    /* Rendered on every saved tile so still/anim share identical
+     * structure and the row stretches both kinds to the same height. On a
+     * still tile the foot is empty; on an anim tile it carries the mode
+     * pill + duration. min-height keeps the still foot reserving the
+     * same vertical space the anim foot occupies. */
+    min-height: 18px;
     display: flex; align-items: center; justify-content: space-between;
-    gap: 4px; margin-top: 2px;
+    gap: 4px;
     font-family: var(--mono-v1); font-size: 8.5px; letter-spacing: 0.06em;
     color: var(--fg-dim);
     flex-shrink: 0;
+}
+.preset-tile-duration {
+    color: var(--fg-muted);
+    letter-spacing: 0.04em;
 }
 /* Playback-mode pill on the tile foot. Single-button cycler that reads as a
  * tappable control (border, background, hover lift). Active mode gets a tint:
@@ -617,14 +610,6 @@
     border-color: rgba(217,119,6,0.5);
     background: rgba(217,119,6,0.08);
 }
-.preset-tile-play {
-    background: transparent; border: none; padding: 0;
-    color: inherit; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 3px;
-}
-.preset-tile-play:hover { color: var(--fg); }
-.preset-tile.playing .preset-tile-play { color: #8de69e; }
-
 .preset-tile-rec-dot {
     position: absolute; top: 6px; right: 6px;
     width: 6px; height: 6px; border-radius: 50%;
@@ -663,20 +648,15 @@
     to   { opacity: 0.9; }
 }
 
-/* Hardware-preset marker — camera glyph + slot id, shown when a still
- * preset has no thumbnail available (position lives on-camera only). */
+/* Hardware-preset marker — camera glyph centred in the thumb when a still
+ * preset has no captured image (position lives on-camera only). The
+ * preset's name still shows in the tile-name row below. */
 .preset-tile-hw {
     position: absolute; inset: 0;
-    display: flex; flex-direction: column;
-    align-items: center; justify-content: center;
-    gap: 4px;
+    display: flex; align-items: center; justify-content: center;
     color: var(--fg-dim);
     background: linear-gradient(180deg, #11161e 0%, #0a0d12 100%);
     z-index: 1;
-}
-.preset-tile-hw-n {
-    font-family: var(--mono-v1); font-size: 10px; letter-spacing: 0.12em;
-    color: var(--fg-muted);
 }
 @keyframes preset-dot-pulse {
     0%,100% { opacity: 1; }
