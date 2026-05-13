@@ -105,11 +105,13 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    /* Let the workspace grow taller than the viewport when the cards' content
-     * demands it (presets need their full natural height — see .preset-area).
-     * The wrap is the single scroll boundary so the user sees one obvious
-     * scrollbar instead of mystery clipping inside individual cards. */
-    overflow-y: auto;
+    /* No scrollbar — the full workspace (PTZ stage + presets + collapsed
+     * scenes rail) is sized to fit a typical viewport. .preset-tile has a
+     * tight 80px max-height that keeps the card column under budget; if a
+     * truly tiny viewport pushes content past the wrap, content clips at
+     * the parent .v1-shell's overflow:hidden rather than introducing a
+     * scrollbar that Jordan doesn't want. */
+    overflow: hidden;
 }
 
 .v1-workspace {
@@ -350,17 +352,17 @@
      *    8  flex gap
      *   48  .preset-savebar  (32px buttons + 16px padding)
      *    8  flex gap
-     *  250  grid  (2 rows × 120px max-height + 5px row gap + 5px breathing)
+     *  165  grid  (2 rows × 80px max-height + 5px row gap)
      *   12  padding-bottom
      *  ───
-     *  356  total
+     *  271  total
      *
-     * 360 leaves a safe sliver of vertical breathing room and gives the
-     * .ptz-card a deterministic min-content height that the workspace's
+     * 280 leaves a small breathing-room sliver and gives the .ptz-card a
+     * deterministic min-content height that the workspace's
      * minmax(min-content, 1fr) row can honour. flex:0 0 auto keeps the
      * area rigid — the stage gives up space, not the presets. */
     flex: 0 0 auto;
-    min-height: 360px;
+    min-height: 280px;
     padding: 10px 12px 12px;
     display: flex; flex-direction: column; gap: 8px;
 }
@@ -423,11 +425,13 @@
 .preset-tile {
     position: relative;
     aspect-ratio: 1.15;
-    /* Cap the maximum height so tiles don't balloon to 160-180px on wide
-     * cards. The aspect-ratio still drives proportion at narrow column
-     * widths; once height hits 120px the column overrides aspect-ratio
-     * (tile becomes slightly wider than the 1.15 ratio) but stays usable. */
-    max-height: 120px;
+    /* Cap the maximum height so tiles don't balloon and the whole workspace
+     * (PTZ stage + presets + collapsed scenes) fits on a typical viewport
+     * without any scrollbars. 80px is roughly the smallest tile size that
+     * still shows a recognisable thumbnail; the aspect-ratio drives
+     * proportion only at narrow columns — at the production card width the
+     * tile becomes wider than tall (landscape) once max-height kicks in. */
+    max-height: 80px;
     background: var(--card-2);
     border: 1px solid var(--line);
     border-radius: 4px;
