@@ -472,6 +472,34 @@
     50%     { box-shadow: 0 0 0 2px rgba(192,57,43,0.15); }
 }
 
+/* Tile type badge — STILL or ANIM, top-right corner overlay. Absolute so
+ * it doesn't reserve layout space; the surrounding tile content (thumb +
+ * name + foot) stays structurally identical between still and anim. */
+.preset-tile-type {
+    position: absolute;
+    top: 6px; right: 6px;
+    z-index: 5;
+    padding: 1px 5px;
+    border-radius: 2px;
+    background: rgba(7,9,12,0.75);
+    border: 1px solid;
+    font-family: var(--mono-v1); font-size: 8px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    line-height: 1.35;
+    pointer-events: none;
+}
+.preset-tile-type.still {
+    color: #c8a880;
+    border-color: rgba(212,154,58,0.55);
+    background: rgba(48,32,16,0.7);
+}
+.preset-tile-type.anim {
+    color: #8aaaff;
+    border-color: rgba(37,99,235,0.55);
+    background: rgba(16,28,48,0.7);
+}
+
 /* 16:9 thumbnail box — identical on every saved tile, still or anim, so
  * the two kinds look structurally indistinguishable. Width drives height
  * via aspect-ratio; object-fit: cover crops the JPEG/GIF frames into the

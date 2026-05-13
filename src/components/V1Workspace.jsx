@@ -941,6 +941,10 @@ function PtzPresetGrid({
                                 <div className="preset-tile-add"><PresetIcon name="plus" size={14} /></div>
                             ) : (
                                 <>
+                                    {/* Type badge — top-right corner overlay so it doesn't
+                                        take any layout space; the rest of the tile (thumb,
+                                        name, foot) stays identical across still and anim. */}
+                                    <span className={`preset-tile-type ${kind}`}>{kind === 'anim' ? 'ANIM' : 'STILL'}</span>
                                     <div className="preset-tile-thumb">
                                         {kind === 'anim' && animThumb ? (
                                             <AnimThumbResolved thumb={animThumb} baseUrl={thumbBaseUrl} />
