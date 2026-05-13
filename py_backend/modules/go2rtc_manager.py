@@ -131,6 +131,8 @@ def _start_process(config_path: Optional[str] = None) -> bool:
     if config_path:
         cmd += ['-config', config_path]
 
+    print(f"  ▶ go2rtc: launching {cmd}", flush=True)
+
     try:
         # go2rtc v1.9.x serves the REST API on :1984 by default with no
         # arguments — earlier flag spellings (-listen, -api) are rejected and
@@ -144,27 +146,45 @@ def _start_process(config_path: Optional[str] = None) -> bool:
             close_fds=True,
         )
         _active_config_path = config_path
+        print(f"  ▶ go2rtc: spawned pid={_proc.pid} config={config_path!r}", flush=True)
     except (OSError, FileNotFoundError) as e:
         print(f"  ❌ go2rtc: failed to spawn ({e})", flush=True)
         return False
 
     # Wait up to 3s for the API to come online
-    for _ in range(30):
+    for attempt in range(30):
         if _is_running():
-            print(f"  ✅ go2rtc started (pid {_proc.pid}, port {GO2RTC_PORT})", flush=True)
+            elapsed_ms = (attempt + 1) * 100
+            print(f"  ✅ go2rtc started (pid {_proc.pid}, port {GO2RTC_PORT}, ready in ~{elapsed_ms}ms)", flush=True)
             # Drain stdout/stderr in background so the OS pipe buffers never
             # fill up during a long session (which would block go2rtc on its
-            # next write). Daemon threads exit when the parent does.
-            def _drain(stream):
+            # next write). Daemon threads exit when the parent does. We
+            # echo lines to our own stdout while draining so any runtime
+            # errors (port collision, config parse failure, etc.) surface in
+            # the user-visible log instead of being swallowed silently.
+            def _drain(stream, label):
                 try:
-                    while stream.read(4096):
-                        pass
+                    while True:
+                        line = stream.readline()
+                        if not line:
+                            break
+                        try:
+                            text = line.decode('utf-8', errors='replace').rstrip()
+                        except Exception:
+                            continue
+                        if text:
+                            print(f"  · go2rtc[{label}] {text}", flush=True)
                 except Exception:
                     pass
-            for stream in (_proc.stdout, _proc.stderr):
+            for stream, label in ((_proc.stdout, 'out'), (_proc.stderr, 'err')):
                 if stream is not None:
-                    threading.Thread(target=_drain, args=(stream,), daemon=True).start()
+                    threading.Thread(target=_drain, args=(stream, label), daemon=True).start()
             return True
+        # If the process died early, bail out immediately rather than waiting
+        # the full 3 s. This lets us surface the stderr below right away.
+        if _proc.poll() is not None:
+            print(f"  ❌ go2rtc: process exited prematurely with code {_proc.returncode}", flush=True)
+            break
         time.sleep(0.1)
 
     # Capture whatever go2rtc wrote to stderr so the failure isn't silent.
@@ -286,15 +306,21 @@ def restart_with_config(config_path: Optional[str]) -> bool:
     `ensure_hls_url` then re-register real-camera sources via PUT on top of the
     new instance.
     """
+    print(f"  🔁 go2rtc.restart_with_config({config_path!r})", flush=True)
     with _lock:
         if _active_config_path == config_path and _proc is not None and _proc.poll() is None:
+            print(f"  🔁 go2rtc: already at requested config — skipping restart", flush=True)
             return True
+        if _proc is not None:
+            print(f"  🔁 go2rtc: terminating current pid={_proc.pid} (active_config={_active_config_path!r})", flush=True)
         _terminate_proc()
         # Brief pause to free the bind sockets — go2rtc keeps :1984 and :8554
         # held for a few ms after terminate; without this the relaunch hits
         # "address already in use" and the API never comes back online.
         time.sleep(0.3)
-        return _start_process(config_path=config_path)
+        ok = _start_process(config_path=config_path)
+        print(f"  🔁 go2rtc: restart {'succeeded' if ok else 'FAILED'}", flush=True)
+        return ok
 
 
 def stop_go2rtc() -> None:

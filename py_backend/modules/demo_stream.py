@@ -109,20 +109,24 @@ def start_demo_stream(stream_name: str, video_path: str) -> bool:
     Idempotent: re-registering the same name+path is a no-op. Adding or
     changing entries triggers a go2rtc restart so the new yaml takes effect.
     """
+    print(f"  🎬 demo_stream.start_demo_stream(name={stream_name!r}, path={video_path!r})", flush=True)
     if not stream_name or not video_path:
+        print(f"  ❌ demo_stream: blank stream_name or video_path", flush=True)
         return False
     if not os.path.isfile(video_path):
-        print(f"  ⚠️  demo_stream: file not found: {video_path}", flush=True)
+        print(f"  ❌ demo_stream: file not found: {video_path}", flush=True)
         return False
 
     ffmpeg = _find_ffmpeg()
     if not ffmpeg:
-        print("  ⚠️  demo_stream: ffmpeg not found on PATH — demo PTZ feed disabled", flush=True)
+        print("  ❌ demo_stream: ffmpeg not found on PATH — demo PTZ feed disabled", flush=True)
         return False
+    print(f"  🎬 demo_stream: using ffmpeg at {ffmpeg}", flush=True)
 
     with _demo_lock:
         if _DEMO_STREAMS.get(stream_name) == video_path and _config_path:
-            return True  # already wired up for this path
+            print(f"  🎬 demo_stream: already wired up for {stream_name} -> {video_path}", flush=True)
+            return True
 
         _DEMO_STREAMS[stream_name] = video_path
 
@@ -132,14 +136,33 @@ def start_demo_stream(stream_name: str, video_path: str) -> bool:
         }
         cfg = _write_config(streams)
         if not cfg:
+            print("  ❌ demo_stream: yaml write failed", flush=True)
             return False
+        print(f"  🎬 demo_stream: wrote yaml at {cfg}", flush=True)
+        # Echo the yaml content so the user can confirm go2rtc receives a
+        # valid config — particularly useful when streams break and we
+        # need to know exactly what was passed in.
+        try:
+            with open(cfg, 'r') as _f:
+                contents = _f.read()
+            print(f"  🎬 demo_stream: yaml contents follow ▼\n{contents}  🎬 demo_stream: yaml contents end ▲", flush=True)
+        except OSError as e:
+            print(f"  ⚠️  demo_stream: could not read back yaml: {e}", flush=True)
 
+    print(f"  🎬 demo_stream: calling restart_with_config({cfg!r})", flush=True)
     ok = restart_with_config(cfg)
     if ok:
-        print(f"  🎬 demo_stream: '{stream_name}' looping {video_path}", flush=True)
+        print(f"  ✅ demo_stream: go2rtc restarted with demo config for '{stream_name}'", flush=True)
     else:
-        print(f"  ❌ demo_stream: go2rtc restart failed", flush=True)
+        print(f"  ❌ demo_stream: go2rtc restart returned False", flush=True)
     return ok
+
+
+def get_active_demo_streams() -> Dict[str, str]:
+    """Return a copy of currently-registered demo streams. Useful for tests
+    and for the diagnostic logs that report demo state on CONNECT_CHURCH."""
+    with _demo_lock:
+        return dict(_DEMO_STREAMS)
 
 
 def stop_demo_stream(stream_name: Optional[str] = None) -> None:

@@ -333,11 +333,16 @@ def dispatch_command(cmd_type, data):
                 # ffmpeg source under the camera id so the V1 PTZ preview
                 # (WebRTC against go2rtc) picks it up exactly like a real feed.
                 demo_video = camera.get('demo_video_path') if is_demo else None
+                if is_demo:
+                    print(f"  🎬 demo: cam {cam_id} demo_video_path={demo_video!r}", flush=True)
                 if demo_video:
                     try:
-                        start_demo_stream(cam_id, demo_video)
+                        result = start_demo_stream(cam_id, demo_video)
+                        print(f"  🎬 demo: start_demo_stream({cam_id!r}) -> {result}", flush=True)
                     except Exception as e:
                         print(f"  ⚠️  demo_stream init failed for {cam_id}: {e}", flush=True)
+                        import traceback as _tb
+                        _tb.print_exc()
             else:
                 visca_successes[cam_id] = None  # null = not configured (vs False = failed)
                 print(f"  ⏭️  Camera {cam_id}: IP blank — skipping")
