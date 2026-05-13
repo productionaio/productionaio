@@ -87,9 +87,12 @@ function App() {
     // ─── PTZ Animation Presets ──────────────────────────────────────────
     // All animation state is keyed by cameraId so recording and playback are
     // fully independent per camera (cam2 can record while cam1 plays, etc.).
-    const [animationPresets, setAnimationPresets] = React.useState({}); // { [cameraId]: { [slot]: { label, duration, keyframes } } }
+    const [animationPresets, setAnimationPresets] = React.useState({}); // { [cameraId]: { [slot]: { label, duration, keyframes, thumb? } } }
     const [animRecording, setAnimRecording] = React.useState({});      // { [cameraId]: { slot, startTime, keyframes, startPresetId } }
-    const [animPlaying, setAnimPlaying] = React.useState({});          // { [cameraId]: { slot } }
+    const [animPlaying, setAnimPlaying] = React.useState({});          // { [cameraId]: { slot, startTime, duration } }
+    // Still-preset thumbnails keyed per camera. Stored alongside the rest of
+    // the profile so they survive reconnect.
+    const [stillPresetThumbs, setStillPresetThumbs] = React.useState({}); // { [cameraId]: { [slot]: dataUrl } }
     const animPlaybackTimers = React.useRef({});                       // { [cameraId]: number[] } active setTimeout IDs
     const animLoopActive = React.useRef({});                           // { [cameraId]: { slot } } when looping
     const manualUpdateCheck = React.useRef(false);                     // suppress IPC toasts during manual check
@@ -170,6 +173,7 @@ function App() {
         setZoomSpeed(churchData.zoom_speed || 7);
         setSceneNames(churchData.scene_names || {});
         setAnimationPresets(churchData.animation_presets || {});
+        setStillPresetThumbs(churchData.still_preset_thumbs || {});
 
         // Demo mode
         if (churchData._demo) {
@@ -502,6 +506,22 @@ function App() {
         }));
     };
 
+    // Abort an in-flight recording without committing keyframes. Used by the
+    // recorder modal's Cancel button so a half-pressed REC doesn't leave an
+    // unlabeled stub behind in the user's preset library.
+    const handleAnimCancelRecording = (cameraId) => {
+        const cam = cameraId || selectedCamera;
+        if (!cam) return;
+        if (!animRecording[cam]) return;
+        handlePTZStop(cam);
+        setAnimRecording(prev => {
+            if (!prev[cam]) return prev;
+            const next = { ...prev };
+            delete next[cam];
+            return next;
+        });
+    };
+
     const handleAnimStopRecording = (cameraId) => {
         const cam = cameraId || selectedCamera;
         if (!cam) return;
@@ -571,17 +591,41 @@ function App() {
         const keyframesSnapshot = preset.keyframes;
         const durationSnapshot = preset.duration;
 
-        setAnimPlaying(prev => ({ ...prev, [cam]: { slot: slotId } }));
+        // Scrubber-friendly play state: capture when the camera actually
+        // starts moving (after settle) plus the cycle duration. Loop/bounce
+        // restarts will reset startTime on each pass so the bar resets.
+        const playStartTime = Date.now() + ANIM_SETTLE_MS;
+        setAnimPlaying(prev => ({
+            ...prev,
+            [cam]: { slot: slotId, startTime: playStartTime, duration: durationSnapshot },
+        }));
         animLoopActive.current[cam] = loopMode !== 'none' ? { slot: slotId } : null;
 
         handlePTZRecallPreset(cam, startPresetId);
 
+        const runKeyframe = (cmd) => {
+            if (!cmd) return;
+            // Guided animations encode keyframes as recall_preset references;
+            // manual animations encode them as direct move commands.
+            if (cmd.recall_preset !== undefined) {
+                handlePTZRecallPreset(cam, cmd.recall_preset);
+            } else {
+                handlePTZMove(cam, cmd);
+            }
+        };
+
         const schedulePass = (keyframes, duration, onComplete) => {
-            const timers = keyframes.map(kf =>
-                setTimeout(() => { if (kf.cmd) handlePTZMove(cam, kf.cmd); }, kf.t)
-            );
+            const timers = keyframes.map(kf => setTimeout(() => runKeyframe(kf.cmd), kf.t));
             animPlaybackTimers.current[cam] = [...timers, setTimeout(onComplete, duration + 100)];
         };
+
+        // Guided's reverse pass is a single keyframe recalling the START preset.
+        // _buildBounceKeyframes expects move-style keyframes and short-circuits
+        // on single-frame inputs, so we build the guided bounce frame here.
+        const isGuided = preset.recordingMode === 'guided';
+        const guidedReversePass = isGuided
+            ? [{ t: 50, cmd: { recall_preset: startPresetId } }]
+            : null;
 
         const onForwardDone = () => {
             const loopState = animLoopActive.current[cam];
@@ -592,16 +636,21 @@ function App() {
             }
             if (loopMode === 'loop') {
                 handlePTZRecallPreset(cam, startPresetId);
+                setAnimPlaying(prev => prev[cam]?.slot === slotId
+                    ? { ...prev, [cam]: { ...prev[cam], startTime: Date.now() + ANIM_SETTLE_MS } }
+                    : prev);
                 animPlaybackTimers.current[cam] = [setTimeout(() => {
                     if (!animLoopActive.current[cam]) { _clearCameraPlaying(cam); return; }
                     schedulePass(keyframesSnapshot, durationSnapshot, onForwardDone);
                 }, ANIM_SETTLE_MS)];
             } else if (loopMode === 'bounce') {
-                const bounceKf = _buildBounceKeyframes(keyframesSnapshot);
-                // Use the actual bounce duration (sum of movement segments, may
-                // differ from preset.duration which includes stops) so
-                // onBounceDone fires promptly.
-                const bounceDuration = bounceKf.length > 1 ? bounceKf[bounceKf.length - 1].t : 0;
+                const bounceKf = guidedReversePass || _buildBounceKeyframes(keyframesSnapshot);
+                const bounceDuration = isGuided
+                    ? durationSnapshot
+                    : (bounceKf.length > 1 ? bounceKf[bounceKf.length - 1].t : 0);
+                setAnimPlaying(prev => prev[cam]?.slot === slotId
+                    ? { ...prev, [cam]: { ...prev[cam], startTime: Date.now() } }
+                    : prev);
                 schedulePass(bounceKf, bounceDuration, onBounceDone);
             } else {
                 animPlaybackTimers.current[cam] = [];
@@ -618,6 +667,9 @@ function App() {
             }
             // After reverse pass, play forward again immediately (no settle
             // needed — camera is at start).
+            setAnimPlaying(prev => prev[cam]?.slot === slotId
+                ? { ...prev, [cam]: { ...prev[cam], startTime: Date.now() } }
+                : prev);
             schedulePass(keyframesSnapshot, durationSnapshot, onForwardDone);
         };
 
@@ -691,6 +743,101 @@ function App() {
             }
             return updated;
         });
+    };
+
+    // Unified save handler invoked by the AnimRecorderModal. With
+    // { mergeExisting: true } it patches a freshly-recorded preset (manual
+    // mode) — otherwise it replaces the slot wholesale (guided mode).
+    const handleSaveAnimPreset = (cameraId, slotId, preset, opts) => {
+        const cam = cameraId || selectedCamera;
+        if (!cam) return;
+        const merge = !!(opts && opts.mergeExisting);
+        setAnimationPresets(prev => {
+            const camPresets = prev[cam] || {};
+            const base = merge ? (camPresets[slotId] || {}) : {};
+            const next = { ...base, ...preset };
+            // Strip null/undefined fields the caller used to "clear" a value.
+            Object.keys(preset).forEach((k) => {
+                if (preset[k] === undefined) delete next[k];
+            });
+            const updated = { ...prev, [cam]: { ...camPresets, [slotId]: next } };
+            if (connectedChurch) {
+                const profile = { ...connectedChurch, animation_presets: updated };
+                setConnectedChurch(profile);
+                handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
+            }
+            return updated;
+        });
+    };
+
+    const handleDeletePreset = (cameraId, slotId, kind) => {
+        const cam = cameraId || selectedCamera;
+        if (!cam) return;
+        if (kind === 'anim') {
+            setAnimationPresets(prev => {
+                const camPresets = { ...(prev[cam] || {}) };
+                if (!camPresets[slotId]) return prev;
+                delete camPresets[slotId];
+                const updated = { ...prev, [cam]: camPresets };
+                if (connectedChurch) {
+                    const profile = { ...connectedChurch, animation_presets: updated };
+                    setConnectedChurch(profile);
+                    handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
+                }
+                return updated;
+            });
+        } else if (kind === 'still') {
+            setPresetLabels(prev => {
+                const updated = { ...prev };
+                delete updated[slotId];
+                if (connectedChurch) {
+                    const profile = { ...connectedChurch, preset_labels: updated };
+                    setConnectedChurch(profile);
+                    handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
+                }
+                return updated;
+            });
+            setStillPresetThumbs(prev => {
+                const camThumbs = { ...(prev[cam] || {}) };
+                if (!camThumbs[slotId]) return prev;
+                delete camThumbs[slotId];
+                const updated = { ...prev, [cam]: camThumbs };
+                if (connectedChurch) {
+                    const profile = { ...connectedChurch, still_preset_thumbs: updated };
+                    setConnectedChurch(profile);
+                    handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
+                }
+                return updated;
+            });
+        }
+    };
+
+    // Capture a single frame from the live video element registered by
+    // PtzStreamPreview and store it as a JPEG data URL. The grab function
+    // lives in V1Workspace.jsx; we look it up via a global so App.jsx doesn't
+    // have to import from the JSX component module.
+    const handleCaptureStillThumb = (cameraId, slotId) => {
+        const cam = cameraId || selectedCamera;
+        if (!cam) return;
+        const grab = window.__captureVideoFrame;
+        if (!grab) return;
+        // Slight delay so the camera has time to settle on the recalled
+        // position before we sample the frame.
+        setTimeout(() => {
+            const dataUrl = grab(cam, { width: 240, height: 135, quality: 0.7 });
+            if (!dataUrl) return;
+            setStillPresetThumbs(prev => {
+                const camThumbs = { ...(prev[cam] || {}) };
+                camThumbs[slotId] = dataUrl;
+                const updated = { ...prev, [cam]: camThumbs };
+                if (connectedChurch) {
+                    const profile = { ...connectedChurch, still_preset_thumbs: updated };
+                    setConnectedChurch(profile);
+                    handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
+                }
+                return updated;
+            });
+        }, 300);
     };
 
     // Intercept PTZ moves for animation recording
@@ -1984,9 +2131,14 @@ function App() {
                                     animPlaying={animPlaying}
                                     onAnimStartRecording={handleAnimStartRecording}
                                     onAnimStopRecording={handleAnimStopRecording}
+                                    onAnimCancelRecording={handleAnimCancelRecording}
                                     onAnimPlay={handleAnimPlay}
                                     onAnimStopPlayback={handleAnimStopPlayback}
                                     onAnimSetLoopMode={handleAnimSetLoopMode}
+                                    stillPresetThumbs={stillPresetThumbs}
+                                    onCaptureStillThumb={connectedChurch && !connectedChurch._relay ? handleCaptureStillThumb : null}
+                                    onSaveAnimPreset={connectedChurch && !connectedChurch._relay ? handleSaveAnimPreset : null}
+                                    onDeletePreset={connectedChurch && !connectedChurch._relay ? handleDeletePreset : null}
                                 />
                             ) : (
                                 <div className="v1-card ptz-card">

@@ -141,6 +141,32 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
+// Video-element registry. PtzStreamPreview registers its <video> on mount so
+// the preset module can grab a frame for thumbnail capture without lifting
+// state up through props.
+// ────────────────────────────────────────────────────────────────────────────
+const ptzVideos = new Map(); // cameraId → HTMLVideoElement
+
+function captureVideoFrame(cameraId, { width = 240, height = 135, quality = 0.7 } = {}) {
+    const v = ptzVideos.get(cameraId);
+    if (!v || v.readyState < 2 || !v.videoWidth) return null;
+    try {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(v, 0, 0, width, height);
+        return canvas.toDataURL('image/jpeg', quality);
+    } catch (_) {
+        return null;
+    }
+}
+
+// Exposed so App.jsx's handleCaptureStillThumb can grab a frame without
+// importing the JSX component module directly.
+if (typeof window !== 'undefined') window.__captureVideoFrame = captureVideoFrame;
+
+// ────────────────────────────────────────────────────────────────────────────
 // PtzStreamPreview — HTML5 video element for HLS / HTTP MP4 / RTSP URLs.
 // HTTP(S) URLs are passed through; RTSP / RTMP get resolved through the
 // Registers an RTSP stream with the bundled go2rtc subprocess and plays it
@@ -260,6 +286,11 @@ function PtzStreamPreview({ streamUrl, cameraId, rtspUser, rtspPassword }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [connect]);
 
+    React.useEffect(() => {
+        if (cameraId && videoRef.current) ptzVideos.set(cameraId, videoRef.current);
+        return () => { if (cameraId) ptzVideos.delete(cameraId); };
+    }, [cameraId]);
+
     if (!streamUrl) return null;
     return (
         <div className="ptz-preview" data-camera-id={cameraId}>
@@ -297,26 +328,27 @@ function V1PTZCard({
     onPresetLabelsChange,
     onRenamePreset,
     animationPresets, animRecording, animPlaying,
-    onAnimStartRecording, onAnimStopRecording,
+    onAnimStartRecording, onAnimStopRecording, onAnimCancelRecording,
     onAnimPlay, onAnimStopPlayback, onAnimSetLoopMode,
     onAnimRename,
+    stillPresetThumbs, onCaptureStillThumb,
+    onSaveAnimPreset, onDeletePreset,
 }) {
-    const [tab, setTab] = React.useState('still'); // 'still' | 'anim'
     const [afMode, setAfMode] = React.useState('auto'); // 'auto' | 'one_push' | 'manual'
     const [trackingEnabled, setTrackingEnabled] = React.useState(false);
-    // Slot index that was just right-clicked; toggled on for 600ms so the
-    // .recording border-pulse class lights up briefly. Without this the
-    // store action is silent and feels broken.
-    const [recordingFlash, setRecordingFlash] = React.useState(null);
-    const flashTimerRef = React.useRef(null);
     // Inline rename state: null | { type: 'still'|'anim', slot: number, value: string }
     const [renaming, setRenaming] = React.useState(null);
-    React.useEffect(() => () => { if (flashTimerRef.current) clearTimeout(flashTimerRef.current); }, []);
-    const triggerStoreFlash = (slot) => {
-        setRecordingFlash(slot);
-        if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
-        flashTimerRef.current = setTimeout(() => setRecordingFlash(null), 600);
-    };
+    // Recorder modal state: null | { slot, cameraId }
+    const [recorderTarget, setRecorderTarget] = React.useState(null);
+    // Right-click context menu: null | { slot, x, y, kind: 'empty'|'still'|'anim' }
+    const [ctxMenu, setCtxMenu] = React.useState(null);
+    React.useEffect(() => {
+        if (!ctxMenu) return;
+        const close = () => setCtxMenu(null);
+        window.addEventListener('click', close);
+        window.addEventListener('contextmenu', close);
+        return () => { window.removeEventListener('click', close); window.removeEventListener('contextmenu', close); };
+    }, [ctxMenu]);
 
     const cam = cameras.find(c => c.id === selectedCamera) || cameras[0];
     const camStatus = cam ? deviceStatus.cameras?.[cam.id]?.status : null;
@@ -523,174 +555,685 @@ function V1PTZCard({
                 </div>
             </div>
 
-            <div className="preset-area">
-                <div className="preset-head">
-                    <span className="v1-label">Presets</span>
-                    <div className="preset-tabs">
-                        <button className={`preset-tab${tab === 'still' ? ' active' : ''}`} onClick={() => setTab('still')}>STILL</button>
-                        <button className={`preset-tab${tab === 'anim' ? ' active' : ''}`} onClick={() => setTab('anim')}>ANIM</button>
+            <PtzPresetGrid
+                cam={cam}
+                presetSlots={presetSlots}
+                presetLabels={presetLabels}
+                lastRecalled={lastRecalled}
+                animPresets={camAnimPresets}
+                recState={recState}
+                playState={playState}
+                stillThumbs={(cam && stillPresetThumbs?.[cam.id]) || {}}
+                renaming={renaming}
+                setRenaming={setRenaming}
+                ctxMenu={ctxMenu}
+                setCtxMenu={setCtxMenu}
+                onPTZRecallPreset={onPTZRecallPreset}
+                onPTZStorePreset={onPTZStorePreset}
+                onCaptureStillThumb={onCaptureStillThumb}
+                onPresetLabelsChange={onPresetLabelsChange}
+                onRenamePreset={onRenamePreset}
+                onAnimSetLoopMode={onAnimSetLoopMode}
+                onAnimRename={onAnimRename}
+                onAnimPlay={onAnimPlay}
+                onAnimStopPlayback={onAnimStopPlayback}
+                onAnimStopRecording={onAnimStopRecording}
+                onDeletePreset={onDeletePreset}
+                onOpenRecorder={(slot) => cam && setRecorderTarget({ slot, cameraId: cam.id })}
+            />
+            {recorderTarget && (
+                <AnimRecorderModal
+                    slot={recorderTarget.slot}
+                    cameraId={recorderTarget.cameraId}
+                    existing={(animationPresets[recorderTarget.cameraId] || {})[recorderTarget.slot]}
+                    recState={animRecording[recorderTarget.cameraId] || null}
+                    onClose={() => setRecorderTarget(null)}
+                    onSendCommand={onSendCommand}
+                    onAnimStartRecording={onAnimStartRecording}
+                    onAnimStopRecording={onAnimStopRecording}
+                    onAnimCancelRecording={onAnimCancelRecording}
+                    onSaveAnimPreset={onSaveAnimPreset}
+                />
+            )}
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// PtzPresetGrid — 6-tile thumbnail grid with Save Bar on top.
+// ────────────────────────────────────────────────────────────────────────────
+function PtzPresetGrid({
+    cam, presetSlots, presetLabels, lastRecalled, animPresets, recState, playState,
+    stillThumbs, renaming, setRenaming, ctxMenu, setCtxMenu,
+    onPTZRecallPreset, onPTZStorePreset, onCaptureStillThumb,
+    onPresetLabelsChange, onRenamePreset, onAnimSetLoopMode, onAnimRename,
+    onAnimPlay, onAnimStopPlayback, onAnimStopRecording, onDeletePreset,
+    onOpenRecorder,
+}) {
+    // Slot type: anim takes precedence over still since recording it is the
+    // more intentional action. Empty when neither exists.
+    const slotKind = (n) => {
+        if (animPresets[n]) return 'anim';
+        if (presetLabels[n]) return 'still';
+        return 'empty';
+    };
+    const firstEmpty = presetSlots.find(n => slotKind(n) === 'empty') ?? null;
+    const savedCount = presetSlots.filter(n => slotKind(n) !== 'empty').length;
+    const canSaveAnother = firstEmpty != null && cam && !recState;
+
+    const handleSaveStill = (targetSlot) => {
+        if (!cam) return;
+        onPTZStorePreset(cam.id, targetSlot);
+        // Renaming label is preserved by App.jsx's separate label map; we just
+        // need to ensure an entry exists so the slot renders as "saved".
+        if (onPresetLabelsChange && !presetLabels[targetSlot]) {
+            const updated = { ...(presetLabels || {}) };
+            updated[targetSlot] = `P${targetSlot}`;
+            onPresetLabelsChange(updated);
+        }
+        if (onCaptureStillThumb) onCaptureStillThumb(cam.id, targetSlot);
+    };
+
+    const handleTileClick = (slot, kind) => {
+        if (!cam) return;
+        if (kind === 'empty') {
+            handleSaveStill(slot);
+            return;
+        }
+        if (kind === 'anim') {
+            const anim = animPresets[slot];
+            const isPlayingThis = playState && playState.slot === slot;
+            if (isPlayingThis) { onAnimStopPlayback(cam.id); return; }
+            if (anim) onAnimPlay(slot, cam.id);
+            return;
+        }
+        // still — recall. Stop any animation first so the preset position sticks.
+        if (playState && onAnimStopPlayback) onAnimStopPlayback(cam.id);
+        onPTZRecallPreset(cam.id, slot);
+    };
+
+    return (
+        <div className="preset-area">
+            <div className="preset-head">
+                <span className="v1-label">Presets</span>
+                <span className="pcount">{savedCount} / {presetSlots.length}</span>
+            </div>
+
+            <div className="preset-savebar">
+                <div className="preset-savebar-l">
+                    <span className="preset-savebar-label">CURRENT VIEW</span>
+                    <span className="preset-savebar-pos">
+                        {cam ? `${cam.id.toUpperCase()} · slot ${firstEmpty ?? '—'} next` : 'No camera'}
+                    </span>
+                </div>
+                <div className="preset-savebar-btns">
+                    <button
+                        className="preset-savebar-btn still"
+                        type="button"
+                        disabled={!canSaveAnother}
+                        onClick={() => firstEmpty && handleSaveStill(firstEmpty)}
+                        title="Save the current pan/tilt/zoom as a still preset"
+                    >
+                        <PresetIcon name="still" size={11} /> STILL
+                    </button>
+                    <button
+                        className="preset-savebar-btn anim"
+                        type="button"
+                        disabled={!canSaveAnother}
+                        onClick={() => firstEmpty && onOpenRecorder(firstEmpty)}
+                        title="Record a motion path as an animation preset"
+                    >
+                        <PresetIcon name="rec" size={10} /> ANIM
+                    </button>
+                </div>
+            </div>
+
+            <div className="preset-grid">
+                {presetSlots.map((n) => {
+                    const kind = slotKind(n);
+                    const anim = animPresets[n];
+                    const stillLabel = presetLabels[n];
+                    const isRec = recState && recState.slot === n;
+                    const isPlay = playState && playState.slot === n;
+                    const isSelected = kind === 'still' && lastRecalled === n && !isPlay;
+                    const stillThumb = stillThumbs[n] || null;
+                    const animThumb = anim?.thumb || null;
+                    const isRenaming = renaming?.slot === n && renaming?.type === kind;
+                    const name = (kind === 'anim'
+                        ? (anim?.label || `P${n}`)
+                        : (kind === 'still' ? (stillLabel || `P${n}`) : 'Empty'));
+
+                    let className = 'preset-tile';
+                    if (kind === 'empty' && !isRec) className += ' empty';
+                    if (isRec) className += ' recording';
+                    else if (isPlay) className += ' playing';
+                    else if (isSelected) className += ' selected';
+
+                    return (
+                        <div
+                            key={n}
+                            className={className}
+                            onClick={() => !isRenaming && handleTileClick(n, kind)}
+                            onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setCtxMenu({ slot: n, x: e.clientX, y: e.clientY, kind });
+                            }}
+                            title={kind === 'empty'
+                                ? 'Click → save still · right-click → record animation'
+                                : (kind === 'anim'
+                                    ? `${name} · ${(anim.duration/1000).toFixed(1)}s — click play · right-click for options`
+                                    : `${name} — click recall · right-click for options`)}
+                        >
+                            {isRec && <div className="preset-tile-rec-dot" />}
+                            <div className="preset-tile-head">
+                                <span className="preset-tile-n">{n}</span>
+                                {kind === 'anim' && <span className="preset-tile-type anim">ANIM</span>}
+                                {kind === 'still' && <span className="preset-tile-type still">STILL</span>}
+                            </div>
+
+                            {kind === 'empty' ? (
+                                <div className="preset-tile-add"><PresetIcon name="plus" size={14} /></div>
+                            ) : (
+                                <div className="preset-tile-thumb">
+                                    {kind === 'anim' && animThumb?.frames?.length ? (
+                                        <AnimThumb frames={animThumb.frames} fps={animThumb.fps || 8} playing={true} />
+                                    ) : kind === 'still' && stillThumb ? (
+                                        <img src={stillThumb} alt={`Preset ${n}`} />
+                                    ) : (
+                                        <div className="nosig">NO PREVIEW</div>
+                                    )}
+                                    {kind === 'anim' && <span className="gif-badge">GIF</span>}
+                                </div>
+                            )}
+
+                            {isRenaming ? (
+                                <input
+                                    className="preset-rename-input"
+                                    value={renaming.value}
+                                    autoFocus
+                                    onChange={(e) => setRenaming(r => ({ ...r, value: e.target.value }))}
+                                    onBlur={() => {
+                                        const v = renaming.value.trim();
+                                        if (kind === 'still') {
+                                            if (onRenamePreset) onRenamePreset('still', n, v || null);
+                                            else if (onPresetLabelsChange) {
+                                                const updated = { ...(presetLabels || {}) };
+                                                if (v) updated[n] = v; else delete updated[n];
+                                                onPresetLabelsChange(updated);
+                                            }
+                                        } else if (kind === 'anim') {
+                                            if (onRenamePreset) onRenamePreset('anim', n, v || null);
+                                            else if (onAnimRename && cam) onAnimRename(n, v || null, cam.id);
+                                        }
+                                        setRenaming(null);
+                                    }}
+                                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); }}
+                                    onClick={(e) => e.stopPropagation()}
+                                />
+                            ) : (
+                                <div
+                                    className="preset-tile-name"
+                                    onDoubleClick={(e) => {
+                                        if (kind === 'empty') return;
+                                        e.stopPropagation();
+                                        setRenaming({ type: kind, slot: n, value: (kind === 'anim' ? anim?.label : stillLabel) || '' });
+                                    }}
+                                >{isRec ? 'Recording…' : name}</div>
+                            )}
+
+                            {kind === 'anim' && !isRec && (
+                                <div className="preset-tile-foot">
+                                    <ModePicker
+                                        value={anim?.loopMode || 'none'}
+                                        onChange={(m) => cam && onAnimSetLoopMode(n, m, cam.id)}
+                                    />
+                                    <button
+                                        className="preset-tile-play"
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (!cam) return;
+                                            if (isPlay) onAnimStopPlayback(cam.id);
+                                            else onAnimPlay(n, cam.id);
+                                        }}
+                                        title={isPlay ? 'Stop' : `Play (${(anim.duration/1000).toFixed(1)}s)`}
+                                    >
+                                        {isPlay
+                                            ? <PresetIcon name="stop" size={9} />
+                                            : <PresetIcon name="play" size={9} />}
+                                        <span>{(anim.duration/1000).toFixed(1)}s</span>
+                                    </button>
+                                </div>
+                            )}
+
+                            {isPlay && playState?.duration && (
+                                <PlayScrubber startTime={playState.startTime} duration={playState.duration} />
+                            )}
+                        </div>
+                    );
+                })}
+            </div>
+
+            {ctxMenu && (
+                <PresetContextMenu
+                    menu={ctxMenu}
+                    onClose={() => setCtxMenu(null)}
+                    onRecall={() => {
+                        if (!cam) return;
+                        const k = ctxMenu.kind;
+                        if (k === 'still') onPTZRecallPreset(cam.id, ctxMenu.slot);
+                        else if (k === 'anim') onAnimPlay(ctxMenu.slot, cam.id);
+                    }}
+                    onOverwrite={() => {
+                        if (!cam) return;
+                        if (ctxMenu.kind === 'still') handleSaveStill(ctxMenu.slot);
+                        else if (ctxMenu.kind === 'anim') onOpenRecorder(ctxMenu.slot);
+                    }}
+                    onRecapture={() => {
+                        if (!cam || !onCaptureStillThumb) return;
+                        if (ctxMenu.kind === 'still') onCaptureStillThumb(cam.id, ctxMenu.slot);
+                    }}
+                    onRename={() => setRenaming({ type: ctxMenu.kind, slot: ctxMenu.slot, value: '' })}
+                    onDelete={() => cam && onDeletePreset && onDeletePreset(cam.id, ctxMenu.slot, ctxMenu.kind)}
+                    onRecordAnim={() => onOpenRecorder(ctxMenu.slot)}
+                />
+            )}
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Inline SVG icons — local to the preset module.
+// ────────────────────────────────────────────────────────────────────────────
+function PresetIcon({ name, size = 10 }) {
+    const s = size;
+    switch (name) {
+        case 'play':
+            return (<svg width={s} height={s} viewBox="0 0 9 9" fill="currentColor"><path d="M2.4 1.7 7 4.5 2.4 7.3z"/></svg>);
+        case 'stop':
+            return (<svg width={s} height={s} viewBox="0 0 9 9" fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="0.5"/></svg>);
+        case 'rec':
+            return (<svg width={s} height={s} viewBox="0 0 9 9" fill="currentColor"><circle cx="4.5" cy="4.5" r="2.5"/></svg>);
+        case 'plus':
+            return (<svg width={s} height={s} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"><path d="M5 2 V 8 M 2 5 H 8"/></svg>);
+        case 'still':
+            return (<svg width={s} height={s} viewBox="0 0 9 9" fill="none" stroke="currentColor" strokeWidth="1.1"><rect x="1.5" y="1.5" width="6" height="6" rx="0.5"/><circle cx="4.5" cy="4.5" r="0.7" fill="currentColor"/></svg>);
+        case 'once':
+            return (<svg width={s} height={s} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round"><path d="M2 5 H 7"/><path d="M5.5 3 L 7.5 5 L 5.5 7"/></svg>);
+        case 'loop':
+            return (<svg width={s} height={s} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 3.5 A 2 2 0 1 1 2.5 6.5"/><path d="M1.2 2.8 L 2.5 3.5 L 1.8 4.8"/><path d="M7.5 6.5 A 2 2 0 1 1 7.5 3.5"/><path d="M8.8 7.2 L 7.5 6.5 L 8.2 5.2"/></svg>);
+        case 'bounce':
+            return (<svg width={s} height={s} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round"><path d="M2 5 H 8"/><path d="M3.5 3 L 2 5 L 3.5 7"/><path d="M6.5 3 L 8 5 L 6.5 7"/></svg>);
+        case 'capture':
+            return (<svg width={s} height={s} viewBox="0 0 11 11" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 4 V 9 H 9 V 4 H 7.5 L 6.5 2.5 H 4.5 L 3.5 4 Z"/><circle cx="5.5" cy="6.5" r="1.4"/></svg>);
+        case 'close':
+            return (<svg width={s} height={s} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"><path d="M2.5 2.5 L 7.5 7.5 M 7.5 2.5 L 2.5 7.5"/></svg>);
+        default:
+            return null;
+    }
+}
+
+function ModePicker({ value, onChange }) {
+    // Storage uses 'none' for legacy compatibility; UI surface label is "Once".
+    const modes = [
+        { key: 'none',   icon: 'once',   label: 'Once'   },
+        { key: 'loop',   icon: 'loop',   label: 'Loop'   },
+        { key: 'bounce', icon: 'bounce', label: 'Bounce' },
+    ];
+    const current = modes.find(m => m.key === value) || modes[0];
+    return (
+        <span className="preset-tile-mode">
+            <PresetIcon name={current.icon} size={9} />
+            {/* Cycle on click for compactness on the tile foot. Full picker
+                lives in the recorder modal. */}
+            <button
+                type="button"
+                onClick={(e) => {
+                    e.stopPropagation();
+                    const i = modes.findIndex(m => m.key === value);
+                    const next = modes[(i + 1) % modes.length];
+                    onChange(next.key);
+                }}
+                style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', font: 'inherit', padding: 0 }}
+                title={`Mode: ${current.label} (click to cycle)`}
+            >{current.label}</button>
+        </span>
+    );
+}
+
+function PlayScrubber({ startTime, duration }) {
+    const [pct, setPct] = React.useState(0);
+    React.useEffect(() => {
+        if (!startTime || !duration) return;
+        let raf;
+        const tick = () => {
+            const elapsed = Date.now() - startTime;
+            // Loop visually inside one cycle so the bar resets each pass.
+            const p = (elapsed % duration) / duration;
+            setPct(p);
+            raf = requestAnimationFrame(tick);
+        };
+        raf = requestAnimationFrame(tick);
+        return () => cancelAnimationFrame(raf);
+    }, [startTime, duration]);
+    return (
+        <div className="preset-tile-scrub"><i style={{ width: `${pct * 100}%` }} /></div>
+    );
+}
+
+function AnimThumb({ frames, fps, playing }) {
+    const [idx, setIdx] = React.useState(0);
+    React.useEffect(() => {
+        if (!playing || frames.length < 2) return;
+        const ms = Math.max(60, Math.floor(1000 / (fps || 8)));
+        const id = setInterval(() => setIdx(i => (i + 1) % frames.length), ms);
+        return () => clearInterval(id);
+    }, [frames, fps, playing]);
+    const src = frames[idx] || frames[0];
+    return <img src={src} alt="" />;
+}
+
+function PresetContextMenu({ menu, onClose, onRecall, onOverwrite, onRecapture, onRename, onDelete, onRecordAnim }) {
+    // Clamp menu inside the viewport so it never spawns off-screen.
+    const style = {
+        left: Math.min(menu.x, window.innerWidth - 180),
+        top: Math.min(menu.y, window.innerHeight - 220),
+    };
+    const wrap = (fn) => (e) => { e.stopPropagation(); onClose(); fn && fn(); };
+    return (
+        <div className="preset-ctx-menu" style={style} onClick={(e) => e.stopPropagation()}>
+            {menu.kind !== 'empty' && (
+                <button type="button" onClick={wrap(onRecall)}>
+                    {menu.kind === 'anim' ? 'Play' : 'Recall'}
+                </button>
+            )}
+            {menu.kind === 'still' && (
+                <button type="button" onClick={wrap(onOverwrite)}>Overwrite position</button>
+            )}
+            {menu.kind === 'anim' && (
+                <button type="button" onClick={wrap(onOverwrite)}>Re-record</button>
+            )}
+            {menu.kind === 'empty' && (
+                <>
+                    <button type="button" onClick={wrap(onOverwrite)}>Save still here</button>
+                    <button type="button" onClick={wrap(onRecordAnim)}>Record animation</button>
+                </>
+            )}
+            {menu.kind === 'still' && (
+                <button type="button" onClick={wrap(onRecapture)}>Recapture thumbnail</button>
+            )}
+            {menu.kind !== 'empty' && (
+                <>
+                    <button type="button" onClick={wrap(onRename)}>Rename</button>
+                    <hr />
+                    <button type="button" className="danger" onClick={wrap(onDelete)}>Delete</button>
+                </>
+            )}
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// AnimRecorderModal — opens when user starts a new animation recording.
+// Two modes: GUIDED (default, captures start/end positions) and MANUAL
+// (records joystick freehand at 30Hz via the existing animRecording pipeline).
+// ────────────────────────────────────────────────────────────────────────────
+function AnimRecorderModal({
+    slot, cameraId, existing, recState,
+    onClose, onSendCommand,
+    onAnimStartRecording, onAnimStopRecording, onAnimCancelRecording,
+    onSaveAnimPreset,
+}) {
+    // Remember last-used mode for this session.
+    const [mode, setMode] = React.useState(() => window.__paioLastRecMode || 'guided');
+    React.useEffect(() => { window.__paioLastRecMode = mode; }, [mode]);
+
+    const [name, setName] = React.useState(existing?.label || '');
+    const [duration, setDuration] = React.useState(() => existing?.duration || 4000);
+    const [loopMode, setLoopMode] = React.useState(() => existing?.loopMode || 'none');
+
+    // Guided substate.
+    const [startCaptured, setStartCaptured] = React.useState(false);
+    const [endCaptured, setEndCaptured] = React.useState(false);
+    const startPresetId = 100 + slot;
+    const endPresetId = 110 + slot;
+
+    // Manual substate — driven by App.jsx's animRecording state plus a
+    // synthetic timer for the displayed elapsed seconds.
+    const isManualRecording = !!recState && recState.slot === slot;
+    const [manualElapsed, setManualElapsed] = React.useState(0);
+    React.useEffect(() => {
+        if (!isManualRecording) { setManualElapsed(0); return; }
+        const t0 = recState.startTime || Date.now();
+        const id = setInterval(() => setManualElapsed((Date.now() - t0) / 1000), 100);
+        return () => clearInterval(id);
+    }, [isManualRecording, recState]);
+
+    // Capture an 8-frame thumbnail strip during a manual recording. Sampling
+    // starts when recording begins and stops when it ends or when we hit 48
+    // frames (6 s at 8 fps). Kept renderer-side so we can use the existing
+    // <video> registry instead of plumbing through Python.
+    const thumbFramesRef = React.useRef([]);
+    React.useEffect(() => {
+        if (!isManualRecording) return;
+        thumbFramesRef.current = [];
+        const id = setInterval(() => {
+            if (thumbFramesRef.current.length >= 48) return;
+            const f = captureVideoFrame(cameraId, { width: 160, height: 90, quality: 0.6 });
+            if (f) thumbFramesRef.current.push(f);
+        }, 125); // ≈ 8 fps
+        return () => clearInterval(id);
+    }, [isManualRecording, cameraId]);
+
+    const captureStart = () => {
+        onSendCommand('PTZ_STORE_PRESET', { camera_id: cameraId, preset_id: startPresetId });
+        setStartCaptured(true);
+    };
+    const captureEnd = () => {
+        onSendCommand('PTZ_STORE_PRESET', { camera_id: cameraId, preset_id: endPresetId });
+        setEndCaptured(true);
+    };
+
+    const handleManualToggle = () => {
+        if (isManualRecording) {
+            onAnimStopRecording(cameraId);
+        } else {
+            onAnimStartRecording(slot, cameraId);
+        }
+    };
+
+    // "Has something to save" — true once a manual recording exists OR is
+    // actively in progress (in which case clicking SAVE stops AND saves).
+    const hasManualRecording = !!(existing && existing.keyframes?.length);
+    const canSave = mode === 'guided'
+        ? (startCaptured && endCaptured)
+        : (isManualRecording || hasManualRecording);
+
+    const handleSave = () => {
+        if (mode === 'guided') {
+            if (!startCaptured || !endCaptured) return;
+            // Guided animations are 2-keyframe recall-based: settle on start,
+            // then recall end. The camera moves at its natural pan/tilt speed
+            // — actual smooth interpolation requires absolute-position VISCA
+            // support which isn't in scope for v1.3.1.
+            const guidedThumb = captureVideoFrame(cameraId, { width: 160, height: 90, quality: 0.7 });
+            const preset = {
+                label: name.trim() || null,
+                duration,
+                loopMode,
+                startPresetId,
+                endPresetId,
+                recordingMode: 'guided',
+                keyframes: [{ t: 50, cmd: { recall_preset: endPresetId } }],
+                thumb: guidedThumb
+                    ? { kind: 'still-fallback', frames: [guidedThumb], fps: 1 }
+                    : null,
+            };
+            onSaveAnimPreset(cameraId, slot, preset);
+            onClose();
+            return;
+        }
+        // Manual mode — if still recording, stop first so the base preset is
+        // committed before we merge the modal's label/loop/thumb on top.
+        if (isManualRecording) onAnimStopRecording(cameraId);
+        const frames = thumbFramesRef.current.slice();
+        onSaveAnimPreset(cameraId, slot, {
+            label: name.trim() || null,
+            loopMode,
+            recordingMode: 'manual',
+            thumb: frames.length ? { kind: 'gif-frames', frames, fps: 8 } : null,
+        }, { mergeExisting: true });
+        onClose();
+    };
+
+    const handleCancel = () => {
+        if (isManualRecording && onAnimCancelRecording) onAnimCancelRecording(cameraId);
+        onClose();
+    };
+
+    const modes = [
+        { id: 'none',   icon: 'once',   lbl: 'PLAY ONCE',  desc: 'Run to end, stop'    },
+        { id: 'loop',   icon: 'loop',   lbl: 'LOOP',       desc: 'Restart from start'  },
+        { id: 'bounce', icon: 'bounce', lbl: 'BOUNCE',     desc: 'Ping-pong back'      },
+    ];
+
+    return (
+        <div className="rec-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) handleCancel(); }}>
+            <div className="rec-modal" onMouseDown={(e) => e.stopPropagation()}>
+                <div className="rec-head">
+                    <div className="rec-head-title">
+                        <span className="rec-dot" />
+                        <span>RECORD ANIMATION · SLOT {slot}</span>
+                    </div>
+                    <button className="rec-close" type="button" onClick={handleCancel} title="Cancel">
+                        <PresetIcon name="close" size={10} />
+                    </button>
+                </div>
+
+                <div className="rec-mode-tabs">
+                    <div className={`rec-mode-tab${mode === 'guided' ? ' on' : ''}`} onClick={() => setMode('guided')}>
+                        <div className="t-title"><PresetIcon name="capture" size={10} /> GUIDED</div>
+                        <div className="t-desc">Capture start &amp; end positions. Camera glides between them.</div>
+                    </div>
+                    <div className={`rec-mode-tab${mode === 'manual' ? ' on' : ''}`} onClick={() => setMode('manual')}>
+                        <div className="t-title"><PresetIcon name="rec" size={10} /> MANUAL</div>
+                        <div className="t-desc">Hit record, fly the joystick, hit stop.</div>
                     </div>
                 </div>
 
-                {tab === 'still' && (
-                    <div className="preset-anim-list">
-                        {presetSlots.map((n) => {
-                            const label = presetLabels[n];
-                            const isActive = lastRecalled === n;
-                            const isFlashing = recordingFlash === n;
-                            return (
-                                <div
-                                    key={n}
-                                    className={`preset-anim-row${isActive ? ' active' : ''}${isFlashing ? ' recording' : ''}${!label ? ' empty' : ''}`}
-                                    onClick={() => {
-                                        if (!cam) return;
-                                        // A still preset must override any animation in flight —
-                                        // otherwise the loop's next keyframe immediately drives the
-                                        // camera off the preset position the user just selected.
-                                        if (playState && onAnimStopPlayback) onAnimStopPlayback(cam.id);
-                                        onPTZRecallPreset(cam.id, n);
-                                    }}
-                                    title={label ? `${label} — click recall · double-click name to rename` : `Empty — click ⏺ to store`}
-                                >
-                                    <span className={`preset-anim-dot${isActive ? ' active' : ''}`} />
-                                    <span className="preset-anim-n">{n}</span>
-                                    {renaming?.type === 'still' && renaming?.slot === n ? (
-                                        <input
-                                            className="preset-rename-input"
-                                            value={renaming.value}
-                                            autoFocus
-                                            onChange={(e) => setRenaming(r => ({ ...r, value: e.target.value }))}
-                                            onBlur={() => {
-                                                const v = renaming.value.trim();
-                                                if (onRenamePreset) {
-                                                    onRenamePreset('still', n, v || null);
-                                                } else if (onPresetLabelsChange) {
-                                                    const updated = { ...(presetLabels || {}) };
-                                                    if (v) updated[n] = v; else delete updated[n];
-                                                    onPresetLabelsChange(updated);
-                                                }
-                                                setRenaming(null);
-                                            }}
-                                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); }}
-                                            onClick={(e) => e.stopPropagation()}
-                                        />
-                                    ) : (
-                                        <span
-                                            className="preset-anim-name"
-                                            onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ type: 'still', slot: n, value: label || '' }); }}
-                                            title="Double-click to rename"
-                                        >{label || `P${n}`}</span>
-                                    )}
-                                    <button
-                                        className={`preset-anim-rec${isFlashing ? ' active' : ''}`}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (!cam) return;
-                                            onPTZStorePreset(cam.id, n);
-                                            triggerStoreFlash(n);
-                                        }}
-                                        title={`Store current PTZ position to preset ${n}`}
-                                        type="button"
-                                    >⏺</button>
+                <div className="rec-body">
+                    {mode === 'guided' ? (
+                        <>
+                            <div className={`rec-step${startCaptured ? ' done' : ' active'}`}>
+                                <div className="rec-step-n">1</div>
+                                <div>
+                                    <div className="rec-step-lbl">START POSITION</div>
+                                    <span className="rec-step-sub">
+                                        {startCaptured ? `Captured · slot ${startPresetId}` : 'Position the camera, then capture'}
+                                    </span>
                                 </div>
-                            );
-                        })}
-                    </div>
-                )}
-
-                {tab === 'anim' && (
-                    <div className="preset-anim-list">
-                        {[1, 2, 3, 4, 5, 6].map((slot) => {
-                            const preset = camAnimPresets[slot];
-                            const isRec = recState && recState.slot === slot;
-                            const isPlay = playState && playState.slot === slot;
-                            const dur = preset?.duration ? `${(preset.duration / 1000).toFixed(1)}s` : '--';
-                            const name = preset?.label || (isRec ? 'Recording…' : 'Empty');
-                            return (
-                                <div
-                                    key={slot}
-                                    className={`preset-anim-row${isPlay ? ' active' : ''}${isRec ? ' recording' : ''}${!preset && !isRec ? ' empty' : ''}`}
-                                    onClick={() => {
-                                        if (isRec) { onAnimStopRecording(cam.id); return; }
-                                        if (isPlay) { onAnimStopPlayback(cam.id); return; }
-                                        if (preset && cam) onAnimPlay(slot, cam.id);
-                                    }}
-                                    onContextMenu={(e) => {
-                                        e.preventDefault();
-                                        if (!cam) return;
-                                        if (isRec) onAnimStopRecording(cam.id);
-                                        else if (!playState) onAnimStartRecording(slot, cam.id);
-                                    }}
-                                    title={preset
-                                        ? `Click play · right-click re-record · double-click name to rename`
-                                        : 'Right-click to record'}
-                                >
-                                    <span className={`preset-anim-dot${isPlay ? ' active' : ''}`} />
-                                    <span className="preset-anim-n">{slot}</span>
-                                    <span className="preset-anim-dur">{dur}</span>
-                                    {preset && onAnimSetLoopMode && (
-                                        <div className="anim-mode-pick" onClick={(e) => e.stopPropagation()}>
-                                            {[
-                                                { key: 'none',   glyph: '▶', label: 'Once' },
-                                                { key: 'loop',   glyph: '↺', label: 'Loop' },
-                                                { key: 'bounce', glyph: '↔', label: 'Bounce' },
-                                            ].map(({ key, glyph, label: lbl }) => (
-                                                <button
-                                                    key={key}
-                                                    className={(preset.loopMode || 'none') === key ? 'active' : ''}
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        if (!cam) return;
-                                                        onAnimSetLoopMode(slot, key, cam.id);
-                                                    }}
-                                                    title={lbl}
-                                                    type="button"
-                                                >{glyph}</button>
-                                            ))}
-                                        </div>
-                                    )}
-                                    {renaming?.type === 'anim' && renaming?.slot === slot ? (
-                                        <input
-                                            className="preset-rename-input"
-                                            value={renaming.value}
-                                            autoFocus
-                                            onChange={(e) => setRenaming(r => ({ ...r, value: e.target.value }))}
-                                            onBlur={() => {
-                                                const v = renaming.value.trim();
-                                                if (onRenamePreset) {
-                                                    onRenamePreset('anim', slot, v || null);
-                                                } else if (onAnimRename && cam) {
-                                                    onAnimRename(slot, v || null, cam.id);
-                                                }
-                                                setRenaming(null);
-                                            }}
-                                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); }}
-                                            onClick={(e) => e.stopPropagation()}
-                                        />
-                                    ) : (
-                                        <span
-                                            className="preset-anim-name"
-                                            onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ type: 'anim', slot, value: preset?.label || '' }); }}
-                                            title="Double-click to rename"
-                                        >{name}</span>
-                                    )}
-                                    <button
-                                        className={`preset-anim-rec${isRec ? ' active' : ''}`}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (!cam) return;
-                                            if (isRec) onAnimStopRecording(cam.id);
-                                            else if (!playState) onAnimStartRecording(slot, cam.id);
-                                        }}
-                                        title={isRec ? 'Stop recording' : `Record animation for slot ${slot}`}
-                                        type="button"
-                                    >{isRec ? '⏹' : '⏺'}</button>
-
+                                <button
+                                    type="button"
+                                    className={`rec-step-btn${startCaptured ? ' ghost' : ' primary'}`}
+                                    onClick={captureStart}
+                                >{startCaptured ? 'RECAPTURE' : 'CAPTURE'}</button>
+                            </div>
+                            <div className={`rec-step${endCaptured ? ' done' : (startCaptured ? ' active' : '')}`}>
+                                <div className="rec-step-n">2</div>
+                                <div>
+                                    <div className="rec-step-lbl">END POSITION</div>
+                                    <span className="rec-step-sub">
+                                        {endCaptured
+                                            ? `Captured · slot ${endPresetId}`
+                                            : startCaptured ? 'Move camera with joystick, then capture' : 'Capture START first'}
+                                    </span>
                                 </div>
-                            );
-                        })}
+                                <button
+                                    type="button"
+                                    className={`rec-step-btn${endCaptured ? ' ghost' : ' primary'}`}
+                                    disabled={!startCaptured}
+                                    onClick={captureEnd}
+                                >{endCaptured ? 'RECAPTURE' : 'CAPTURE'}</button>
+                            </div>
+                        </>
+                    ) : (
+                        <div className="rec-manual-stage">
+                            <div className="rec-manual-rec">
+                                <button
+                                    type="button"
+                                    className={`rec-manual-rec-btn${isManualRecording ? ' recording' : ''}`}
+                                    onClick={handleManualToggle}
+                                    title={isManualRecording ? 'Stop recording' : 'Start recording'}
+                                >
+                                    <div className={`inner${isManualRecording ? ' recording' : ' idle'}`} />
+                                </button>
+                                <div className="rec-manual-status">
+                                    <span className={`lbl${isManualRecording ? '' : ' idle'}`}>
+                                        {isManualRecording ? '● REC · move the joystick' : 'PRESS TO RECORD'}
+                                    </span>
+                                    <span className="sub">Captures pan/tilt/zoom · saves an 8 fps GIF preview from the live stream</span>
+                                </div>
+                                <span className="rec-manual-time">{manualElapsed.toFixed(1)}s</span>
+                            </div>
+                        </div>
+                    )}
+
+                    <div>
+                        <div className="rec-modes-label">PLAYBACK MODE</div>
+                        <div className="rec-modes">
+                            {modes.map((m) => (
+                                <div
+                                    key={m.id}
+                                    className={`rec-mode-card${loopMode === m.id ? ' on' : ''}`}
+                                    onClick={() => setLoopMode(m.id)}
+                                >
+                                    <PresetIcon name={m.icon} size={14} />
+                                    <span className="lbl">{m.lbl}</span>
+                                    <span className="desc">{m.desc}</span>
+                                </div>
+                            ))}
+                        </div>
                     </div>
-                )}
+
+                    <div className="rec-meta">
+                        <div className="rec-meta-row">
+                            <label>NAME</label>
+                            <input
+                                className="rec-input"
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                                placeholder={`Preset ${slot}`}
+                            />
+                        </div>
+                        <div className="rec-meta-row">
+                            <label>DURATION</label>
+                            <input
+                                className="rec-input"
+                                type="number"
+                                min="500" max="20000" step="100"
+                                value={duration}
+                                onChange={(e) => setDuration(Math.max(500, parseInt(e.target.value, 10) || 4000))}
+                                disabled={mode === 'manual'}
+                                title={mode === 'manual' ? 'Manual duration is set by the recording length' : 'Animation duration in milliseconds'}
+                            />
+                        </div>
+                    </div>
+                </div>
+
+                <div className="rec-foot">
+                    <button type="button" className="rec-foot-btn" onClick={handleCancel}>CANCEL</button>
+                    <button
+                        type="button"
+                        className="rec-foot-btn primary"
+                        disabled={!canSave}
+                        onClick={handleSave}
+                    >
+                        {mode === 'manual'
+                            ? (isManualRecording ? 'STOP & SAVE' : `SAVE TO SLOT ${slot}`)
+                            : `SAVE TO SLOT ${slot}`}
+                    </button>
+                </div>
             </div>
         </div>
     );
