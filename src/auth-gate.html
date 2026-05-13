@@ -20,15 +20,20 @@
             --metal-border: rgba(255, 255, 255, 0.08);
         }
         * { box-sizing: border-box; }
-        html, body {
-            margin: 0; padding: 0; height: 100%;
+        html {
+            height: 100%;
+            /* Allow html to scroll when key form expands beyond window height */
+            overflow-y: auto;
+        }
+        body {
+            margin: 0; padding: 0;
+            /* min-height (not height) so body grows when key form is visible */
+            min-height: 100%;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
             background: var(--void); color: var(--text);
             -webkit-user-select: none; user-select: none;
-        }
-        body {
             display: flex; align-items: center; justify-content: center;
-            padding: 24px;
+            padding: 24px; box-sizing: border-box;
         }
         .gate {
             width: 100%; max-width: 460px;
@@ -209,13 +214,24 @@
             </button>
         </div>
 
+        <div class="key-toggle" id="key-toggle">
+            Have a license key? <a id="show-key-link">Click here</a>
+        </div>
+
+        <form class="key-form hidden" id="key-form" autocomplete="off">
+            <label for="key-input">License Key</label>
+            <input type="text" id="key-input" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" spellcheck="false" />
+            <button type="submit" class="btn" id="activate-btn">Activate</button>
+            <div class="message" id="message" role="alert"></div>
+        </form>
+
         <div class="footer">
-            Need help? <a id="contact-link" href="mailto:hello@productionaio.com">hello@productionaio.com</a>
+            Need help? <a id="contact-link">hello@productionaio.com</a>
         </div>
     </div>
 
     <script>
-        const { ipcRenderer, shell } = require('electron');
+        const { ipcRenderer } = require('electron');
 
         const titleEl = document.getElementById('title');
         const leadEl = document.getElementById('lead');
@@ -224,16 +240,28 @@
         const signInBtn = document.getElementById('sign-in-btn');
         const annualBtn = document.getElementById('annual-btn');
         const monthlyBtn = document.getElementById('monthly-btn');
+        const keyToggle = document.getElementById('key-toggle');
+        const keyForm = document.getElementById('key-form');
+        const keyInput = document.getElementById('key-input');
+        const activateBtn = document.getElementById('activate-btn');
+        const message = document.getElementById('message');
+        const showKeyLink = document.getElementById('show-key-link');
         const contactLink = document.getElementById('contact-link');
 
+        function showMessage(text, kind) {
+            message.textContent = text;
+            message.className = 'message ' + kind;
+        }
+
         function applyState(status) {
-            // status: { source, state, email?, offline? }
+            // status: { source, state, email?, daysRemaining?, offline? }
             statusPillSlot.innerHTML = '';
             emailLineEl.classList.add('hidden');
 
             const isCancelled = status && status.source === 'clerk' && status.state === 'cancelled';
             const isClerkExpiredOther = status && status.source === 'clerk'
                 && status.state !== 'active' && status.state !== 'trialing' && status.state !== 'cancelled';
+            const isTrialExpired = status && status.source === 'license' && status.state === 'expired';
 
             if (isCancelled) {
                 statusPillSlot.innerHTML = '<span class="status-pill cancelled">Subscription ended</span>';
@@ -246,7 +274,7 @@
                     emailLineEl.textContent = 'Signed in as ' + status.email;
                     emailLineEl.classList.remove('hidden');
                 }
-            } else if (isClerkExpiredOther) {
+            } else if (isClerkExpiredOther || isTrialExpired) {
                 statusPillSlot.innerHTML = '<span class="status-pill expired">Trial ended</span>';
                 titleEl.textContent = 'Your trial has ended';
                 leadEl.textContent = 'Subscribe to continue using Production AIO, or sign in if you already have an account.';
@@ -288,15 +316,43 @@
         annualBtn.addEventListener('click', () => ipcRenderer.invoke('auth:open-subscribe-annual'));
         monthlyBtn.addEventListener('click', () => ipcRenderer.invoke('auth:open-subscribe-monthly'));
 
+        showKeyLink.addEventListener('click', (e) => {
+            e.preventDefault();
+            keyForm.classList.remove('hidden');
+            keyToggle.classList.add('hidden');
+            keyInput.focus();
+        });
+
+        keyForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const key = keyInput.value.trim();
+            if (!key) return;
+            activateBtn.disabled = true;
+            showMessage('Validating…', '');
+            message.style.display = 'block';
+            try {
+                const result = await ipcRenderer.invoke('license:activate', key);
+                if (result && result.ok) {
+                    showMessage('License activated. Loading Production AIO…', 'success');
+                    // The main process closes this window once it spawns the app.
+                } else {
+                    showMessage((result && result.error) || 'Could not activate license.', 'error');
+                    activateBtn.disabled = false;
+                }
+            } catch (err) {
+                showMessage('Activation failed: ' + (err && err.message ? err.message : String(err)), 'error');
+                activateBtn.disabled = false;
+            }
+        });
+
         contactLink.addEventListener('click', (e) => {
             e.preventDefault();
-            shell.openExternal('mailto:hello@productionaio.com?subject=Production%20AIO%20Help');
+            ipcRenderer.invoke('license:contact-sales');
         });
 
         ipcRenderer.on('auth:status-changed', (_e, status) => applyState(status || {}));
         ipcRenderer.on('auth:callback-error', (_e, payload) => {
-            const text = (payload && payload.error) || 'Sign-in failed.';
-            leadEl.textContent = text;
+            showMessage((payload && payload.error) || 'Sign-in failed.', 'error');
         });
 
         loadStatus();

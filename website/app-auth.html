@@ -14,11 +14,14 @@
   <link rel="stylesheet" href="/styles.css">
   <style>
     .auth-shell {
-      min-height: calc(100vh - 64px);
+      min-height: calc(100vh - 56px); /* 56px = actual nav height */
       display: flex;
       align-items: center;
       justify-content: center;
       padding: 48px 16px;
+      /* Ensure auth card renders above the body::before dot-grid overlay (z-index: 0) */
+      position: relative;
+      z-index: 1;
     }
     .auth-card {
       width: 100%;
@@ -68,7 +71,7 @@
       text-align: center;
     }
     .deeplink-fallback a {
-      color: var(--accent);
+      color: var(--active, #2563eb); /* --active from styles.css; fallback in case not loaded */
       text-decoration: none;
       cursor: pointer;
     }
@@ -92,8 +95,11 @@
   <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
-          data-clerk-publishable-key="pk_live_Y2xlcmsucHJvZHVjdGlvbmFpby5jb20k"></script>
+  <!-- Load Clerk headless — no data-clerk-publishable-key so it does NOT auto-init.
+       We call window.Clerk.load() manually below to avoid a dual-init race on
+       Windows (Chrome/Edge) where auto-init + manual load() conflict and cause
+       mountSignIn to fail silently. -->
+  <script src="https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js"></script>
 
   <script type="text/babel" src="/shared.jsx"></script>
 
@@ -115,6 +121,10 @@
       const [deepLink, setDeepLink] = React.useState('');
       const clerkRef = React.useRef(null);
       const mountRef = React.useRef(null);
+      // phaseRef mirrors phase state so async callbacks (Clerk listener) see the
+      // current value instead of the stale closure value captured at setup time.
+      const phaseRef = React.useRef('loading');
+      React.useEffect(() => { phaseRef.current = phase; }, [phase]);
 
       const exchangeAndRedirect = React.useCallback(async (clerk) => {
         setPhase('exchanging');
@@ -188,10 +198,12 @@
             setPhase('sign-in');
           }
 
-          // Watch for sign-in to finish. Clerk emits 'addListener' callbacks on
-          // any auth-state change.
+          // Watch for sign-in to finish. Clerk emits addListener callbacks on
+          // any auth-state change. Use phaseRef (not the phase closure variable)
+          // so the guard reflects the current phase rather than the stale
+          // 'loading' value captured when init() first ran.
           window.Clerk.addListener(({ user }) => {
-            if (user && phase !== 'success' && phase !== 'exchanging') {
+            if (user && phaseRef.current !== 'success' && phaseRef.current !== 'exchanging') {
               exchangeAndRedirect(window.Clerk);
             }
           });
@@ -204,10 +216,11 @@
       React.useEffect(() => {
         if (phase !== 'sign-in' || !clerkRef.current || !mountRef.current) return;
         try {
-          clerkRef.current.mountSignIn(mountRef.current, {
-            afterSignInUrl: window.location.href,
-            afterSignUpUrl: window.location.href,
-          });
+          // Don't pass afterSignInUrl / afterSignUpUrl — those are deprecated in
+          // clerk-js v5 and can prevent the component from rendering on some
+          // Windows browsers.  Auth state changes are handled via addListener;
+          // no URL redirect is needed here.
+          clerkRef.current.mountSignIn(mountRef.current);
           return () => {
             try { clerkRef.current.unmountSignIn(mountRef.current); } catch (e) {}
           };
