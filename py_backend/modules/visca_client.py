@@ -114,12 +114,21 @@ def _is_connection_error(err: Exception) -> bool:
 class ViscaSimulator:
     """Stateful VISCA simulator for demo/testing without hardware."""
 
-    def __init__(self, camera_id):
+    def __init__(self, camera_id, sim_presets=None):
         self.camera_id = camera_id
         self.pan = 0
         self.tilt = 0
         self.zoom = 0
+        # Pre-seed presets when provided so demo recalls find something to
+        # restore. Keys may arrive as ints or strings depending on JSON path —
+        # normalise to ints since the recall API passes int preset IDs.
         self.presets = {}
+        if sim_presets:
+            for k, v in sim_presets.items():
+                try:
+                    self.presets[int(k)] = v
+                except (TypeError, ValueError):
+                    pass
 
     def pantilt(self, pan_speed, tilt_speed):
         self.pan = pan_speed
@@ -167,7 +176,7 @@ def _should_use_sim(camera_ip):
     return ip in {'sim', 'simulator', 'localhost'}
 
 
-def initialize_visca_connection(camera_id, camera_ip, camera_port=52381):
+def initialize_visca_connection(camera_id, camera_ip, camera_port=52381, sim_presets=None):
     """
     Initialize VISCA connection to PTZ camera (or simulator).
 
@@ -177,6 +186,8 @@ def initialize_visca_connection(camera_id, camera_ip, camera_port=52381):
         camera_id (str): Unique identifier for this camera
         camera_ip (str): IP address of the PTZ camera
         camera_port (int): VISCA-over-IP port (default 52381)
+        sim_presets (dict, optional): Pre-seed preset positions for the
+            simulator — { preset_id: {pan, tilt, zoom} }. Ignored for real HW.
 
     Returns:
         bool: True if connection successful
@@ -185,7 +196,7 @@ def initialize_visca_connection(camera_id, camera_ip, camera_port=52381):
 
     if _should_use_sim(camera_ip):
         with _visca_lock:
-            _visca_clients[camera_id] = ViscaSimulator(camera_id)
+            _visca_clients[camera_id] = ViscaSimulator(camera_id, sim_presets=sim_presets)
             print(f"  ✅ VISCA Simulator connected for camera {camera_id}")
             return True
 

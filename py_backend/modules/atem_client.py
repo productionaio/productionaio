@@ -43,10 +43,16 @@ class AtemSimState:
 
 
 class AtemSimulator:
-    def __init__(self, name: str = "sim"):
+    def __init__(self, name: str = "sim", labels: Optional[Dict[str, str]] = None,
+                 input_count: int = 8):
         self.name = name
         self.state_by_me: Dict[int, AtemSimState] = {}
         self._lock = threading.Lock()
+        # Demo / test labels keyed by input number (string). When set,
+        # get_atem_labels returns these instead of generic "Input N" placeholders
+        # so the V1 ATEM card shows recognizable source names.
+        self.labels: Dict[str, str] = dict(labels or {})
+        self.input_count = max(1, int(input_count or 8))
 
     def _ensure_me(self, me: int) -> AtemSimState:
         if me not in self.state_by_me:
@@ -101,7 +107,9 @@ class AtemSimulator:
     def snapshot(self) -> Dict[str, Any]:
         """Return a JSON-serializable snapshot of state."""
         with self._lock:
-            out: Dict[str, Any] = {"name": self.name, "mes": {}, "input_count": 8}
+            out: Dict[str, Any] = {"name": self.name, "mes": {}, "input_count": self.input_count}
+            if self.labels:
+                out["labels"] = dict(self.labels)
             for me, st in self.state_by_me.items():
                 out["mes"][str(me)] = {
                     "connected": st.connected,
@@ -215,20 +223,30 @@ def _should_use_sim(atem_ip: str) -> bool:
     return ip in {"sim", "simulator", "localhost"}
 
 
-def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
+def initialize_atem_connection(atem_id: str, atem_ip: str,
+                                sim_labels: Optional[Dict[str, str]] = None,
+                                sim_input_count: Optional[int] = None) -> bool:
     """Initialize connection to ATEM video switcher (or simulator).
 
     For real hardware, starts the connection in a background thread so the
     CONNECT_CHURCH response isn't blocked.  Commands sent before the handshake
     completes will silently fail (the existing try/except in send_atem_command
     handles this).
+
+    For simulator mode (atem_ip in {"SIM", "SIMULATOR", "localhost"}),
+    `sim_labels` and `sim_input_count` let demo/test profiles control what the
+    UI displays on the input buttons.
     """
     global _atem_clients
 
     try:
         if _should_use_sim(atem_ip):
             with _atem_lock:
-                switcher = AtemSimulator(name=f"{atem_id}-sim")
+                switcher = AtemSimulator(
+                    name=f"{atem_id}-sim",
+                    labels=sim_labels or {},
+                    input_count=sim_input_count or 8,
+                )
                 switcher.connect()
                 _atem_clients[atem_id] = switcher
                 _atem_registered[atem_id] = atem_ip
@@ -600,9 +618,11 @@ def get_atem_labels(atem_id: str, input_count: int = 8) -> Dict[str, str]:
     labels: Dict[str, str] = {}
 
     if isinstance(switcher, AtemSimulator):
-        # Simulator: return placeholder labels
-        for i in range(1, input_count + 1):
-            labels[str(i)] = f'Input {i}'
+        # Simulator: honour configured demo labels when present, otherwise
+        # fall back to generic "Input N" placeholders so the UI stays usable.
+        count = max(input_count, switcher.input_count)
+        for i in range(1, count + 1):
+            labels[str(i)] = switcher.labels.get(str(i)) or f'Input {i}'
         return labels
 
     # Real hardware: attempt to read inputProperties. Prefer shortName because

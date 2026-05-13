@@ -12,11 +12,13 @@ function HomeScreen({
     onDeleteProfile,
     onEditProfile,
     onNewProject,
+    onCreateDemoProject,
     onOperatorJoin,
     bridgeStatus,
     savedBridges,
     connectedOperators,
 }) {
+    const [creatingDemo, setCreatingDemo] = React.useState(false);
     const [deleteConfirm, setDeleteConfirm] = React.useState(null);
     const [joinCode, setJoinCode] = React.useState('');
     const [joinError, setJoinError] = React.useState('');
@@ -305,6 +307,27 @@ function HomeScreen({
                                 </svg>
                                 New project
                             </button>
+                            {onCreateDemoProject && (
+                                <button
+                                    className="home-action-btn"
+                                    onClick={async () => {
+                                        if (creatingDemo) return;
+                                        setCreatingDemo(true);
+                                        try {
+                                            await onCreateDemoProject();
+                                        } finally {
+                                            setCreatingDemo(false);
+                                        }
+                                    }}
+                                    disabled={creatingDemo}
+                                    title="Create a fully-simulated project (virtual ATEM, PTZ sim, looping video feed)"
+                                >
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <polygon points="5 3 19 12 5 21 5 3" />
+                                    </svg>
+                                    {creatingDemo ? 'Creating…' : 'Demo project'}
+                                </button>
+                            )}
                             <button className="home-action-btn" onClick={handleImport} title="Import a project from a file">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />

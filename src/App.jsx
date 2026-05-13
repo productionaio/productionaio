@@ -1557,6 +1557,30 @@ function App() {
         setIsModalOpen(true);
     };
 
+    // Dashboard: create the canned "Demo Project" so Jordan can exercise the
+    // remote bridge end-to-end without real hardware. The video file lives on
+    // his Mac; the path is passed to the backend so the demo PTZ feed loops
+    // through ffmpeg → go2rtc. Idempotent on name — re-clicking just refreshes
+    // the existing demo entry and reconnects.
+    const handleCreateDemoProject = async () => {
+        const DEMO_VIDEO_PATH = '/Users/jordanbethel/Documents/Screen Recording 2026-05-13 121328.mov';
+        try {
+            const resp = await handleCommand('CREATE_DEMO_PROJECT', {
+                name: 'Demo Project',
+                demo_video_path: DEMO_VIDEO_PATH,
+            });
+            if (resp?.status === 'ok' && resp.profile) {
+                await refreshProfiles();
+                toast.success('Demo Project Ready', 'Connecting…');
+                handleSelectProfile(resp.profile);
+            } else {
+                toast.error('Demo Project Failed', resp?.message || 'Could not create demo project');
+            }
+        } catch (e) {
+            toast.error('Demo Project Failed', e.message || 'Could not create demo project');
+        }
+    };
+
     // Dashboard: operator join via relay
     const handleOperatorJoin = async (joinCode, operatorName, persistentId) => {
         try {
@@ -1852,6 +1876,7 @@ function App() {
                     onDeleteProfile={handleDeleteProfile}
                     onEditProfile={handleEditProfile}
                     onNewProject={() => setIsModalOpen(true)}
+                    onCreateDemoProject={handleCreateDemoProject}
                     onOperatorJoin={handleOperatorJoin}
                     bridgeStatus={bridgeStatus}
                     savedBridges={savedBridges}

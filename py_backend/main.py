@@ -143,6 +143,7 @@ try:
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
     from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
     from modules.go2rtc_manager import ensure_hls_url, stop_go2rtc
+    from modules.demo_stream import start_demo_stream, stop_demo_stream
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -187,11 +188,19 @@ _active_atem_id = None
 
 
 def _is_valid_ip(ip):
-    """Return True if ip is a real address worth connecting to."""
+    """Return True if ip is a real address worth connecting to.
+
+    Also accepts the sim tokens ("SIM", "SIMULATOR", "localhost") so demo
+    projects route through this gate into the AtemSimulator / ViscaSimulator
+    code paths.
+    """
     if not ip or not isinstance(ip, str):
         return False
+    s = ip.strip().lower()
+    if s in {'sim', 'simulator', 'localhost'}:
+        return True
     try:
-        addr = ipaddress.ip_address(ip.strip())
+        addr = ipaddress.ip_address(s)
         return not addr.is_unspecified
     except ValueError:
         return False
@@ -284,6 +293,8 @@ def dispatch_command(cmd_type, data):
     elif cmd_type == 'CONNECT_CHURCH':
         church_name = data.get('name', 'Unknown')
         cameras = data.get('cameras', [])
+        is_demo = bool(data.get('_demo'))
+        demo_presets_cfg = data.get('demo_ptz_presets', {}) if is_demo else {}
 
         # Extract device network interface for socket binding (multi-NIC setups)
         global _device_bind_ip
@@ -295,9 +306,16 @@ def dispatch_command(cmd_type, data):
                 addr = addrs[0]
                 _device_bind_ip = addr.get('address') if isinstance(addr, dict) else str(addr)
 
-        print(f"🏛️  Connecting to church: {church_name}")
+        print(f"🏛️  Connecting to church: {church_name}{' [DEMO]' if is_demo else ''}")
         if _device_bind_ip:
             print(f"  🌐 Network: binding hardware to {_device_bind_ip}")
+
+        # Tear down any previous demo stream — re-registered below per-camera
+        # if the new project is also a demo.
+        try:
+            stop_demo_stream()
+        except Exception:
+            pass
 
         visca_successes = {}
         for camera in cameras:
@@ -305,7 +323,21 @@ def dispatch_command(cmd_type, data):
             cam_ip = camera.get('ip', '').strip()
             cam_port = camera.get('port', 52381)
             if _is_valid_ip(cam_ip):
-                visca_successes[cam_id] = initialize_visca_connection(cam_id, cam_ip, cam_port)
+                # Sim cameras (ip == "SIM" / "localhost") accept a presets seed
+                # so demo Recall buttons restore something deterministic.
+                sim_presets = demo_presets_cfg.get(cam_id) if is_demo else None
+                visca_successes[cam_id] = initialize_visca_connection(
+                    cam_id, cam_ip, cam_port, sim_presets=sim_presets
+                )
+                # If this is a demo camera with a video path, register a looping
+                # ffmpeg source under the camera id so the V1 PTZ preview
+                # (WebRTC against go2rtc) picks it up exactly like a real feed.
+                demo_video = camera.get('demo_video_path') if is_demo else None
+                if demo_video:
+                    try:
+                        start_demo_stream(cam_id, demo_video)
+                    except Exception as e:
+                        print(f"  ⚠️  demo_stream init failed for {cam_id}: {e}", flush=True)
             else:
                 visca_successes[cam_id] = None  # null = not configured (vs False = failed)
                 print(f"  ⏭️  Camera {cam_id}: IP blank — skipping")
@@ -314,7 +346,16 @@ def dispatch_command(cmd_type, data):
         atem_id = data.get('atem_id', 'atem1')
         atem_success = False
         if _is_valid_ip(atem_ip):
-            atem_success = initialize_atem_connection(atem_id, atem_ip)
+            # Demo projects ship friendly labels & a specific input count so
+            # the ATEM card renders "Camera 1 / Camera 2 / Playback / Aux"
+            # instead of generic "Input 1..8".
+            sim_labels = data.get('atem_labels') if is_demo else None
+            sim_input_count = data.get('atem_inputs') if is_demo else None
+            atem_success = initialize_atem_connection(
+                atem_id, atem_ip,
+                sim_labels=sim_labels,
+                sim_input_count=int(sim_input_count) if sim_input_count else None,
+            )
         else:
             print(f"  ⏭️  ATEM IP blank or invalid — skipping ATEM connection")
 
@@ -400,6 +441,10 @@ def dispatch_command(cmd_type, data):
         print("🔌 Disconnecting from church...")
         disconnect_visca()
         disconnect_atem()
+        try:
+            stop_demo_stream()
+        except Exception:
+            pass
         _active_atem_id = None
         response["message"] = "Disconnected"
         update_state("connected", False)
@@ -445,6 +490,95 @@ def dispatch_command(cmd_type, data):
             response = {"status": "error", "message": f"Failed to save profile: {str(e)}"}
             print(f"❌ Error saving profile: {e}")
             traceback.print_exc()
+
+    elif cmd_type == 'CREATE_DEMO_PROJECT':
+        # Build a fully-simulated project (ATEM sim + VISCA sim + looping video
+        # feed) so the remote bridge can be exercised end-to-end without any
+        # real hardware. Idempotent on name: re-invoking refreshes the
+        # video path / labels on the existing demo project rather than spawning
+        # duplicates. The caller supplies the video path so the UI button can
+        # be reconfigured without a code change.
+        video_path = data.get('demo_video_path', '')
+        demo_name = data.get('name') or 'Demo Project'
+
+        if video_path and not os.path.isfile(video_path):
+            response = {"status": "error", "message": f"Demo video not found: {video_path}"}
+        else:
+            try:
+                config = _read_config()
+                churches = config.get('churches', [])
+                existing_idx = next(
+                    (i for i, c in enumerate(churches) if c.get('name') == demo_name),
+                    None,
+                )
+
+                presets = {
+                    1: 'Wide Shot',
+                    2: 'Close-Up',
+                    3: 'Stage Left',
+                    4: 'Podium',
+                }
+                # Seed each preset with a distinct PTZ position so recalling
+                # them in the sim produces something visibly different in
+                # the state snapshot (pan/tilt/zoom values change).
+                seeded_positions = {
+                    1: {'pan': 0,    'tilt': 0,    'zoom': 0},
+                    2: {'pan': 0,    'tilt': 0,    'zoom': 16384},
+                    3: {'pan': -400, 'tilt': -100, 'zoom': 4096},
+                    4: {'pan': 200,  'tilt': -200, 'zoom': 8192},
+                }
+
+                demo_profile = {
+                    'name': demo_name,
+                    'persistent_id': (churches[existing_idx].get('persistent_id')
+                                      if existing_idx is not None
+                                      else str(uuid.uuid4())),
+                    '_demo': True,
+                    'atem_ip': 'SIM',
+                    'atem_id': 'atem1',
+                    'atem_inputs': 4,
+                    'atem_labels': {
+                        '1': 'Camera 1',
+                        '2': 'Camera 2',
+                        '3': 'Playback',
+                        '4': 'Aux',
+                    },
+                    'cameras': [
+                        {
+                            'id': 'camera_1',
+                            'ip': 'SIM',
+                            'port': 52381,
+                            'label': 'Demo PTZ',
+                            # Non-rtsp scheme — frontend PtzStreamPreview skips
+                            # the registration call and goes straight to WebRTC
+                            # against the stream the backend pre-registers
+                            # under cam id "camera_1" in go2rtc.
+                            'stream_url': 'demo://video',
+                            'demo_video_path': video_path,
+                        }
+                    ],
+                    'preset_labels': presets,
+                    'demo_ptz_presets': {'camera_1': seeded_positions},
+                    'mixer_ip': '',
+                    'scenes': [],
+                    'last_used': datetime.datetime.now().isoformat(),
+                }
+
+                if existing_idx is not None:
+                    churches[existing_idx] = demo_profile
+                    print(f"💾 Refreshed demo profile: {demo_name}", flush=True)
+                else:
+                    churches.append(demo_profile)
+                    print(f"💾 Created demo profile: {demo_name}", flush=True)
+
+                config['churches'] = churches
+                _write_config(config)
+
+                response["profile"] = demo_profile
+                response["message"] = f"Demo project '{demo_name}' ready"
+            except Exception as e:
+                response = {"status": "error", "message": f"Failed to create demo project: {str(e)}"}
+                traceback.print_exc()
 
     elif cmd_type == 'LOAD_PROFILES':
         try:
