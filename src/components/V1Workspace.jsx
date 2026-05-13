@@ -333,6 +333,7 @@ function V1PTZCard({
     onAnimRename,
     stillPresetThumbs, thumbBaseUrl, onCaptureStillThumb,
     presetOrder, onReorderPresets,
+    savedPresetSlots,
     onSaveAnimPreset, onDeletePreset,
 }) {
     const [afMode, setAfMode] = React.useState('auto'); // 'auto' | 'one_push' | 'manual'
@@ -566,6 +567,7 @@ function V1PTZCard({
                 playState={playState}
                 stillThumbs={(cam && stillPresetThumbs?.[cam.id]) || {}}
                 thumbBaseUrl={thumbBaseUrl}
+                savedSlots={(cam && savedPresetSlots?.[cam.id]) || []}
                 order={(cam && presetOrder?.[cam.id]) || null}
                 onReorder={onReorderPresets}
                 renaming={renaming}
@@ -610,17 +612,24 @@ function V1PTZCard({
 function PtzPresetGrid({
     cam, presetSlots, presetLabels, lastRecalled, animPresets, recState, playState,
     stillThumbs, thumbBaseUrl, order, onReorder,
+    savedSlots,
     renaming, setRenaming, ctxMenu, setCtxMenu,
     onPTZRecallPreset, onPTZStorePreset, onCaptureStillThumb,
     onPresetLabelsChange, onRenamePreset, onAnimSetLoopMode, onAnimRename,
     onAnimPlay, onAnimStopPlayback, onAnimStartRecording, onAnimStopRecording, onDeletePreset,
     onOpenRecorder,
 }) {
+    // Fast lookup for "is this slot saved on the camera?" — backend tells us
+    // via GET_PRESETS. Internal anim start/end slots (100+N, 110+N) end up
+    // in this set too but we filter them out by only considering visible
+    // preset slots when rendering.
+    const savedSet = React.useMemo(() => new Set(savedSlots || []), [savedSlots]);
     // Slot type: anim takes precedence over still since recording it is the
-    // more intentional action. Empty when neither exists.
+    // more intentional action. A slot the backend reports as saved (but with
+    // no app-side label) renders as a "still" of the HW-preset variety.
     const slotKind = (n) => {
         if (animPresets[n]) return 'anim';
-        if (presetLabels[n]) return 'still';
+        if (presetLabels[n] || savedSet.has(n)) return 'still';
         return 'empty';
     };
     const firstEmpty = presetSlots.find(n => slotKind(n) === 'empty') ?? null;
@@ -754,11 +763,13 @@ function PtzPresetGrid({
                         : (kind === 'still' ? (stillLabel || `P${n}`) : 'Empty'));
                     const isHovering = hoverSlot === n && kind === 'still' && !isRec && !isPlay;
                     const isDropTarget = dropTarget === n && dragSlot != null && dragSlot !== n;
-                    // A "still" entry with a label like "P3" and no thumbnail
-                    // is treated as a hardware-stored preset — same visual as
-                    // the spec's HW-preset state (camera icon + slot number)
-                    // rather than the diagonal "NO PREVIEW" stripes.
-                    const isHwLike = kind === 'still' && !stillThumbUrl;
+                    // HW-preset state — backend confirms the slot holds a real
+                    // position on the camera AND we have no thumbnail to render.
+                    // Spec wants a camera-glyph + slot-number visual here so
+                    // the operator knows the recall will work even without a
+                    // preview image. Falls through to the diagonal "NO PREVIEW"
+                    // only when the backend can't confirm the slot is saved.
+                    const isHwLike = kind === 'still' && !stillThumbUrl && savedSet.has(n);
 
                     let className = 'preset-tile';
                     if (kind === 'empty' && !isRec) className += ' empty';

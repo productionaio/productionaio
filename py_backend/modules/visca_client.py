@@ -1,15 +1,92 @@
 # Handles PTZ Camera communications via VISCA protocol
 from visca_over_ip import Camera
+import json
 import logging
+import os
 import threading
 import time
-from typing import Callable, Dict, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
 # Global VISCA clients (one per camera)
 _visca_clients = {}
 _visca_lock = threading.Lock()
+
+# Per-camera set of preset slots that have been saved via this app. VISCA
+# doesn't expose an inquiry for "which slots have a stored position", so we
+# track it ourselves on every store_preset() call. Persisted to disk so the
+# set survives backend restarts (the actual positions live in the camera's
+# non-volatile memory, so the saved set should outlive any single session).
+_saved_presets: Dict[str, Set[int]] = {}
+_saved_presets_lock = threading.Lock()
+
+
+def _saved_presets_path() -> str:
+    """Resolve the on-disk file that mirrors _saved_presets."""
+    data_dir = os.environ.get('PAIO_DATA_DIR') or os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(data_dir, 'visca_saved_presets.json')
+
+
+def _load_saved_presets() -> None:
+    """Hydrate _saved_presets from disk. Called once at module init."""
+    global _saved_presets
+    path = _saved_presets_path()
+    try:
+        if not os.path.exists(path):
+            return
+        with open(path, 'r') as f:
+            raw = json.load(f) or {}
+        with _saved_presets_lock:
+            _saved_presets = {
+                str(cam_id): {int(p) for p in (slots or [])}
+                for cam_id, slots in raw.items()
+            }
+    except Exception as e:
+        logger.warning("VISCA: failed to load saved-presets state: %s", e)
+
+
+def _persist_saved_presets() -> None:
+    """Write _saved_presets back to disk. Caller must NOT hold the lock."""
+    path = _saved_presets_path()
+    try:
+        with _saved_presets_lock:
+            serialisable = {cam_id: sorted(slots) for cam_id, slots in _saved_presets.items()}
+        tmp = path + '.tmp'
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, 'w') as f:
+            json.dump(serialisable, f, indent=2)
+        os.replace(tmp, path)
+    except Exception as e:
+        logger.warning("VISCA: failed to persist saved-presets state: %s", e)
+
+
+def _mark_preset_saved(camera_id: str, preset_id: int) -> None:
+    with _saved_presets_lock:
+        _saved_presets.setdefault(camera_id, set()).add(int(preset_id))
+    _persist_saved_presets()
+
+
+def get_saved_presets(camera_id: str) -> List[int]:
+    """Return the sorted list of preset slot IDs known to be saved on this camera."""
+    with _saved_presets_lock:
+        slots = _saved_presets.get(camera_id, set())
+        return sorted(slots)
+
+
+def clear_saved_preset(camera_id: str, preset_id: int) -> None:
+    """Remove a preset slot from the saved set (e.g. when the user deletes it)."""
+    with _saved_presets_lock:
+        slots = _saved_presets.get(camera_id)
+        if slots and int(preset_id) in slots:
+            slots.discard(int(preset_id))
+        else:
+            return
+    _persist_saved_presets()
+
+
+# Hydrate on import so the first GET_PRESETS query returns persisted state.
+_load_saved_presets()
 
 # Reconnect support — mirrors the ATEM client pattern in atem_client.py
 _visca_registered: Dict[str, Tuple[str, int]] = {}   # { camera_id: (ip, port) }
@@ -423,21 +500,25 @@ def send_visca_tracking_command(camera_id, enabled):
 
 def store_preset(camera_id, preset_id):
     """
-    Store current PTZ position as a preset.
-    
+    Store current PTZ position as a preset. Also records the slot in the
+    backend's saved-presets set so GET_PRESETS can report it later — this
+    is the only way we know which slots hold positions, because VISCA has
+    no inquiry for it.
+
     Args:
         camera_id (str): Camera identifier
         preset_id (int): Preset number (typically 0-127)
     """
     global _visca_clients
-    
+
     if camera_id not in _visca_clients:
         print(f"  ⚠️  VISCA: Camera {camera_id} not connected. Store preset {preset_id} (simulated)")
         return False
-    
+
     try:
         client = _visca_clients[camera_id]
         client.save_preset(preset_id)
+        _mark_preset_saved(camera_id, preset_id)
         print(f"  💾 VISCA: Camera {camera_id} stored preset {preset_id}")
         return True
     except Exception as e:

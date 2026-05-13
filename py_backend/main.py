@@ -137,7 +137,7 @@ except ImportError as e:
     sys.exit(1)
 
 try:
-    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status, send_visca_focus_command, send_visca_tracking_command, set_visca_notify_fn
+    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status, send_visca_focus_command, send_visca_tracking_command, set_visca_notify_fn, get_saved_presets, clear_saved_preset
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status, get_atem_labels, set_atem_notify_fn
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
@@ -263,6 +263,26 @@ def dispatch_command(cmd_type, data):
         success = recall_preset(camera_id, preset_id)
         response["message"] = f"Preset {preset_id} recalled"
         response["success"] = success
+
+    elif cmd_type == 'GET_PRESETS':
+        # Return the per-camera set of slot IDs known to hold a position on
+        # the camera. Source of truth is store_preset() calls; VISCA itself
+        # exposes no inquiry for this, so the backend is the authority.
+        camera_id = data.get('camera_id', 'default')
+        slots = get_saved_presets(camera_id)
+        response["message"] = f"{len(slots)} preset(s) saved for {camera_id}"
+        response["preset_slots"] = slots
+
+    elif cmd_type == 'CLEAR_PRESET':
+        # Frontend tells the backend the user deleted a preset entry in the
+        # app — drop it from the saved set so GET_PRESETS stays accurate.
+        # We don't try to "erase" the position from the camera firmware
+        # because VISCA also has no such command on most models.
+        camera_id = data.get('camera_id', 'default')
+        preset_id = data.get('preset_id', 1)
+        clear_saved_preset(camera_id, preset_id)
+        response["message"] = f"Preset {preset_id} cleared from {camera_id} saved set"
+        response["success"] = True
 
     elif cmd_type == 'PTZ_FOCUS':
         camera_id = data.get('camera_id', 'default')

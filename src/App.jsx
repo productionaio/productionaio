@@ -105,6 +105,12 @@ function App() {
     React.useEffect(() => {
         ipcRenderer.invoke('preset-thumb-base-url').then(setThumbBaseUrl).catch(() => {});
     }, []);
+    // Backend-reported set of preset slots that have positions stored on each
+    // camera. The backend is authoritative because VISCA itself has no
+    // inquiry for preset state — we track every store_preset() call and
+    // persist it. Used to drive the HW-preset marker on slots that have a
+    // stored position but no app-side label or thumbnail.
+    const [savedPresetSlots, setSavedPresetSlots] = React.useState({}); // { [cameraId]: number[] }
     const animPlaybackTimers = React.useRef({});                       // { [cameraId]: number[] } active setTimeout IDs
     const animLoopActive = React.useRef({});                           // { [cameraId]: { slot } } when looping
     const manualUpdateCheck = React.useRef(false);                     // suppress IPC toasts during manual check
@@ -187,6 +193,11 @@ function App() {
         setAnimationPresets(churchData.animation_presets || {});
         setStillPresetThumbs(churchData.still_preset_thumbs || {});
         setPresetOrder(churchData.preset_order || {});
+        // Reset the in-memory saved-presets cache and re-seed from the
+        // backend. The backend persists its own copy across restarts but a
+        // fresh app session has nothing yet; we ask each camera explicitly.
+        setSavedPresetSlots({});
+        validCameras.forEach(c => { refreshSavedPresets(c.id); });
 
         // Demo mode
         if (churchData._demo) {
@@ -467,10 +478,31 @@ function App() {
         });
     };
 
+    // Ask the backend for the authoritative set of preset slots known to
+    // hold positions on this camera. The backend tracks every store_preset
+    // call and persists the set; this is the only reliable way to detect
+    // "HW preset exists but app has no metadata for it" since VISCA itself
+    // exposes no inquiry.
+    const refreshSavedPresets = React.useCallback(async (cameraId) => {
+        if (!cameraId) return;
+        try {
+            const resp = await handleCommand('GET_PRESETS', { camera_id: cameraId });
+            if (resp?.status === 'ok' && Array.isArray(resp.preset_slots)) {
+                setSavedPresetSlots(prev => ({ ...prev, [cameraId]: resp.preset_slots }));
+            }
+        } catch (_) {}
+    // handleCommand is stable enough — we deliberately don't re-create on every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     const handlePTZStorePreset = (cameraId, presetId) => {
         handleCommand('PTZ_STORE_PRESET', {
             camera_id: cameraId,
             preset_id: presetId
+        }).then(() => {
+            // Refresh the saved set so the HW marker / saved-count badges
+            // reflect the new slot without waiting for a full reconnect.
+            refreshSavedPresets(cameraId);
         });
     };
 
@@ -823,6 +855,18 @@ function App() {
             if (thumbPath) {
                 try { await ipcRenderer.invoke('preset-thumb-delete', { path: thumbPath }); } catch (_) {}
             }
+            // Free the hidden VISCA slots this animation reserved on the
+            // camera (startPresetId = 100+N for both modes, endPresetId =
+            // 110+N for guided only) so the backend's saved set doesn't
+            // accumulate orphan entries each time the user records over.
+            const startPresetId = existing?.startPresetId || (100 + slotId);
+            handleCommand('CLEAR_PRESET', { camera_id: cam, preset_id: startPresetId }).catch(() => {});
+            if (existing?.endPresetId) {
+                handleCommand('CLEAR_PRESET', { camera_id: cam, preset_id: existing.endPresetId }).catch(() => {});
+            }
+            // Don't refresh here — the saved-set changes don't affect any
+            // user-visible slot (100/110+N are out of range), so we can
+            // skip the round-trip.
             setAnimationPresets(prev => {
                 const camPresets = { ...(prev[cam] || {}) };
                 if (!camPresets[slotId]) return prev;
@@ -837,6 +881,14 @@ function App() {
             if (thumbPath) {
                 try { await ipcRenderer.invoke('preset-thumb-delete', { path: thumbPath }); } catch (_) {}
             }
+            // Tell the backend to drop this slot from its saved set so
+            // GET_PRESETS doesn't keep reporting it as a HW preset. VISCA
+            // itself has no "clear preset" command on most cameras — the
+            // position stays in firmware until something overwrites it —
+            // but for app-side bookkeeping this keeps state honest.
+            handleCommand('CLEAR_PRESET', { camera_id: cam, preset_id: slotId })
+                .then(() => refreshSavedPresets(cam))
+                .catch(() => {});
             // Compute both updates together so a single _patchProfile commit
             // captures the new labels + new thumbs without one clobbering the
             // other (top-level keys would otherwise race through SAVE_PROFILE).
@@ -2200,6 +2252,7 @@ function App() {
                                     onAnimSetLoopMode={handleAnimSetLoopMode}
                                     stillPresetThumbs={stillPresetThumbs}
                                     thumbBaseUrl={thumbBaseUrl}
+                                    savedPresetSlots={savedPresetSlots}
                                     presetOrder={presetOrder}
                                     onReorderPresets={connectedChurch && !connectedChurch._relay ? handleReorderPresets : null}
                                     onCaptureStillThumb={connectedChurch && !connectedChurch._relay ? handleCaptureStillThumb : null}
