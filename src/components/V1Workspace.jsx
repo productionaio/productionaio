@@ -1094,23 +1094,25 @@ function ModePicker({ value, onChange }) {
         { key: 'bounce', icon: 'bounce', label: 'Bounce' },
     ];
     const current = modes.find(m => m.key === value) || modes[0];
+    // Whole pill is one button — bordered/backgrounded so it reads as a
+    // tappable control rather than a label. Click cycles through the three
+    // modes; the change persists immediately via onAnimSetLoopMode upstream.
     return (
-        <span className="preset-tile-mode">
+        <button
+            type="button"
+            className={`preset-tile-mode mode-${current.key}`}
+            onClick={(e) => {
+                e.stopPropagation();
+                const i = modes.findIndex(m => m.key === value);
+                const next = modes[(i + 1) % modes.length];
+                onChange(next.key);
+            }}
+            title={`Playback: ${current.label} — click to change (Once → Loop → Bounce)`}
+            aria-label={`Playback mode: ${current.label}. Click to cycle.`}
+        >
             <PresetIcon name={current.icon} size={9} />
-            {/* Cycle on click for compactness on the tile foot. Full picker
-                lives in the recorder modal. */}
-            <button
-                type="button"
-                onClick={(e) => {
-                    e.stopPropagation();
-                    const i = modes.findIndex(m => m.key === value);
-                    const next = modes[(i + 1) % modes.length];
-                    onChange(next.key);
-                }}
-                style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', font: 'inherit', padding: 0 }}
-                title={`Mode: ${current.label} (click to cycle)`}
-            >{current.label}</button>
-        </span>
+            <span>{current.label}</span>
+        </button>
     );
 }
 
@@ -1254,7 +1256,10 @@ function AnimRecorderModal({
 
     const [name, setName] = React.useState(existing?.label || '');
     const [duration, setDuration] = React.useState(() => existing?.duration || 4000);
-    const [loopMode, setLoopMode] = React.useState(() => existing?.loopMode || 'none');
+    // Playback mode lives on the tile after save; the modal only carries
+    // through whatever the existing preset had so a re-record doesn't
+    // accidentally reset Loop/Bounce back to Once.
+    const loopMode = existing?.loopMode || 'none';
 
     // Guided substate.
     const [startCaptured, setStartCaptured] = React.useState(false);
@@ -1360,12 +1365,6 @@ function AnimRecorderModal({
         onClose();
     };
 
-    const modes = [
-        { id: 'none',   icon: 'once',   lbl: 'PLAY ONCE',  desc: 'Run to end, stop'    },
-        { id: 'loop',   icon: 'loop',   lbl: 'LOOP',       desc: 'Restart from start'  },
-        { id: 'bounce', icon: 'bounce', lbl: 'BOUNCE',     desc: 'Ping-pong back'      },
-    ];
-
     return (
         <div className="rec-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) handleCancel(); }}>
             <div className="rec-modal" onMouseDown={(e) => e.stopPropagation()}>
@@ -1447,22 +1446,11 @@ function AnimRecorderModal({
                         </div>
                     )}
 
-                    <div>
-                        <div className="rec-modes-label">PLAYBACK MODE</div>
-                        <div className="rec-modes">
-                            {modes.map((m) => (
-                                <div
-                                    key={m.id}
-                                    className={`rec-mode-card${loopMode === m.id ? ' on' : ''}`}
-                                    onClick={() => setLoopMode(m.id)}
-                                >
-                                    <PresetIcon name={m.icon} size={14} />
-                                    <span className="lbl">{m.lbl}</span>
-                                    <span className="desc">{m.desc}</span>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
+                    {/* Playback mode (Once / Loop / Bounce) lives on the saved
+                        preset tile, not here — the cycle pill in the tile's
+                        foot updates the stored mode immediately. The modal
+                        keeps the prior mode in state so re-recording an
+                        existing slot doesn't silently reset it. */}
 
                     <div className="rec-meta">
                         <div className="rec-meta-row">
