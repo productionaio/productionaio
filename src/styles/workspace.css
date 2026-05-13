@@ -333,28 +333,28 @@
  * Tokens are defined inline at the top of this file.
  * ───────────────────────────────────────────────────────────────────── */
 .preset-area {
-    /* Rigid at natural content height so all 6 tiles are always visible.
-     * The stage above is the flexible sibling — it grows when the card has
-     * spare height and shrinks (with .ptz-controls scrolling internally)
-     * when the card is short.
+    /* Rigid at natural content height so the visible page of 4 tiles is
+     * always shown in full. The stage above is the flexible sibling — it
+     * grows when the card has spare height and shrinks (with .ptz-controls
+     * scrolling internally) when the card is short.
      *
      * Natural content height breakdown (must stay ≤ min-height for the
      * floor to be load-bearing):
      *   10  padding-top
-     *   20  .preset-head
+     *   22  .preset-head  (with inline pager controls)
      *    8  flex gap
-     *  402  grid  (3 rows × 130px max-height + 2 × 6px row gap)
+     *  266  grid  (2 rows × 130px max-height + 6px row gap)
      *   12  padding-bottom
      *  ───
-     *  452  total
+     *  318  total
      *
-     * 460 leaves a small breathing-room sliver. flex:0 0 auto keeps the
-     * area rigid — the stage gives up space, not the presets. The save
-     * bar is intentionally gone; recording is initiated per-slot (click,
-     * long-press, or right-click on an empty tile) so the user always
-     * knows which slot is being targeted. */
+     * 320 leaves a small breathing-room sliver. Paging the rest of the
+     * slots into separate pages instead of stacking them means this floor
+     * stays constant no matter how many total presets exist. The save bar
+     * is gone; recording is initiated per-slot (click, long-press, or
+     * right-click on an empty tile). */
     flex: 0 0 auto;
-    min-height: 460px;
+    min-height: 320px;
     padding: 10px 12px 12px;
     display: flex; flex-direction: column; gap: 8px;
 }
@@ -368,13 +368,50 @@
     color: var(--fg-dim); letter-spacing: 0.08em;
 }
 
-/* 2-column thumb grid (6 tiles → 3 rows). Wider columns give tiles a
- * closer-to-square aspect at the production card width and let the
- * thumbnail read at glance distance. Centred in any horizontal gutter
- * the wider card leaves behind. */
+/* Pager — sits at the right end of .preset-head. Prev/next chevron buttons
+ * with dot indicators between them; the whole pager only renders when
+ * pageCount > 1, so a single page of presets shows just the label + count. */
+.preset-pager {
+    margin-left: auto;
+    display: inline-flex; align-items: center;
+    gap: 6px;
+}
+.preset-pager-btn {
+    width: 20px; height: 20px;
+    background: var(--card-2);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    color: var(--fg-muted);
+    cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 0;
+}
+.preset-pager-btn:hover:not(:disabled) { background: var(--card-3); color: var(--fg); }
+.preset-pager-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.preset-pager-dots {
+    display: inline-flex; align-items: center; gap: 4px;
+}
+.preset-pager-dot {
+    width: 6px; height: 6px; padding: 0;
+    background: var(--line-strong);
+    border: none; border-radius: 50%;
+    cursor: pointer;
+    transition: background 0.12s ease, transform 0.12s ease;
+}
+.preset-pager-dot:hover { background: var(--fg-muted); }
+.preset-pager-dot.active {
+    background: var(--active);
+    transform: scale(1.15);
+}
+
+/* 2×2 paged thumb grid — exactly 4 tiles per page. Wider columns give
+ * tiles a closer-to-square aspect at the production card width and let
+ * the thumbnail read at glance distance. Centred in any horizontal gutter
+ * the wider card leaves behind. Page navigation lives in .preset-head. */
 .preset-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 200px));
+    grid-auto-rows: max-content;
     justify-content: center;
     gap: 6px;
 }

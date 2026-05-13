@@ -389,7 +389,11 @@ function V1PTZCard({
         onSendCommand('PTZ_TRACKING', { camera_id: cam.id, enabled: next });
     };
 
-    const presetSlots = Array.from({ length: 6 }, (_, i) => i + 1);
+    // 8 total slots fills exactly 2 pages of 4 at the new paged layout.
+    // The visible grid only shows one page at a time so tiles stay large and
+    // the preset-area's vertical footprint stays compact; the user pages
+    // through with the inline arrow/dot controls inside PtzPresetGrid.
+    const presetSlots = Array.from({ length: 8 }, (_, i) => i + 1);
     const camAnimPresets = (cam && animationPresets[cam.id]) || {};
     const recState = (cam && animRecording[cam.id]) || null;
     const playState = (cam && animPlaying[cam.id]) || null;
@@ -653,6 +657,17 @@ function PtzPresetGrid({
         for (const n of presetSlots) if (!seen.has(n)) out.push(n);
         return out;
     }, [order, presetSlots]);
+
+    // Paged layout: 4 tiles per page (2×2). The visible page is session-only
+    // local state — when the slot count changes (or the visualOrder shrinks),
+    // we clamp so we never render an out-of-range page.
+    const PAGE_SIZE = 4;
+    const pageCount = Math.max(1, Math.ceil(visualOrder.length / PAGE_SIZE));
+    const [page, setPage] = React.useState(0);
+    React.useEffect(() => {
+        if (page > pageCount - 1) setPage(pageCount - 1);
+    }, [page, pageCount]);
+    const visiblePageSlots = visualOrder.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
     // Drag-and-drop state — tracks which slot is being dragged so we can
     // show drop indicators and commit the reorder on drop.
     const [dragSlot, setDragSlot] = React.useState(null);
@@ -720,6 +735,42 @@ function PtzPresetGrid({
             <div className="preset-head">
                 <span className="v1-label">Presets</span>
                 <span className="pcount">{savedCount}/{presetSlots.length}</span>
+                {pageCount > 1 && (
+                    <div className="preset-pager" role="group" aria-label="Preset page">
+                        <button
+                            type="button"
+                            className="preset-pager-btn"
+                            onClick={() => setPage(p => Math.max(0, p - 1))}
+                            disabled={page === 0}
+                            title="Previous page"
+                            aria-label="Previous preset page"
+                        >
+                            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M6.5 2 L 3.5 5 L 6.5 8"/></svg>
+                        </button>
+                        <div className="preset-pager-dots" aria-hidden="true">
+                            {Array.from({ length: pageCount }, (_, i) => (
+                                <button
+                                    key={i}
+                                    type="button"
+                                    className={`preset-pager-dot${i === page ? ' active' : ''}`}
+                                    onClick={() => setPage(i)}
+                                    title={`Page ${i + 1}`}
+                                    aria-label={`Page ${i + 1}`}
+                                />
+                            ))}
+                        </div>
+                        <button
+                            type="button"
+                            className="preset-pager-btn"
+                            onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))}
+                            disabled={page === pageCount - 1}
+                            title="Next page"
+                            aria-label="Next preset page"
+                        >
+                            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 2 L 6.5 5 L 3.5 8"/></svg>
+                        </button>
+                    </div>
+                )}
             </div>
 
             {/* No global STILL/ANIM buttons — recording is initiated per-slot:
@@ -729,7 +780,7 @@ function PtzPresetGrid({
                 so it's always clear which slot will hold the result. */}
 
             <div className="preset-grid">
-                {visualOrder.map((n) => {
+                {visiblePageSlots.map((n) => {
                     const kind = slotKind(n);
                     const anim = animPresets[n];
                     const stillLabel = presetLabels[n];
