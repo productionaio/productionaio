@@ -32,6 +32,7 @@ GO2RTC_BASE = f"http://{GO2RTC_HOST}:{GO2RTC_PORT}"
 _proc: Optional[subprocess.Popen] = None
 _lock = threading.Lock()
 _registered: Dict[str, str] = {}  # name -> rtsp_url
+_active_config_path: Optional[str] = None  # path of yaml passed to go2rtc, if any
 
 
 def _binary_name() -> str:
@@ -96,10 +97,19 @@ def _is_running() -> bool:
         return False
 
 
-def _start_process() -> bool:
-    """Start the go2rtc subprocess if not already running. Returns success."""
-    global _proc
+def _start_process(config_path: Optional[str] = None) -> bool:
+    """Start the go2rtc subprocess if not already running. Returns success.
 
+    When `config_path` is provided, go2rtc is launched with `-config <path>`.
+    This is the only path that supports declaring `exec:` / `ffmpeg:` sources
+    — those are rejected by the REST API for security reasons in go2rtc 1.9+.
+    """
+    global _proc, _active_config_path
+
+    # "Ensure running" semantics — if an instance is already up, it's reused
+    # regardless of what config the caller asked for. Callers that need a
+    # specific config (e.g. demo mode loading exec: sources) must go through
+    # restart_with_config() so the swap is explicit.
     if _proc is not None and _proc.poll() is None:
         return True
 
@@ -117,18 +127,23 @@ def _start_process() -> bool:
     except OSError:
         pass
 
+    cmd = [binary]
+    if config_path:
+        cmd += ['-config', config_path]
+
     try:
         # go2rtc v1.9.x serves the REST API on :1984 by default with no
         # arguments — earlier flag spellings (-listen, -api) are rejected and
         # cause the process to exit immediately. Pipe stderr so we can
         # surface any startup error if the API never comes online.
         _proc = subprocess.Popen(
-            [binary],
+            cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL,
             close_fds=True,
         )
+        _active_config_path = config_path
     except (OSError, FileNotFoundError) as e:
         print(f"  ❌ go2rtc: failed to spawn ({e})", flush=True)
         return False
@@ -243,21 +258,49 @@ def ensure_hls_url(stream_name: str, rtsp_url: str,
     return f"{GO2RTC_BASE}/api/stream.m3u8?src={encoded}"
 
 
+def _terminate_proc() -> None:
+    """Tear down the current go2rtc subprocess. Caller MUST hold `_lock`."""
+    global _proc, _active_config_path
+    if _proc is None:
+        return
+    try:
+        _proc.terminate()
+        try:
+            _proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            _proc.kill()
+            _proc.wait(timeout=1)
+    except Exception:
+        pass
+    _proc = None
+    _active_config_path = None
+    _registered.clear()
+
+
+def restart_with_config(config_path: Optional[str]) -> bool:
+    """Restart go2rtc with the given config file (or none).
+
+    Used by demo mode: `exec:` / `ffmpeg:` sources can only be loaded from a
+    yaml config, so we kill the current go2rtc (which clears all PUT-registered
+    streams) and start a fresh one with our config. Subsequent calls to
+    `ensure_hls_url` then re-register real-camera sources via PUT on top of the
+    new instance.
+    """
+    with _lock:
+        if _active_config_path == config_path and _proc is not None and _proc.poll() is None:
+            return True
+        _terminate_proc()
+        # Brief pause to free the bind sockets — go2rtc keeps :1984 and :8554
+        # held for a few ms after terminate; without this the relaunch hits
+        # "address already in use" and the API never comes back online.
+        time.sleep(0.3)
+        return _start_process(config_path=config_path)
+
+
 def stop_go2rtc() -> None:
     """Terminate the go2rtc subprocess. Safe to call when not started."""
-    global _proc
     with _lock:
         if _proc is None:
             return
-        try:
-            _proc.terminate()
-            try:
-                _proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                _proc.kill()
-                _proc.wait(timeout=1)
-        except Exception:
-            pass
-        _proc = None
-        _registered.clear()
+        _terminate_proc()
         print("  🛑 go2rtc stopped", flush=True)
