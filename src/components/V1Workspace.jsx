@@ -331,7 +331,8 @@ function V1PTZCard({
     onAnimStartRecording, onAnimStopRecording, onAnimCancelRecording,
     onAnimPlay, onAnimStopPlayback, onAnimSetLoopMode,
     onAnimRename,
-    stillPresetThumbs, onCaptureStillThumb,
+    stillPresetThumbs, thumbBaseUrl, onCaptureStillThumb,
+    presetOrder, onReorderPresets,
     onSaveAnimPreset, onDeletePreset,
 }) {
     const [afMode, setAfMode] = React.useState('auto'); // 'auto' | 'one_push' | 'manual'
@@ -564,6 +565,9 @@ function V1PTZCard({
                 recState={recState}
                 playState={playState}
                 stillThumbs={(cam && stillPresetThumbs?.[cam.id]) || {}}
+                thumbBaseUrl={thumbBaseUrl}
+                order={(cam && presetOrder?.[cam.id]) || null}
+                onReorder={onReorderPresets}
                 renaming={renaming}
                 setRenaming={setRenaming}
                 ctxMenu={ctxMenu}
@@ -577,6 +581,7 @@ function V1PTZCard({
                 onAnimRename={onAnimRename}
                 onAnimPlay={onAnimPlay}
                 onAnimStopPlayback={onAnimStopPlayback}
+                onAnimStartRecording={onAnimStartRecording}
                 onAnimStopRecording={onAnimStopRecording}
                 onDeletePreset={onDeletePreset}
                 onOpenRecorder={(slot) => cam && setRecorderTarget({ slot, cameraId: cam.id })}
@@ -604,10 +609,11 @@ function V1PTZCard({
 // ────────────────────────────────────────────────────────────────────────────
 function PtzPresetGrid({
     cam, presetSlots, presetLabels, lastRecalled, animPresets, recState, playState,
-    stillThumbs, renaming, setRenaming, ctxMenu, setCtxMenu,
+    stillThumbs, thumbBaseUrl, order, onReorder,
+    renaming, setRenaming, ctxMenu, setCtxMenu,
     onPTZRecallPreset, onPTZStorePreset, onCaptureStillThumb,
     onPresetLabelsChange, onRenamePreset, onAnimSetLoopMode, onAnimRename,
-    onAnimPlay, onAnimStopPlayback, onAnimStopRecording, onDeletePreset,
+    onAnimPlay, onAnimStopPlayback, onAnimStartRecording, onAnimStopRecording, onDeletePreset,
     onOpenRecorder,
 }) {
     // Slot type: anim takes precedence over still since recording it is the
@@ -620,6 +626,49 @@ function PtzPresetGrid({
     const firstEmpty = presetSlots.find(n => slotKind(n) === 'empty') ?? null;
     const savedCount = presetSlots.filter(n => slotKind(n) !== 'empty').length;
     const canSaveAnother = firstEmpty != null && cam && !recState;
+    // Visual order: persisted array (drag-reordered) falls back to numeric.
+    // Any saved order is reconciled against the canonical slot list so newly
+    // added slots show up at the end and removed slots drop out cleanly.
+    const visualOrder = React.useMemo(() => {
+        if (!Array.isArray(order) || !order.length) return presetSlots;
+        const seen = new Set();
+        const out = [];
+        for (const n of order) {
+            if (presetSlots.includes(n) && !seen.has(n)) { out.push(n); seen.add(n); }
+        }
+        for (const n of presetSlots) if (!seen.has(n)) out.push(n);
+        return out;
+    }, [order, presetSlots]);
+    // Drag-and-drop state — tracks which slot is being dragged so we can
+    // show drop indicators and commit the reorder on drop.
+    const [dragSlot, setDragSlot] = React.useState(null);
+    const [dropTarget, setDropTarget] = React.useState(null);
+    // Long-press timers per slot (empty tiles only). Cleared on pointer-up or
+    // leave; if the timer fires we record which slot triggered so the
+    // companion click handler can swallow the upcoming click.
+    const longPressTimers = React.useRef({});
+    const longPressFiredRef = React.useRef(null);
+    React.useEffect(() => () => {
+        Object.values(longPressTimers.current).forEach(clearTimeout);
+        longPressTimers.current = {};
+    }, []);
+    // Hover state for the live thumbnail refresh affordance.
+    const [hoverSlot, setHoverSlot] = React.useState(null);
+    const [hoverFrame, setHoverFrame] = React.useState(null);
+    React.useEffect(() => {
+        if (!hoverSlot || !cam) { setHoverFrame(null); return; }
+        // Sample the current stream at 2 Hz while hovering so the user sees
+        // a live preview of what the camera is looking at right now.
+        let cancelled = false;
+        const tick = () => {
+            if (cancelled) return;
+            const f = captureVideoFrame(cam.id, { width: 240, height: 135, quality: 0.6 });
+            if (f) setHoverFrame(f);
+        };
+        tick();
+        const id = setInterval(tick, 500);
+        return () => { cancelled = true; clearInterval(id); setHoverFrame(null); };
+    }, [hoverSlot, cam?.id]);
 
     const handleSaveStill = (targetSlot) => {
         if (!cam) return;
@@ -689,7 +738,7 @@ function PtzPresetGrid({
             </div>
 
             <div className="preset-grid">
-                {presetSlots.map((n) => {
+                {visualOrder.map((n) => {
                     const kind = slotKind(n);
                     const anim = animPresets[n];
                     const stillLabel = presetLabels[n];
@@ -697,33 +746,98 @@ function PtzPresetGrid({
                     const isPlay = playState && playState.slot === n;
                     const isSelected = kind === 'still' && lastRecalled === n && !isPlay;
                     const stillThumb = stillThumbs[n] || null;
+                    const stillThumbUrl = _resolveStillThumb(stillThumb, thumbBaseUrl);
                     const animThumb = anim?.thumb || null;
                     const isRenaming = renaming?.slot === n && renaming?.type === kind;
                     const name = (kind === 'anim'
                         ? (anim?.label || `P${n}`)
                         : (kind === 'still' ? (stillLabel || `P${n}`) : 'Empty'));
+                    const isHovering = hoverSlot === n && kind === 'still' && !isRec && !isPlay;
+                    const isDropTarget = dropTarget === n && dragSlot != null && dragSlot !== n;
+                    // A "still" entry with a label like "P3" and no thumbnail
+                    // is treated as a hardware-stored preset — same visual as
+                    // the spec's HW-preset state (camera icon + slot number)
+                    // rather than the diagonal "NO PREVIEW" stripes.
+                    const isHwLike = kind === 'still' && !stillThumbUrl;
 
                     let className = 'preset-tile';
                     if (kind === 'empty' && !isRec) className += ' empty';
                     if (isRec) className += ' recording';
                     else if (isPlay) className += ' playing';
                     else if (isSelected) className += ' selected';
+                    if (isDropTarget) className += ' drop-target';
+                    if (dragSlot === n) className += ' dragging';
+
+                    const draggable = kind !== 'empty' && !isRec && !!onReorder;
 
                     return (
                         <div
                             key={n}
                             className={className}
-                            onClick={() => !isRenaming && handleTileClick(n, kind)}
+                            draggable={draggable}
+                            onDragStart={(e) => {
+                                if (!draggable) return;
+                                e.dataTransfer.effectAllowed = 'move';
+                                try { e.dataTransfer.setData('text/plain', String(n)); } catch (_) {}
+                                setDragSlot(n);
+                            }}
+                            onDragOver={(e) => {
+                                if (dragSlot == null || dragSlot === n) return;
+                                e.preventDefault();
+                                e.dataTransfer.dropEffect = 'move';
+                                if (dropTarget !== n) setDropTarget(n);
+                            }}
+                            onDragLeave={() => { if (dropTarget === n) setDropTarget(null); }}
+                            onDrop={(e) => {
+                                e.preventDefault();
+                                if (dragSlot == null || dragSlot === n) { setDragSlot(null); setDropTarget(null); return; }
+                                if (onReorder && cam) {
+                                    const next = visualOrder.slice();
+                                    const fromIdx = next.indexOf(dragSlot);
+                                    const toIdx = next.indexOf(n);
+                                    if (fromIdx >= 0 && toIdx >= 0) {
+                                        next.splice(fromIdx, 1);
+                                        next.splice(toIdx, 0, dragSlot);
+                                        onReorder(cam.id, next);
+                                    }
+                                }
+                                setDragSlot(null);
+                                setDropTarget(null);
+                            }}
+                            onDragEnd={() => { setDragSlot(null); setDropTarget(null); }}
+                            onPointerDown={(e) => {
+                                // Long-press on an empty tile starts MANUAL recording immediately,
+                                // bypassing the modal — matches the spec's "long-press empty"
+                                // shortcut for users who already know what they want.
+                                if (kind !== 'empty' || !cam || !onAnimStartRecording) return;
+                                if (e.button !== 0) return;
+                                const slotN = n;
+                                const timer = setTimeout(() => {
+                                    onAnimStartRecording(slotN, cam.id);
+                                    // Suppress the click that would otherwise fire on pointerup.
+                                    longPressFiredRef.current = slotN;
+                                }, 600);
+                                longPressTimers.current[slotN] = timer;
+                            }}
+                            onPointerUp={() => { const t = longPressTimers.current[n]; if (t) { clearTimeout(t); delete longPressTimers.current[n]; } }}
+                            onPointerLeave={() => { const t = longPressTimers.current[n]; if (t) { clearTimeout(t); delete longPressTimers.current[n]; } }}
+                            onMouseEnter={() => kind === 'still' && setHoverSlot(n)}
+                            onMouseLeave={() => setHoverSlot(prev => (prev === n ? null : prev))}
+                            onClick={() => {
+                                if (isRenaming) return;
+                                if (longPressFiredRef.current === n) { longPressFiredRef.current = null; return; }
+                                handleTileClick(n, kind);
+                            }}
                             onContextMenu={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
                                 setCtxMenu({ slot: n, x: e.clientX, y: e.clientY, kind });
                             }}
                             title={kind === 'empty'
-                                ? 'Click → save still · right-click → record animation'
+                                ? 'Click → save still · long-press → record animation · right-click → menu'
                                 : (kind === 'anim'
-                                    ? `${name} · ${(anim.duration/1000).toFixed(1)}s — click play · right-click for options`
-                                    : `${name} — click recall · right-click for options`)}
+                                    ? `${name} · ${(anim.duration/1000).toFixed(1)}s — click play · drag to reorder · right-click for options`
+                                    : `${name} — click recall · drag to reorder · right-click for options`)}
                         >
                             {isRec && <div className="preset-tile-rec-dot" />}
                             <div className="preset-tile-head">
@@ -736,14 +850,19 @@ function PtzPresetGrid({
                                 <div className="preset-tile-add"><PresetIcon name="plus" size={14} /></div>
                             ) : (
                                 <div className="preset-tile-thumb">
-                                    {kind === 'anim' && animThumb?.frames?.length ? (
-                                        <AnimThumb frames={animThumb.frames} fps={animThumb.fps || 8} playing={true} />
-                                    ) : kind === 'still' && stillThumb ? (
-                                        <img src={stillThumb} alt={`Preset ${n}`} />
+                                    {kind === 'anim' && animThumb ? (
+                                        <AnimThumbResolved thumb={animThumb} baseUrl={thumbBaseUrl} />
+                                    ) : kind === 'still' && stillThumbUrl ? (
+                                        <img src={stillThumbUrl} alt={`Preset ${n}`} />
+                                    ) : isHwLike ? (
+                                        <HwPresetMarker slot={n} />
                                     ) : (
                                         <div className="nosig">NO PREVIEW</div>
                                     )}
                                     {kind === 'anim' && <span className="gif-badge">GIF</span>}
+                                    {isHovering && hoverFrame && (
+                                        <img className="preset-tile-hover" src={hoverFrame} alt="" />
+                                    )}
                                 </div>
                             )}
 
@@ -934,6 +1053,57 @@ function AnimThumb({ frames, fps, playing }) {
     return <img src={src} alt="" />;
 }
 
+// Resolves an animation thumb (either a legacy { frames: [dataURL...] } or
+// a new { path } reference) into the frame list the cycling component needs.
+// For path-based thumbs we ask main.js for the manifest once, then build
+// file:// URLs the renderer can plug straight into <img>.
+function AnimThumbResolved({ thumb, baseUrl }) {
+    const [frames, setFrames] = React.useState(thumb?.frames || []);
+    const [fps, setFps] = React.useState(thumb?.fps || 8);
+    React.useEffect(() => {
+        if (thumb?.frames?.length) { setFrames(thumb.frames); setFps(thumb.fps || 8); return; }
+        if (!thumb?.path || !baseUrl) { setFrames([]); return; }
+        let cancelled = false;
+        ipcRenderer.invoke('preset-thumb-load-anim', { path: thumb.path }).then((resp) => {
+            if (cancelled || !resp || resp.status !== 'ok') return;
+            const urls = (resp.frames || []).map(name => `${baseUrl}${thumb.path}/${name}`);
+            setFrames(urls);
+            setFps(resp.fps || 8);
+        }).catch(() => {});
+        return () => { cancelled = true; };
+    }, [thumb, baseUrl]);
+    if (!frames.length) return <div className="nosig">NO PREVIEW</div>;
+    return <AnimThumb frames={frames} fps={fps} playing={true} />;
+}
+
+// Hardware-preset marker — used when a still preset has a slot label but no
+// captured thumbnail (the actual position lives in the camera's firmware
+// and we have no way to render it). Spec wants a camera glyph + slot number
+// instead of the diagonal "NO PREVIEW" stripes.
+function HwPresetMarker({ slot }) {
+    return (
+        <div className="preset-tile-hw">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 7 H 7 L 8.5 5 H 15.5 L 17 7 H 21 V 19 H 3 Z" />
+                <circle cx="12" cy="13" r="3.6" />
+                <circle cx="18" cy="9.5" r="0.6" fill="currentColor" />
+            </svg>
+            <span className="preset-tile-hw-n">P{slot}</span>
+        </div>
+    );
+}
+
+// Pulls the best available still-thumb URL out of whatever's stored in the
+// profile: a legacy data-URL string, or an object with either a disk path
+// (preferred — we build a file:// URL) or an inline data-URL fallback.
+function _resolveStillThumb(thumb, baseUrl) {
+    if (!thumb) return null;
+    if (typeof thumb === 'string') return thumb;
+    if (thumb.path && baseUrl) return baseUrl + thumb.path;
+    if (thumb.dataUrl) return thumb.dataUrl;
+    return null;
+}
+
 function PresetContextMenu({ menu, onClose, onRecall, onOverwrite, onRecapture, onRename, onDelete, onRecordAnim }) {
     // Clamp menu inside the viewport so it never spawns off-screen.
     const style = {
@@ -1055,8 +1225,13 @@ function AnimRecorderModal({
             if (!startCaptured || !endCaptured) return;
             // Guided animations are 2-keyframe recall-based: settle on start,
             // then recall end. The camera moves at its natural pan/tilt speed
-            // — actual smooth interpolation requires absolute-position VISCA
-            // support which isn't in scope for v1.3.1.
+            // — true ease-in-out interpolation needs absolute-position VISCA
+            // which most cameras here don't expose. Instead we delay the end
+            // recall by ~10% of the chosen duration (capped at 600 ms) so the
+            // camera visibly pauses at the start before traveling, giving a
+            // perceptible "deliberate move over `duration`" feel rather than
+            // snapping immediately.
+            const endDelay = Math.min(600, Math.max(80, Math.floor(duration * 0.1)));
             const guidedThumb = captureVideoFrame(cameraId, { width: 160, height: 90, quality: 0.7 });
             const preset = {
                 label: name.trim() || null,
@@ -1065,7 +1240,7 @@ function AnimRecorderModal({
                 startPresetId,
                 endPresetId,
                 recordingMode: 'guided',
-                keyframes: [{ t: 50, cmd: { recall_preset: endPresetId } }],
+                keyframes: [{ t: endDelay, cmd: { recall_preset: endPresetId } }],
                 thumb: guidedThumb
                     ? { kind: 'still-fallback', frames: [guidedThumb], fps: 1 }
                     : null,

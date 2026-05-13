@@ -90,9 +90,21 @@ function App() {
     const [animationPresets, setAnimationPresets] = React.useState({}); // { [cameraId]: { [slot]: { label, duration, keyframes, thumb? } } }
     const [animRecording, setAnimRecording] = React.useState({});      // { [cameraId]: { slot, startTime, keyframes, startPresetId } }
     const [animPlaying, setAnimPlaying] = React.useState({});          // { [cameraId]: { slot, startTime, duration } }
-    // Still-preset thumbnails keyed per camera. Stored alongside the rest of
-    // the profile so they survive reconnect.
-    const [stillPresetThumbs, setStillPresetThumbs] = React.useState({}); // { [cameraId]: { [slot]: dataUrl } }
+    // Still-preset thumbnails keyed per camera. Each value is either a
+    // legacy data-URL string (older profiles, accepted for read-back) or an
+    // object { path, captured } where path is relative to the userData
+    // thumb root (preferred — much smaller in profile JSON).
+    const [stillPresetThumbs, setStillPresetThumbs] = React.useState({}); // { [cameraId]: { [slot]: dataUrl|{path,...} } }
+    // Display order per camera. Slot IDs stay sticky (P3 is always VISCA
+    // preset 3 on the camera) but the visual position in the grid can be
+    // rearranged via drag-and-drop. Missing slots fall back to numeric order.
+    const [presetOrder, setPresetOrder] = React.useState({}); // { [cameraId]: [slotId, ...] }
+    // file:// base URL for resolving on-disk thumb paths; loaded once from
+    // main.js when the app starts so the renderer can build <img src=...>.
+    const [thumbBaseUrl, setThumbBaseUrl] = React.useState('');
+    React.useEffect(() => {
+        ipcRenderer.invoke('preset-thumb-base-url').then(setThumbBaseUrl).catch(() => {});
+    }, []);
     const animPlaybackTimers = React.useRef({});                       // { [cameraId]: number[] } active setTimeout IDs
     const animLoopActive = React.useRef({});                           // { [cameraId]: { slot } } when looping
     const manualUpdateCheck = React.useRef(false);                     // suppress IPC toasts during manual check
@@ -174,6 +186,7 @@ function App() {
         setSceneNames(churchData.scene_names || {});
         setAnimationPresets(churchData.animation_presets || {});
         setStillPresetThumbs(churchData.still_preset_thumbs || {});
+        setPresetOrder(churchData.preset_order || {});
 
         // Demo mode
         if (churchData._demo) {
@@ -622,9 +635,14 @@ function App() {
         // Guided's reverse pass is a single keyframe recalling the START preset.
         // _buildBounceKeyframes expects move-style keyframes and short-circuits
         // on single-frame inputs, so we build the guided bounce frame here.
+        // Match the forward pass's "pause then move" delay so bounce feels
+        // symmetric with the original recording.
         const isGuided = preset.recordingMode === 'guided';
+        const guidedReverseDelay = isGuided
+            ? Math.min(600, Math.max(80, Math.floor(durationSnapshot * 0.1)))
+            : 0;
         const guidedReversePass = isGuided
-            ? [{ t: 50, cmd: { recall_preset: startPresetId } }]
+            ? [{ t: guidedReverseDelay, cmd: { recall_preset: startPresetId } }]
             : null;
 
         const onForwardDone = () => {
@@ -745,75 +763,96 @@ function App() {
         });
     };
 
+    // Persist a partial profile patch in one shot. setState on multiple
+    // top-level keys was racing in the handlers below — committing both
+    // animation_presets and still_preset_thumbs from the same callback only
+    // saved whichever fired second, dropping the other.
+    const _patchProfile = (patch) => {
+        if (!connectedChurch) return;
+        const profile = { ...connectedChurch, ...patch };
+        setConnectedChurch(profile);
+        handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
+    };
+
     // Unified save handler invoked by the AnimRecorderModal. With
     // { mergeExisting: true } it patches a freshly-recorded preset (manual
     // mode) — otherwise it replaces the slot wholesale (guided mode).
-    const handleSaveAnimPreset = (cameraId, slotId, preset, opts) => {
+    // Frames are written to disk via main.js's preset-thumb-save IPC and
+    // the resulting relative path replaces the inline frames array.
+    const handleSaveAnimPreset = async (cameraId, slotId, preset, opts) => {
         const cam = cameraId || selectedCamera;
         if (!cam) return;
         const merge = !!(opts && opts.mergeExisting);
+        let presetToWrite = preset;
+        // If frames came in attached to the thumb, persist them as files and
+        // swap them out for a path reference before storing in the profile.
+        if (preset?.thumb?.frames?.length) {
+            try {
+                const resp = await ipcRenderer.invoke('preset-thumb-save', {
+                    profileName: connectedChurch?.name,
+                    cameraId: cam,
+                    slot: slotId,
+                    kind: 'anim-frames',
+                    frames: preset.thumb.frames,
+                    fps: preset.thumb.fps || 8,
+                });
+                if (resp?.status === 'ok' && resp.path) {
+                    presetToWrite = { ...preset, thumb: { kind: 'gif-frames', path: resp.path, fps: preset.thumb.fps || 8, captured: resp.mtime } };
+                }
+            } catch (_) {}
+        }
         setAnimationPresets(prev => {
             const camPresets = prev[cam] || {};
             const base = merge ? (camPresets[slotId] || {}) : {};
-            const next = { ...base, ...preset };
-            // Strip null/undefined fields the caller used to "clear" a value.
-            Object.keys(preset).forEach((k) => {
-                if (preset[k] === undefined) delete next[k];
+            const next = { ...base, ...presetToWrite };
+            Object.keys(presetToWrite).forEach((k) => {
+                if (presetToWrite[k] === undefined) delete next[k];
             });
             const updated = { ...prev, [cam]: { ...camPresets, [slotId]: next } };
-            if (connectedChurch) {
-                const profile = { ...connectedChurch, animation_presets: updated };
-                setConnectedChurch(profile);
-                handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
-            }
+            _patchProfile({ animation_presets: updated });
             return updated;
         });
     };
 
-    const handleDeletePreset = (cameraId, slotId, kind) => {
+    const handleDeletePreset = async (cameraId, slotId, kind) => {
         const cam = cameraId || selectedCamera;
         if (!cam) return;
         if (kind === 'anim') {
+            const existing = (animationPresets[cam] || {})[slotId];
+            const thumbPath = existing?.thumb?.path;
+            if (thumbPath) {
+                try { await ipcRenderer.invoke('preset-thumb-delete', { path: thumbPath }); } catch (_) {}
+            }
             setAnimationPresets(prev => {
                 const camPresets = { ...(prev[cam] || {}) };
                 if (!camPresets[slotId]) return prev;
                 delete camPresets[slotId];
                 const updated = { ...prev, [cam]: camPresets };
-                if (connectedChurch) {
-                    const profile = { ...connectedChurch, animation_presets: updated };
-                    setConnectedChurch(profile);
-                    handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
-                }
+                _patchProfile({ animation_presets: updated });
                 return updated;
             });
         } else if (kind === 'still') {
-            setPresetLabels(prev => {
-                const updated = { ...prev };
-                delete updated[slotId];
-                if (connectedChurch) {
-                    const profile = { ...connectedChurch, preset_labels: updated };
-                    setConnectedChurch(profile);
-                    handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
-                }
-                return updated;
-            });
-            setStillPresetThumbs(prev => {
-                const camThumbs = { ...(prev[cam] || {}) };
-                if (!camThumbs[slotId]) return prev;
-                delete camThumbs[slotId];
-                const updated = { ...prev, [cam]: camThumbs };
-                if (connectedChurch) {
-                    const profile = { ...connectedChurch, still_preset_thumbs: updated };
-                    setConnectedChurch(profile);
-                    handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
-                }
-                return updated;
-            });
+            const thumbEntry = (stillPresetThumbs[cam] || {})[slotId];
+            const thumbPath = thumbEntry && typeof thumbEntry === 'object' ? thumbEntry.path : null;
+            if (thumbPath) {
+                try { await ipcRenderer.invoke('preset-thumb-delete', { path: thumbPath }); } catch (_) {}
+            }
+            // Compute both updates together so a single _patchProfile commit
+            // captures the new labels + new thumbs without one clobbering the
+            // other (top-level keys would otherwise race through SAVE_PROFILE).
+            const nextLabels = { ...presetLabels };
+            delete nextLabels[slotId];
+            const camThumbs = { ...(stillPresetThumbs[cam] || {}) };
+            delete camThumbs[slotId];
+            const nextThumbs = { ...stillPresetThumbs, [cam]: camThumbs };
+            setPresetLabels(nextLabels);
+            setStillPresetThumbs(nextThumbs);
+            _patchProfile({ preset_labels: nextLabels, still_preset_thumbs: nextThumbs });
         }
     };
 
     // Capture a single frame from the live video element registered by
-    // PtzStreamPreview and store it as a JPEG data URL. The grab function
+    // PtzStreamPreview and persist it to disk via main.js. The grab function
     // lives in V1Workspace.jsx; we look it up via a global so App.jsx doesn't
     // have to import from the JSX component module.
     const handleCaptureStillThumb = (cameraId, slotId) => {
@@ -823,21 +862,45 @@ function App() {
         if (!grab) return;
         // Slight delay so the camera has time to settle on the recalled
         // position before we sample the frame.
-        setTimeout(() => {
+        setTimeout(async () => {
             const dataUrl = grab(cam, { width: 240, height: 135, quality: 0.7 });
             if (!dataUrl) return;
+            let entry = { path: null, captured: Date.now(), dataUrl };
+            try {
+                const resp = await ipcRenderer.invoke('preset-thumb-save', {
+                    profileName: connectedChurch?.name,
+                    cameraId: cam,
+                    slot: slotId,
+                    kind: 'still',
+                    dataUrl,
+                });
+                if (resp?.status === 'ok' && resp.path) {
+                    // Drop the inline dataUrl once the disk write succeeds so
+                    // profile JSON stays small; the renderer reads from file://.
+                    entry = { path: resp.path, captured: resp.mtime };
+                }
+            } catch (_) {}
             setStillPresetThumbs(prev => {
                 const camThumbs = { ...(prev[cam] || {}) };
-                camThumbs[slotId] = dataUrl;
+                camThumbs[slotId] = entry;
                 const updated = { ...prev, [cam]: camThumbs };
-                if (connectedChurch) {
-                    const profile = { ...connectedChurch, still_preset_thumbs: updated };
-                    setConnectedChurch(profile);
-                    handleCommand('SAVE_PROFILE', { profile }).catch(() => {});
-                }
+                _patchProfile({ still_preset_thumbs: updated });
                 return updated;
             });
         }, 300);
+    };
+
+    // Apply a new visual display order to a camera's preset grid. Slot IDs
+    // remain anchored to their VISCA preset slots — only the rendering
+    // order changes — so on-camera recalls keep working unchanged.
+    const handleReorderPresets = (cameraId, newOrder) => {
+        const cam = cameraId || selectedCamera;
+        if (!cam || !Array.isArray(newOrder)) return;
+        setPresetOrder(prev => {
+            const updated = { ...prev, [cam]: newOrder };
+            _patchProfile({ preset_order: updated });
+            return updated;
+        });
     };
 
     // Intercept PTZ moves for animation recording
@@ -2136,6 +2199,9 @@ function App() {
                                     onAnimStopPlayback={handleAnimStopPlayback}
                                     onAnimSetLoopMode={handleAnimSetLoopMode}
                                     stillPresetThumbs={stillPresetThumbs}
+                                    thumbBaseUrl={thumbBaseUrl}
+                                    presetOrder={presetOrder}
+                                    onReorderPresets={connectedChurch && !connectedChurch._relay ? handleReorderPresets : null}
                                     onCaptureStillThumb={connectedChurch && !connectedChurch._relay ? handleCaptureStillThumb : null}
                                     onSaveAnimPreset={connectedChurch && !connectedChurch._relay ? handleSaveAnimPreset : null}
                                     onDeletePreset={connectedChurch && !connectedChurch._relay ? handleDeletePreset : null}

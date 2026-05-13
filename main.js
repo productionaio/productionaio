@@ -1486,6 +1486,89 @@ ipcMain.handle('import-project', async () => {
     return sendToPython('IMPORT_PROJECT', { path: result.filePaths[0] });
 });
 
+// ── PTZ preset thumbnails (on-disk storage) ────────────────────────────
+// Stored under userData/preset-thumbs/<slug(profile)>/<cameraId>/. Paths
+// returned to the renderer are RELATIVE to the thumbs root; renderer turns
+// them into file:// URLs via get-thumb-base-url.
+const _thumbsRoot = () => path.join(app.getPath('userData'), 'preset-thumbs');
+const _slug = (s) => String(s || 'default').replace(/[^a-z0-9_-]+/gi, '_').slice(0, 80);
+
+ipcMain.handle('preset-thumb-base-url', async () => {
+    // file:// URL that the renderer prepends to relative thumb paths.
+    return 'file://' + _thumbsRoot().replace(/\\/g, '/') + '/';
+});
+
+ipcMain.handle('preset-thumb-save', async (event, args) => {
+    try {
+        const { profileName, cameraId, slot, kind, dataUrl, frames, fps } = args || {};
+        if (!cameraId || slot == null) return { status: 'error', message: 'cameraId+slot required' };
+        const dir = path.join(_thumbsRoot(), _slug(profileName), _slug(cameraId));
+        fs.mkdirSync(dir, { recursive: true });
+        const decode = (u) => {
+            const m = /^data:image\/[a-z]+;base64,(.+)$/i.exec(u || '');
+            return m ? Buffer.from(m[1], 'base64') : null;
+        };
+        if (kind === 'still') {
+            const buf = decode(dataUrl);
+            if (!buf) return { status: 'error', message: 'invalid dataUrl' };
+            const file = path.join(dir, `still_${slot}.jpeg`);
+            fs.writeFileSync(file, buf);
+            const rel = path.posix.join(_slug(profileName), _slug(cameraId), `still_${slot}.jpeg`);
+            return { status: 'ok', path: rel, mtime: Date.now() };
+        }
+        if (kind === 'anim-frames') {
+            if (!Array.isArray(frames) || !frames.length) return { status: 'error', message: 'frames required' };
+            // Each anim slot lives in its own subdir; we wipe and rewrite on save
+            // so re-recording cleanly replaces the prior frame set.
+            const animDir = path.join(dir, `anim_${slot}`);
+            try { fs.rmSync(animDir, { recursive: true, force: true }); } catch (_) {}
+            fs.mkdirSync(animDir, { recursive: true });
+            const written = [];
+            for (let i = 0; i < frames.length; i++) {
+                const buf = decode(frames[i]);
+                if (!buf) continue;
+                const name = `frame_${String(i).padStart(3, '0')}.jpeg`;
+                fs.writeFileSync(path.join(animDir, name), buf);
+                written.push(name);
+            }
+            const manifest = { fps: fps || 8, frames: written, captured: new Date().toISOString() };
+            fs.writeFileSync(path.join(animDir, 'manifest.json'), JSON.stringify(manifest));
+            const rel = path.posix.join(_slug(profileName), _slug(cameraId), `anim_${slot}`);
+            return { status: 'ok', path: rel, mtime: Date.now(), frames: written.length };
+        }
+        return { status: 'error', message: `unknown kind ${kind}` };
+    } catch (err) {
+        return { status: 'error', message: err.message };
+    }
+});
+
+ipcMain.handle('preset-thumb-load-anim', async (event, { path: relPath }) => {
+    // Resolves an anim path to its manifest so the renderer can build the
+    // frame URL list. Stills are loaded directly via <img src=file://...>.
+    try {
+        if (!relPath) return { status: 'error', message: 'path required' };
+        const animDir = path.join(_thumbsRoot(), relPath);
+        const manifestFile = path.join(animDir, 'manifest.json');
+        if (!fs.existsSync(manifestFile)) return { status: 'error', message: 'manifest missing' };
+        const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+        return { status: 'ok', fps: manifest.fps || 8, frames: manifest.frames || [] };
+    } catch (err) {
+        return { status: 'error', message: err.message };
+    }
+});
+
+ipcMain.handle('preset-thumb-delete', async (event, { path: relPath }) => {
+    try {
+        if (!relPath) return { status: 'ok' };
+        const abs = path.join(_thumbsRoot(), relPath);
+        // rmSync handles both files (stills) and directories (anim).
+        try { fs.rmSync(abs, { recursive: true, force: true }); } catch (_) {}
+        return { status: 'ok' };
+    } catch (err) {
+        return { status: 'error', message: err.message };
+    }
+});
+
 // Get network interfaces
 ipcMain.handle('restart-backend', async () => {
     safeLog('🔄 Manual backend restart requested');
