@@ -246,7 +246,8 @@
 .preset-anim-row.active { background: var(--active-bg); border-color: var(--active); color: #8aaaff; }
 .preset-anim-row.recording { background: var(--program-bg); border-color: var(--program); color: #f3a299; }
 .preset-anim-row.empty { opacity: 0.55; }
-/* Active-indicator dot — small circle on the far left of each preset row */
+/* Active-indicator dot — small circle on the far left of each preset row.
+ * Kept for backwards-compat; new rows use .preset-anim-play instead. */
 .preset-anim-dot {
     width: 8px; height: 8px; border-radius: 50%;
     background: var(--line-strong);
@@ -254,6 +255,24 @@
     transition: background 0.15s;
 }
 .preset-anim-dot.active { background: var(--active); box-shadow: 0 0 4px rgba(37,99,235,0.55); }
+
+/* Primary play/recall button on the left of each preset row. Replaces the
+ * tiny dot indicator with an actual click target so users can tell at a
+ * glance where to click. Icon reflects loop mode for animations (loop /
+ * bounce / once) and switches to a stop square during playback. */
+.preset-anim-play {
+    width: 22px; height: 22px; padding: 0; flex-shrink: 0;
+    background: var(--card-3); border: 1px solid var(--line);
+    border-radius: 3px; color: var(--fg-muted);
+    cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.preset-anim-play:hover:not(:disabled) { background: var(--card); color: var(--fg); border-color: var(--line-strong); }
+.preset-anim-play:disabled { opacity: 0.35; cursor: default; }
+.preset-anim-play.active { color: #8aaaff; border-color: var(--active); }
+.preset-anim-play.loop { color: #b9d1ff; }
+.preset-anim-play.playing { background: var(--active-bg); color: #d8e4ff; border-color: var(--active); }
 .preset-anim-n { font-size: 11px; font-weight: 600; min-width: 14px; }
 .preset-anim-name { flex: 1; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; }
 .preset-anim-dur { display: inline-flex; align-items: center; gap: 3px; font-size: 9px; letter-spacing: 0.04em; color: var(--fg-dim); }

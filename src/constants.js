@@ -59,6 +59,7 @@ const PAIO = {
         'STREAM_STATUS',
         'RENAME_SAVED_BRIDGE',
         'VIDEO_OFFER',
+        'PTZ_QUERY_POSITION',
     ],
 
     // ─── Polling Intervals (ms) ──────────────────────────────────

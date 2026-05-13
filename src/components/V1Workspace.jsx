@@ -347,9 +347,24 @@ function V1PTZCard({
                                     key={n}
                                     className={`preset-anim-row${isActive ? ' active' : ''}${isFlashing ? ' recording' : ''}${!label ? ' empty' : ''}`}
                                     onClick={() => { if (!cam) return; onPTZRecallPreset(cam.id, n); }}
-                                    title={label ? `${label} — click recall · click name to rename` : `Empty — click ⏺ to store`}
+                                    title={label ? `${label} — click to recall · click name to rename` : `Empty — click ⏺ to store`}
                                 >
-                                    <span className={`preset-anim-dot${isActive ? ' active' : ''}`} />
+                                    <button
+                                        className={`preset-anim-play${isActive ? ' active' : ''}`}
+                                        onClick={(e) => { e.stopPropagation(); if (!cam) return; onPTZRecallPreset(cam.id, n); }}
+                                        title={label ? `Recall ${label}` : 'Empty preset'}
+                                        type="button"
+                                        disabled={!label}
+                                    >
+                                        <svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                                            <circle cx="7" cy="7" r="2.2" />
+                                            <circle cx="7" cy="7" r="5" />
+                                            <line x1="7" y1="0.5" x2="7" y2="2" />
+                                            <line x1="7" y1="12" x2="7" y2="13.5" />
+                                            <line x1="0.5" y1="7" x2="2" y2="7" />
+                                            <line x1="12" y1="7" x2="13.5" y2="7" />
+                                        </svg>
+                                    </button>
                                     <span className="preset-anim-n">{n}</span>
                                     {renaming?.type === 'still' && renaming?.slot === n ? (
                                         <input
@@ -403,6 +418,56 @@ function V1PTZCard({
                             const isPlay = playState && playState.slot === slot;
                             const dur = preset?.duration ? `${(preset.duration / 1000).toFixed(1)}s` : '--';
                             const name = preset?.label || (isRec ? 'Recording…' : 'Empty');
+                            const loopMode = preset?.loopMode || 'none';
+                            // Play-button icon reflects loop mode so users can tell at a
+                            // glance whether a preset will loop, bounce, or play once —
+                            // ▶ alone implied one-shot for animations that actually cycle.
+                            const renderPlayIcon = () => {
+                                if (isPlay) {
+                                    // STOP — solid square
+                                    return (
+                                        <svg width="11" height="11" viewBox="0 0 14 14" fill="currentColor" stroke="none">
+                                            <rect x="3.5" y="3.5" width="7" height="7" rx="0.5" />
+                                        </svg>
+                                    );
+                                }
+                                if (loopMode === 'loop') {
+                                    // LOOP — circular arrow
+                                    return (
+                                        <svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                                            <path d="M2.5 7a4.5 4.5 0 0 1 8.4-2.2" />
+                                            <polyline points="10.9,2 10.9,4.8 8.1,4.8" />
+                                            <path d="M11.5 7a4.5 4.5 0 0 1-8.4 2.2" />
+                                            <polyline points="3.1,12 3.1,9.2 5.9,9.2" />
+                                        </svg>
+                                    );
+                                }
+                                if (loopMode === 'bounce') {
+                                    // BOUNCE — two-way horizontal arrow
+                                    return (
+                                        <svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                                            <polyline points="4,4 1.5,7 4,10" />
+                                            <polyline points="10,4 12.5,7 10,10" />
+                                            <line x1="2" y1="7" x2="12" y2="7" />
+                                        </svg>
+                                    );
+                                }
+                                // ONCE — play triangle
+                                return (
+                                    <svg width="11" height="11" viewBox="0 0 14 14" fill="currentColor" stroke="none">
+                                        <polygon points="4,3 4,11 11,7" />
+                                    </svg>
+                                );
+                            };
+                            const playTitle = isPlay
+                                ? 'Stop playback'
+                                : !preset
+                                    ? 'Empty — right-click to record'
+                                    : loopMode === 'loop'
+                                        ? `Play "${name}" on loop`
+                                        : loopMode === 'bounce'
+                                            ? `Play "${name}" bouncing back and forth`
+                                            : `Play "${name}" once`;
                             return (
                                 <div
                                     key={slot}
@@ -419,10 +484,23 @@ function V1PTZCard({
                                         else if (!playState) onAnimStartRecording(slot, cam.id);
                                     }}
                                     title={preset
-                                        ? `Click play · right-click re-record · click name to rename`
+                                        ? `Click ${isPlay ? 'to stop' : 'to play'} · right-click to re-record · click name to rename`
                                         : 'Right-click to record'}
                                 >
-                                    <span className={`preset-anim-dot${isPlay ? ' active' : ''}`} />
+                                    <button
+                                        className={`preset-anim-play${isPlay ? ' active playing' : ''}${loopMode !== 'none' && preset ? ' loop' : ''}`}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (!cam) return;
+                                            if (isPlay) onAnimStopPlayback(cam.id);
+                                            else if (preset) onAnimPlay(slot, cam.id);
+                                        }}
+                                        title={playTitle}
+                                        type="button"
+                                        disabled={!preset || isRec}
+                                    >
+                                        {renderPlayIcon()}
+                                    </button>
                                     <span className="preset-anim-n">{slot}</span>
                                     <span className="preset-anim-dur">{dur}</span>
                                     {preset && onAnimSetLoopMode && (

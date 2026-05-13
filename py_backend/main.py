@@ -12,10 +12,20 @@ import platform
 import threading
 import tempfile
 
-# Force UTF-8 stdout/stderr on Windows — cp1252 cannot encode emoji
+# Force UTF-8 stdout/stderr on Windows — cp1252 cannot encode emoji.
+# Use reconfigure() with line_buffering=True so each '\n' flushes even when
+# stdout is a redirected pipe/file. The PyInstaller-bundled exe launched
+# without a console block-buffers stdout by default, which can strand the
+# __ZMQ_PORT__ handshake line if the process is killed before exit (e.g.
+# the CI smoke test). Replacing sys.stdout wholesale also broke that flush
+# behavior — keep the original stream and reconfigure it in place.
 if sys.platform == "win32":
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
-    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+    except (AttributeError, io.UnsupportedOperation):
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace", line_buffering=True)
+        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace", line_buffering=True)
 
 # Shutdown coordination — set by signal handler or SHUTDOWN IPC command.
 # The main ZMQ loop checks this flag on every 1-second poll tick and exits
@@ -122,7 +132,7 @@ except ImportError as e:
     sys.exit(1)
 
 try:
-    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status, send_visca_focus_command, send_visca_tracking_command
+    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, query_position, get_status as visca_get_status, send_visca_focus_command, send_visca_tracking_command
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status, get_atem_labels, set_atem_notify_fn
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.stream_server import start_stream_server, stop_stream_server, add_stream, ensure_streams_registered, is_running as stream_server_running
@@ -232,6 +242,15 @@ def dispatch_command(cmd_type, data):
         success = recall_preset(camera_id, preset_id)
         response["message"] = f"Preset {preset_id} recalled"
         response["success"] = success
+
+    elif cmd_type == 'PTZ_QUERY_POSITION':
+        # Live pan/tilt/zoom inquiry — used by the animation player to wait
+        # until the camera has physically arrived at its start preset before
+        # playing back the recorded relative moves.
+        camera_id = data.get('camera_id', 'default')
+        position = query_position(camera_id)
+        response["position"] = position
+        response["success"] = position is not None
 
     elif cmd_type == 'PTZ_FOCUS':
         camera_id = data.get('camera_id', 'default')
@@ -417,13 +436,19 @@ def dispatch_command(cmd_type, data):
                 if ch.get('name'):
                     channel_names[str(idx)] = ch['name']
 
-        # Push updated metadata to relay so operators see labels on join/reconnect
+        # Push updated metadata to relay so operators see labels on join/reconnect.
+        # NOTE: don't include 'cameras' here — the renderer pushes the full
+        # camera array (id, ip, rtsp_url) via UPDATE_RELAY_METADATA a moment
+        # later, and the relay does an object merge. Writing visca_successes
+        # ({cam_id: bool}) into 'cameras' clobbers the array if an operator
+        # joins before the renderer's push lands, leaving them with no PTZ
+        # control. Use 'camera_status' for the success bools instead.
         try:
             relay_meta = {
                 'mixer_type': 'x32' if mixer_connected else None,
                 'mixer_ip': mixer_ip,
                 'mixer_bus': mix_bus,
-                'cameras': visca_successes,
+                'camera_status': visca_successes,
                 'atem_ip': atem_ip,
                 'atem_inputs': data.get('atem_inputs', 8),
                 'atem_labels': atem_labels,
