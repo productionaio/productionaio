@@ -151,7 +151,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create ${{ github.ref_name }} \
-            --repo augusteye/productionaio \
+            --repo productionaio/productionaio \
             --title "ProductionAIO ${{ github.ref_name }}" \
             --generate-notes \
             release-assets/*
