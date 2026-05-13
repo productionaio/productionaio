@@ -178,12 +178,11 @@
 .ptz-stage {
     display: flex;
     flex-direction: row;
-    /* Allow the stage to shrink when the card is shorter than its natural
-     * content height (small windows, lots of cameras). Without flex-shrink,
-     * the stage stays rigid and the card's overflow:hidden silently clips
-     * whatever pokes out — most visibly the autotrack button at the
-     * bottom of the controls column. */
-    flex: 0 1 auto;
+    /* The preset area below is rigid (min-height floor), so the stage takes
+     * the leftover and shrinks first when the card can't fit both. Grow:1
+     * lets it expand on tall windows so the live preview gets the extra
+     * vertical real estate rather than gutter. */
+    flex: 1 1 auto;
     border-bottom: 1px solid var(--line);
     min-height: 0;
 }
@@ -326,9 +325,16 @@
  * Tokens are defined inline at the top of this file.
  * ───────────────────────────────────────────────────────────────────── */
 .preset-area {
-    flex: 1; padding: 10px 12px 12px;
+    /* Rigid at natural content height so all 6 tiles are always visible.
+     * The stage above is the flexible sibling — it grows when the card has
+     * spare height and shrinks (with .ptz-controls scrolling internally)
+     * when the card is short. min-height is a floor that guarantees both
+     * tile rows + the save bar + the head fit even on awkward viewports.
+     * flex:0 0 auto means the area never gives up its space to the stage. */
+    flex: 0 0 auto;
+    min-height: 320px;
+    padding: 10px 12px 12px;
     display: flex; flex-direction: column; gap: 8px;
-    min-height: 0;
 }
 .preset-head {
     display: flex; align-items: baseline; justify-content: space-between;
@@ -375,20 +381,25 @@
 .preset-savebar-btn.anim  { color: #f3a299; border-color: #6b2520; background: rgba(192,57,43,0.05); }
 .preset-savebar-btn.anim:hover:not(:disabled) { background: var(--program-bg); }
 
-/* 3-column thumb grid */
+/* 3-column thumb grid. Tile columns are capped so the grid stays compact
+ * on wide cards (the production PTZ panel is much wider than the 340px the
+ * design was drawn for); justify-content centres the grid in the leftover
+ * gutter so it doesn't drift to the left. Content-sized — the parent
+ * .preset-area owns the height contract via its min-height. */
 .preset-grid {
-    display: grid; grid-template-columns: repeat(3, 1fr);
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 150px));
+    justify-content: center;
     gap: 5px;
-    /* Claim the leftover vertical space inside .preset-area so the existing
-     * overflow-y:auto actually has a bounded viewport to scroll within. Without
-     * flex:1 the grid is content-sized — taller than its parent when the card
-     * is short — and the bottom tile row spills past the card's overflow:hidden
-     * and visibly clips. */
-    flex: 1 1 auto;
-    min-height: 0; overflow-y: auto;
 }
 .preset-tile {
-    position: relative; aspect-ratio: 1.15;
+    position: relative;
+    aspect-ratio: 1.15;
+    /* Cap the maximum height so tiles don't balloon to 160-180px on wide
+     * cards. The aspect-ratio still drives proportion at narrow column
+     * widths; once height hits 120px the column overrides aspect-ratio
+     * (tile becomes slightly wider than the 1.15 ratio) but stays usable. */
+    max-height: 120px;
     background: var(--card-2);
     border: 1px solid var(--line);
     border-radius: 4px;

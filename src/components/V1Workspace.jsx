@@ -633,7 +633,14 @@ function PtzPresetGrid({
         return 'empty';
     };
     const firstEmpty = presetSlots.find(n => slotKind(n) === 'empty') ?? null;
-    const savedCount = presetSlots.filter(n => slotKind(n) !== 'empty').length;
+    // Math.min is a defensive guard — the filter result can never exceed
+    // presetSlots.length by construction, but clamping makes the displayed
+    // ratio strictly impossible to render as "8/6"-style garbage if some
+    // future code path mutates presetSlots or savedSlots unexpectedly.
+    const savedCount = Math.min(
+        presetSlots.length,
+        presetSlots.filter(n => slotKind(n) !== 'empty').length,
+    );
     const canSaveAnother = firstEmpty != null && cam && !recState;
     // Visual order: persisted array (drag-reordered) falls back to numeric.
     // Any saved order is reconciled against the canonical slot list so newly
@@ -714,7 +721,7 @@ function PtzPresetGrid({
         <div className="preset-area">
             <div className="preset-head">
                 <span className="v1-label">Presets</span>
-                <span className="pcount">{savedCount} / {presetSlots.length}</span>
+                <span className="pcount">{savedCount}/{presetSlots.length}</span>
             </div>
 
             <div className="preset-savebar">
