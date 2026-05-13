@@ -178,7 +178,12 @@
 .ptz-stage {
     display: flex;
     flex-direction: row;
-    flex: 0 0 auto;
+    /* Allow the stage to shrink when the card is shorter than its natural
+     * content height (small windows, lots of cameras). Without flex-shrink,
+     * the stage stays rigid and the card's overflow:hidden silently clips
+     * whatever pokes out — most visibly the autotrack button at the
+     * bottom of the controls column. */
+    flex: 0 1 auto;
     border-bottom: 1px solid var(--line);
     min-height: 0;
 }
@@ -213,6 +218,13 @@
     flex: 0 0 280px;
     display: flex; flex-direction: column;
     min-height: 0;
+    /* When the stage shrinks below the controls' natural content height,
+     * scroll inside the column instead of letting the autotrack button
+     * (the last item in the stack) get hidden under the card's clipped
+     * border. Padding-bottom keeps it off the border-bottom edge when
+     * the stage *is* tall enough. */
+    overflow-y: auto;
+    padding-bottom: 8px;
 }
 /* When no stream URL is set we still want the controls column to dominate —
  * shrink the placeholder so the card doesn't waste a 60/40 split on a tile
@@ -367,6 +379,12 @@
 .preset-grid {
     display: grid; grid-template-columns: repeat(3, 1fr);
     gap: 5px;
+    /* Claim the leftover vertical space inside .preset-area so the existing
+     * overflow-y:auto actually has a bounded viewport to scroll within. Without
+     * flex:1 the grid is content-sized — taller than its parent when the card
+     * is short — and the bottom tile row spills past the card's overflow:hidden
+     * and visibly clips. */
+    flex: 1 1 auto;
     min-height: 0; overflow-y: auto;
 }
 .preset-tile {
