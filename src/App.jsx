@@ -2294,16 +2294,19 @@ function App() {
                                 </div>
                             )}
 
-                            {/* Scenes Rail — full-width integrated row */}
-                            <V1ScenesRail
-                                storedSceneIds={storedSceneIds}
-                                sceneNames={sceneNames}
-                                sceneLoading={sceneLoading}
-                                onStoreScene={connectedChurch && !connectedChurch._relay ? handleStoreScene : null}
-                                onRecallScene={connectedChurch ? handleRecallScene : null}
-                                onSceneNamesChange={connectedChurch && !connectedChurch._relay ? handleSceneNamesChange : null}
-                            />
                         </div>
+                        {/* Scenes rail is a *sibling* of .v1-workspace inside the wrap so it
+                            always renders — moving it out of the grid means the wrap's
+                            overflow:hidden can't clip it when the cards take their full
+                            min-content height. */}
+                        <V1ScenesRail
+                            storedSceneIds={storedSceneIds}
+                            sceneNames={sceneNames}
+                            sceneLoading={sceneLoading}
+                            onStoreScene={connectedChurch && !connectedChurch._relay ? handleStoreScene : null}
+                            onRecallScene={connectedChurch ? handleRecallScene : null}
+                            onSceneNamesChange={connectedChurch && !connectedChurch._relay ? handleSceneNamesChange : null}
+                        />
                         </div>
                     )}
                 </V1Shell>

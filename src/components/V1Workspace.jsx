@@ -632,7 +632,6 @@ function PtzPresetGrid({
         if (presetLabels[n] || savedSet.has(n)) return 'still';
         return 'empty';
     };
-    const firstEmpty = presetSlots.find(n => slotKind(n) === 'empty') ?? null;
     // Math.min is a defensive guard — the filter result can never exceed
     // presetSlots.length by construction, but clamping makes the displayed
     // ratio strictly impossible to render as "8/6"-style garbage if some
@@ -641,7 +640,6 @@ function PtzPresetGrid({
         presetSlots.length,
         presetSlots.filter(n => slotKind(n) !== 'empty').length,
     );
-    const canSaveAnother = firstEmpty != null && cam && !recState;
     // Visual order: persisted array (drag-reordered) falls back to numeric.
     // Any saved order is reconciled against the canonical slot list so newly
     // added slots show up at the end and removed slots drop out cleanly.
@@ -724,34 +722,11 @@ function PtzPresetGrid({
                 <span className="pcount">{savedCount}/{presetSlots.length}</span>
             </div>
 
-            <div className="preset-savebar">
-                <div className="preset-savebar-l">
-                    <span className="preset-savebar-label">CURRENT VIEW</span>
-                    <span className="preset-savebar-pos">
-                        {cam ? `${cam.id.toUpperCase()} · slot ${firstEmpty ?? '—'} next` : 'No camera'}
-                    </span>
-                </div>
-                <div className="preset-savebar-btns">
-                    <button
-                        className="preset-savebar-btn still"
-                        type="button"
-                        disabled={!canSaveAnother}
-                        onClick={() => firstEmpty && handleSaveStill(firstEmpty)}
-                        title="Save the current pan/tilt/zoom as a still preset"
-                    >
-                        <PresetIcon name="still" size={11} /> STILL
-                    </button>
-                    <button
-                        className="preset-savebar-btn anim"
-                        type="button"
-                        disabled={!canSaveAnother}
-                        onClick={() => firstEmpty && onOpenRecorder(firstEmpty)}
-                        title="Record a motion path as an animation preset"
-                    >
-                        <PresetIcon name="rec" size={10} /> ANIM
-                    </button>
-                </div>
-            </div>
+            {/* No global STILL/ANIM buttons — recording is initiated per-slot:
+                  click empty tile        → save still
+                  long-press empty tile   → start MANUAL animation recording
+                  right-click empty tile  → context menu with both options
+                so it's always clear which slot will hold the result. */}
 
             <div className="preset-grid">
                 {visualOrder.map((n) => {

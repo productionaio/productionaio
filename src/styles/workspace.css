@@ -115,7 +115,7 @@
 }
 
 .v1-workspace {
-    flex: 1;
+    flex: 1 1 auto;
     background:
         radial-gradient(circle at 1px 1px, rgba(255,255,255,0.018) 1px, transparent 1px),
         #0a0c0f;
@@ -123,17 +123,11 @@
     padding: 16px;
     display: grid;
     grid-template-columns: minmax(0, 1.45fr) minmax(420px, 1fr);
-    /* Row 1 (the cards) is at least each card's min-content. That keeps the
-     * 1fr share when the viewport is tall, but prevents the row from
-     * collapsing below the card's required height on short windows — which
-     * is what was clipping the preset grid before. Row 2 (scenes rail)
-     * stays auto. */
-    grid-template-rows: minmax(min-content, 1fr) auto;
+    /* Single row now — the scenes rail moved out of the grid into the wrap
+     * as a sibling so it can't be clipped by the wrap's overflow:hidden. */
+    grid-template-rows: 1fr;
     gap: 14px;
-    /* overflow:visible so a card that exceeds its row spills into the wrap's
-     * scroll region rather than getting clipped here. The individual cards
-     * still own their own overflow for visual cleanliness. */
-    overflow: visible;
+    overflow: hidden;
     min-height: 0;
 }
 .v1-workspace.controls-disabled { opacity: 0.55; pointer-events: none; }
@@ -342,27 +336,25 @@
     /* Rigid at natural content height so all 6 tiles are always visible.
      * The stage above is the flexible sibling — it grows when the card has
      * spare height and shrinks (with .ptz-controls scrolling internally)
-     * when the card is short. min-height is a floor that guarantees both
-     * tile rows + the save bar + the head fit even on awkward viewports.
+     * when the card is short.
      *
      * Natural content height breakdown (must stay ≤ min-height for the
      * floor to be load-bearing):
      *   10  padding-top
      *   20  .preset-head
      *    8  flex gap
-     *   48  .preset-savebar  (32px buttons + 16px padding)
-     *    8  flex gap
-     *  165  grid  (2 rows × 80px max-height + 5px row gap)
+     *  402  grid  (3 rows × 130px max-height + 2 × 6px row gap)
      *   12  padding-bottom
      *  ───
-     *  271  total
+     *  452  total
      *
-     * 280 leaves a small breathing-room sliver and gives the .ptz-card a
-     * deterministic min-content height that the workspace's
-     * minmax(min-content, 1fr) row can honour. flex:0 0 auto keeps the
-     * area rigid — the stage gives up space, not the presets. */
+     * 460 leaves a small breathing-room sliver. flex:0 0 auto keeps the
+     * area rigid — the stage gives up space, not the presets. The save
+     * bar is intentionally gone; recording is initiated per-slot (click,
+     * long-press, or right-click on an empty tile) so the user always
+     * knows which slot is being targeted. */
     flex: 0 0 auto;
-    min-height: 280px;
+    min-height: 460px;
     padding: 10px 12px 12px;
     display: flex; flex-direction: column; gap: 8px;
 }
@@ -376,62 +368,25 @@
     color: var(--fg-dim); letter-spacing: 0.08em;
 }
 
-/* Save Bar at top — current view + STILL / ANIM CTAs */
-.preset-savebar {
-    display: flex; gap: 6px; padding: 8px;
-    background: linear-gradient(180deg, #181d25, #14171c);
-    border: 1px solid var(--line-strong);
-    border-radius: 4px;
-    flex-shrink: 0;
-}
-.preset-savebar-l {
-    flex: 1; min-width: 0;
-    display: flex; flex-direction: column; gap: 2px;
-}
-.preset-savebar-label {
-    font-family: var(--mono-v1); font-size: 9px; letter-spacing: 0.12em;
-    color: var(--fg-dim);
-}
-.preset-savebar-pos {
-    font-family: var(--mono-v1); font-size: 10.5px; letter-spacing: 0.04em;
-    color: var(--fg);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.preset-savebar-btns { display: flex; gap: 4px; flex-shrink: 0; }
-.preset-savebar-btn {
-    height: 32px; padding: 0 10px;
-    background: var(--card-2); border: 1px solid var(--line); border-radius: 3px;
-    font-family: var(--mono-v1); font-size: 9.5px; letter-spacing: 0.1em;
-    color: var(--fg); cursor: pointer;
-    display: inline-flex; align-items: center; gap: 6px;
-}
-.preset-savebar-btn:hover { background: var(--card-3); }
-.preset-savebar-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.preset-savebar-btn.still { color: #c8a880; border-color: #5a4628; background: rgba(212,154,58,0.05); }
-.preset-savebar-btn.anim  { color: #f3a299; border-color: #6b2520; background: rgba(192,57,43,0.05); }
-.preset-savebar-btn.anim:hover:not(:disabled) { background: var(--program-bg); }
-
-/* 3-column thumb grid. Tile columns are capped so the grid stays compact
- * on wide cards (the production PTZ panel is much wider than the 340px the
- * design was drawn for); justify-content centres the grid in the leftover
- * gutter so it doesn't drift to the left. Content-sized — the parent
- * .preset-area owns the height contract via its min-height. */
+/* 2-column thumb grid (6 tiles → 3 rows). Wider columns give tiles a
+ * closer-to-square aspect at the production card width and let the
+ * thumbnail read at glance distance. Centred in any horizontal gutter
+ * the wider card leaves behind. */
 .preset-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 150px));
+    grid-template-columns: repeat(2, minmax(0, 200px));
     justify-content: center;
-    gap: 5px;
+    gap: 6px;
 }
 .preset-tile {
     position: relative;
     aspect-ratio: 1.15;
-    /* Cap the maximum height so tiles don't balloon and the whole workspace
-     * (PTZ stage + presets + collapsed scenes) fits on a typical viewport
-     * without any scrollbars. 80px is roughly the smallest tile size that
-     * still shows a recognisable thumbnail; the aspect-ratio drives
-     * proportion only at narrow columns — at the production card width the
-     * tile becomes wider than tall (landscape) once max-height kicks in. */
-    max-height: 80px;
+    /* Relaxed cap so tiles read close-to-square instead of letterbox at the
+     * production card width. With 2-column minmax(0, 200px) the natural
+     * height is 200/1.15 = 174; max-height 130 caps just below that so the
+     * grid still fits within the preset-area floor without dropping all the
+     * way to a flat landscape rectangle. */
+    max-height: 130px;
     background: var(--card-2);
     border: 1px solid var(--line);
     border-radius: 4px;
@@ -958,8 +913,12 @@
  * by default so it doesn't compete with the PTZ preset grid for vertical
  * space; clicking the header strip toggles expansion. */
 .scenes-rail {
-    grid-column: 1 / -1;
-    grid-row: 2;
+    /* Flex child of .v1-workspace-wrap (sibling of .v1-workspace). flex-shrink:0
+     * means it always renders — the workspace above will give up space first
+     * if the viewport gets tight. The horizontal margin matches the workspace's
+     * 16px padding so the rail visually aligns with the cards above. */
+    flex: 0 0 auto;
+    margin: 0 16px 16px;
     background: var(--card);
     border: 1px solid var(--line);
     border-radius: 6px;
