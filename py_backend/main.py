@@ -1009,6 +1009,27 @@ print("📡 Ready — waiting for commands...", flush=True)
 # If the Electron parent process dies (crash, force-kill, etc.) without sending
 # a clean shutdown signal, this daemon thread detects the orphan condition and
 # exits so the backend doesn't keep running at 1300% CPU indefinitely.
+#
+# WARNING: do NOT use os.kill(pid, 0) for existence checks here. On POSIX it is
+# a harmless probe, but on Windows Python's os.kill calls TerminateProcess on
+# the target — passing signum=0 terminates the parent Electron process with
+# exit code 0. We use psutil.pid_exists() instead, which is safe everywhere.
+def _parent_pid_alive(pid):
+    try:
+        import psutil
+        return psutil.pid_exists(pid)
+    except Exception:
+        # If psutil isn't available for some reason, fail open on Windows
+        # (no false-positive parent-death triggers) and use the POSIX probe
+        # elsewhere.
+        if sys.platform == 'win32':
+            return True
+        try:
+            os.kill(pid, 0)
+            return True
+        except (ProcessLookupError, OSError):
+            return False
+
 def _watchdog_loop():
     parent_pid = os.getppid()
     # If we were already reparented to init at startup (unusual), skip watchdog.
@@ -1016,10 +1037,11 @@ def _watchdog_loop():
         return
     while not _shutdown_event.is_set():
         time.sleep(5)
-        try:
+        # On macOS/Linux, when the parent dies the child is reparented to
+        # init (PID 1) or launchd. Treat reparenting as parent death.
+        # Windows doesn't reparent on parent death, so this check is POSIX-only.
+        if sys.platform != 'win32':
             current_ppid = os.getppid()
-            # On macOS/Linux, when the parent dies the child is reparented to
-            # init (PID 1) or launchd. Treat reparenting as parent death.
             if current_ppid != parent_pid and current_ppid == 1:
                 print("🛑 Watchdog: parent reparented to init — waiting 10s for clean shutdown...", flush=True)
                 # Give the main loop time to receive a SHUTDOWN command or signal
@@ -1030,9 +1052,8 @@ def _watchdog_loop():
                     print("🛑 Watchdog: clean shutdown timed out — forcing exit.", flush=True)
                     sys.exit(0)
                 return
-            # Also verify the original parent PID still exists.
-            os.kill(parent_pid, 0)  # signal 0 = existence check, no signal sent
-        except (ProcessLookupError, OSError):
+        # Verify the original parent PID still exists.
+        if not _parent_pid_alive(parent_pid):
             print(f"🛑 Watchdog: parent PID {parent_pid} gone — waiting 10s for clean shutdown...", flush=True)
             _shutdown_event.wait(10)
             if not _shutdown_event.is_set():

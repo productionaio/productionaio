@@ -103,3 +103,8 @@ ssh root@updates.productionaio.com "rm /var/www/updates/latest*.yml && systemctl
 
 ### Backend doesn't terminate on app crash (fixed in v1.0.3)
 The Python backend blocked on `zmq.recv_string()` which swallows SIGTERM (pyzmq retries on EINTR). A daemon watchdog thread now checks the Electron parent PID every 5 seconds and calls `sys.exit(0)` if the parent is gone.
+
+### Watchdog killed Electron on Windows (fixed in v1.3.1)
+The watchdog used `os.kill(parent_pid, 0)` as a parent-existence probe. That is a no-op on POSIX, but on Windows CPython's `os.kill` calls `TerminateProcess(handle, signum)` — so signal 0 actually terminated the Electron parent with exit code 0, ~5 seconds after the backend started. Symptom: the app "crashed" on the project select screen after a few seconds on Windows.
+
+**Rule:** Never use `os.kill(pid, 0)` to probe a process on Windows. Use `psutil.pid_exists(pid)` (already in `requirements.txt`) for cross-platform existence checks.
