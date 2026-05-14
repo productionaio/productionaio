@@ -113,6 +113,9 @@ function App() {
     const [savedPresetSlots, setSavedPresetSlots] = React.useState({}); // { [cameraId]: number[] }
     const animPlaybackTimers = React.useRef({});                       // { [cameraId]: number[] } active setTimeout IDs
     const animLoopActive = React.useRef({});                           // { [cameraId]: { slot } } when looping
+    // Thumbnail capture during animation recording: store frame DataURLs and interval IDs
+    const animCaptureFrames = React.useRef({});                        // { [cameraId]: string[] }
+    const animCaptureInterval = React.useRef({});                      // { [cameraId]: intervalId }
     const manualUpdateCheck = React.useRef(false);                     // suppress IPC toasts during manual check
     const appMountedRef = React.useRef(true);                          // guard against unmounted state updates
     // Refs that always point at the latest recording/move handlers. The keydown
@@ -549,6 +552,17 @@ function App() {
             ...prev,
             [cam]: { slot: slotId, startTime: Date.now(), keyframes: [], startPresetId },
         }));
+        // Begin capturing frames from the live stream for the animated thumbnail.
+        // We sample at ~5 fps; frames are collected in a ref and attached to the
+        // preset when recording stops. Using a ref avoids React state overhead
+        // and keeps the capture entirely off the render path.
+        animCaptureFrames.current[cam] = [];
+        animCaptureInterval.current[cam] = setInterval(() => {
+            const grab = window.__captureVideoFrame;
+            if (!grab) return;
+            const frame = grab(cam, { width: 240, height: 135, quality: 0.5 });
+            if (frame) animCaptureFrames.current[cam].push(frame);
+        }, 200);
     };
 
     // Abort an in-flight recording without committing keyframes. Used by the
@@ -558,6 +572,10 @@ function App() {
         const cam = cameraId || selectedCamera;
         if (!cam) return;
         if (!animRecording[cam]) return;
+        // Clean up any in-progress frame capture.
+        clearInterval(animCaptureInterval.current[cam]);
+        delete animCaptureInterval.current[cam];
+        delete animCaptureFrames.current[cam];
         handlePTZStop(cam);
         setAnimRecording(prev => {
             if (!prev[cam]) return prev;
@@ -578,6 +596,27 @@ function App() {
             ...keyframes,
             { t: duration, cmd: { direction: 'stop' } },
         ];
+
+        // Stop frame capture and grab whatever we collected.
+        clearInterval(animCaptureInterval.current[cam]);
+        delete animCaptureInterval.current[cam];
+        const rawFrames = animCaptureFrames.current[cam] || [];
+        delete animCaptureFrames.current[cam];
+
+        // Downsample to at most 12 frames so the inline preset JSON stays small.
+        const MAX_FRAMES = 12;
+        let thumbFrames = rawFrames;
+        if (thumbFrames.length > MAX_FRAMES) {
+            const step = (thumbFrames.length - 1) / (MAX_FRAMES - 1);
+            thumbFrames = Array.from({ length: MAX_FRAMES }, (_, i) =>
+                rawFrames[Math.round(i * step)] || rawFrames[rawFrames.length - 1]
+            );
+        }
+        // Inline thumb (shown immediately before the async disk save finishes).
+        const inlineThumb = thumbFrames.length >= 2
+            ? { frames: thumbFrames, fps: 5 }
+            : null;
+
         setAnimationPresets(prev => {
             const camPresets = prev[cam] || {};
             const existing = camPresets[slot] || {};
@@ -593,6 +632,7 @@ function App() {
                         duration,
                         keyframes: finalKeyframes,
                         startPresetId,
+                        ...(inlineThumb ? { thumb: inlineThumb } : {}),
                     },
                 },
             };
@@ -610,6 +650,37 @@ function App() {
             delete next[cam];
             return next;
         });
+
+        // Async: persist inline frames to disk, then swap the thumb for a path
+        // reference so the profile JSON stays small on subsequent saves.
+        if (inlineThumb && connectedChurch) {
+            (async () => {
+                try {
+                    const resp = await ipcRenderer.invoke('preset-thumb-save', {
+                        profileName: connectedChurch.name,
+                        cameraId: cam,
+                        slot,
+                        kind: 'anim-frames',
+                        frames: thumbFrames,
+                        fps: 5,
+                    });
+                    if (resp?.status === 'ok' && resp.path) {
+                        const pathThumb = { kind: 'gif-frames', path: resp.path, fps: 5, captured: resp.mtime };
+                        setAnimationPresets(prev => {
+                            const camPresets = prev[cam] || {};
+                            const existing2 = camPresets[slot];
+                            if (!existing2) return prev;
+                            const updated = {
+                                ...prev,
+                                [cam]: { ...camPresets, [slot]: { ...existing2, thumb: pathThumb } },
+                            };
+                            _patchProfile({ animation_presets: updated });
+                            return updated;
+                        });
+                    }
+                } catch (_) {}
+            })();
+        }
     };
 
     const handleAnimPlay = async (slotId, cameraId) => {
