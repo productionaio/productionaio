@@ -639,13 +639,38 @@
     background: rgba(217,119,6,0.08);
 }
 .preset-tile-rec-dot {
-    position: absolute; top: 6px; right: 6px;
     width: 6px; height: 6px; border-radius: 50%;
     background: var(--program);
     box-shadow: 0 0 8px var(--program);
     animation: preset-dot-pulse 1.2s ease-in-out infinite;
-    z-index: 4;
+    flex-shrink: 0;
 }
+
+/* Inline recording overlay — shown on the tile when animation recording is active */
+.preset-tile-rec-overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 6px;
+    background: rgba(0,0,0,0.65);
+    border-radius: inherit;
+    z-index: 5;
+}
+.preset-tile-rec-row {
+    display: flex; align-items: center; gap: 5px;
+}
+.preset-tile-rec-time {
+    font-size: 11px; font-weight: 600; letter-spacing: 0.03em;
+    color: var(--program);
+    font-variant-numeric: tabular-nums;
+}
+.preset-tile-rec-stop {
+    padding: 3px 10px;
+    background: var(--program); color: #fff;
+    border: none; border-radius: 3px;
+    font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
+    cursor: pointer;
+}
+.preset-tile-rec-stop:hover { background: #dc2626; }
 
 /* Drag-and-drop reorder feedback */
 .preset-tile.dragging { opacity: 0.45; }

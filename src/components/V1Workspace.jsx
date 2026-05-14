@@ -330,64 +330,6 @@ function PtzStreamPreview({ streamUrl, cameraId, rtspUser, rtspPassword }) {
     );
 }
 
-// PtzStreamMirror — lightweight mirror of an existing PtzStreamPreview stream.
-// Instead of opening a second WebRTC connection (which takes 2-3 s for ICE
-// gathering), this component reads the MediaStream that the main workspace
-// preview already negotiated from the shared ptzVideos registry and assigns
-// the same srcObject to a new <video> element. MediaStream objects can be
-// shared across multiple video elements with no cost. Falls back to showing
-// "No stream" if the main preview isn't connected yet.
-// ────────────────────────────────────────────────────────────────────────────
-function PtzStreamMirror({ cameraId }) {
-    const videoRef = React.useRef(null);
-    const [ready, setReady] = React.useState(false);
-
-    React.useEffect(() => {
-        const video = videoRef.current;
-        if (!video || !cameraId) return;
-
-        let intervalId = null;
-
-        const tryClone = () => {
-            const set = ptzVideos.get(cameraId);
-            if (set) {
-                for (const v of set) {
-                    if (v.srcObject) {
-                        video.srcObject = v.srcObject;
-                        setReady(true);
-                        return true;
-                    }
-                }
-            }
-            return false;
-        };
-
-        if (!tryClone()) {
-            // Main stream not ready yet — poll until it is
-            intervalId = setInterval(() => { if (tryClone()) clearInterval(intervalId); }, 300);
-        }
-
-        return () => {
-            if (intervalId) clearInterval(intervalId);
-            if (video.srcObject) video.srcObject = null;
-        };
-    }, [cameraId]);
-
-    return (
-        <div className="ptz-preview">
-            <video
-                ref={videoRef}
-                className="ptz-preview-video"
-                autoPlay muted playsInline
-                style={{ display: ready ? 'block' : 'none' }}
-            />
-            {!ready && (
-                <div className="ptz-preview-overlay">Waiting for stream…</div>
-            )}
-        </div>
-    );
-}
-
 // ────────────────────────────────────────────────────────────────────────────
 // V1PTZCard
 // ────────────────────────────────────────────────────────────────────────────
@@ -415,7 +357,7 @@ function V1PTZCard({
     // Inline rename state: null | { type: 'still'|'anim', slot: number, value: string }
     const [renaming, setRenaming] = React.useState(null);
     // Recorder modal state: null | { slot, cameraId }
-    const [recorderTarget, setRecorderTarget] = React.useState(null);
+    // recorderTarget removed — animation recording now starts directly on tile click
     // Right-click context menu: null | { slot, x, y, kind: 'empty'|'still'|'anim' }
     const [ctxMenu, setCtxMenu] = React.useState(null);
     React.useEffect(() => {
@@ -664,27 +606,7 @@ function V1PTZCard({
                 onAnimStartRecording={onAnimStartRecording}
                 onAnimStopRecording={onAnimStopRecording}
                 onDeletePreset={onDeletePreset}
-                onOpenRecorder={(slot) => cam && setRecorderTarget({ slot, cameraId: cam.id })}
             />
-            {recorderTarget && (
-                <AnimRecorderModal
-                    slot={recorderTarget.slot}
-                    cam={cam}
-                    existing={(animationPresets[recorderTarget.cameraId] || {})[recorderTarget.slot]}
-                    recState={animRecording[recorderTarget.cameraId] || null}
-                    onClose={() => setRecorderTarget(null)}
-                    onSendCommand={onSendCommand}
-                    onPTZMove={onPTZMove}
-                    onPTZStop={onPTZStop}
-                    onPTZRecallPreset={onPTZRecallPreset}
-                    ptzSpeed={ptzSpeed}
-                    zoomSpeed={zoomSpeed}
-                    onAnimStartRecording={onAnimStartRecording}
-                    onAnimStopRecording={onAnimStopRecording}
-                    onAnimCancelRecording={onAnimCancelRecording}
-                    onSaveAnimPreset={onSaveAnimPreset}
-                />
-            )}
         </div>
     );
 }
@@ -700,7 +622,6 @@ function PtzPresetGrid({
     onPTZRecallPreset, onPTZStorePreset, onCaptureStillThumb,
     onPresetLabelsChange, onRenamePreset, onAnimSetLoopMode, onAnimRename,
     onAnimPlay, onAnimStopPlayback, onAnimStartRecording, onAnimStopRecording, onDeletePreset,
-    onOpenRecorder,
 }) {
     // Fast lookup for "is this slot saved on the camera?" — backend tells us
     // via GET_PRESETS. Internal anim start/end slots (100+N, 110+N) end up
@@ -736,6 +657,15 @@ function PtzPresetGrid({
         for (const n of presetSlots) if (!seen.has(n)) out.push(n);
         return out;
     }, [order, presetSlots]);
+
+    // Inline recording elapsed timer — ticks every 100ms when a slot is
+    // actively recording so the tile shows live elapsed time without a modal.
+    const [recElapsed, setRecElapsed] = React.useState(0);
+    React.useEffect(() => {
+        if (!recState) { setRecElapsed(0); return; }
+        const id = setInterval(() => setRecElapsed((Date.now() - (recState.startTime || Date.now())) / 1000), 100);
+        return () => clearInterval(id);
+    }, [recState]);
 
     // Paged layout: 4 tiles per page (2×2). The visible page is session-only
     // local state — when the slot count changes (or the visualOrder shrinks),
@@ -973,7 +903,19 @@ function PtzPresetGrid({
                                     ? `${name} · ${(anim.duration/1000).toFixed(1)}s — click play · drag to reorder · right-click for options`
                                     : `${name} — click recall · drag to reorder · right-click for options`)}
                         >
-                            {isRec && <div className="preset-tile-rec-dot" />}
+                            {isRec && (
+                                <div className="preset-tile-rec-overlay" onClick={(e) => e.stopPropagation()}>
+                                    <div className="preset-tile-rec-row">
+                                        <span className="preset-tile-rec-dot" />
+                                        <span className="preset-tile-rec-time">{recElapsed.toFixed(1)}s</span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        className="preset-tile-rec-stop"
+                                        onClick={(e) => { e.stopPropagation(); if (onAnimStopRecording && cam) onAnimStopRecording(cam.id); }}
+                                    >■ STOP</button>
+                                </div>
+                            )}
 
                             {/* Empty tiles keep their own visual treatment (centred + or
                                 inline action menu); saved tiles (still/anim) share an
@@ -998,10 +940,10 @@ function PtzPresetGrid({
                                         className="preset-tile-action anim"
                                         onClick={(e) => {
                                             e.stopPropagation();
-                                            onOpenRecorder(n);
+                                            if (onAnimStartRecording && cam) onAnimStartRecording(n, cam.id);
                                             setActionMenuSlot(null);
                                         }}
-                                        title="Record a motion path as an animation preset"
+                                        title="Start recording a manual animation for this slot"
                                     >
                                         <PresetIcon name="rec" size={10} />
                                         <span>Anim</span>
@@ -1104,7 +1046,7 @@ function PtzPresetGrid({
                     onOverwrite={() => {
                         if (!cam) return;
                         if (ctxMenu.kind === 'still') handleSaveStill(ctxMenu.slot);
-                        else if (ctxMenu.kind === 'anim') onOpenRecorder(ctxMenu.slot);
+                        else if (ctxMenu.kind === 'anim') onAnimStartRecording && onAnimStartRecording(ctxMenu.slot, cam.id);
                     }}
                     onRecapture={() => {
                         if (!cam || !onCaptureStillThumb) return;
@@ -1112,7 +1054,7 @@ function PtzPresetGrid({
                     }}
                     onRename={() => setRenaming({ type: ctxMenu.kind, slot: ctxMenu.slot, value: '' })}
                     onDelete={() => cam && onDeletePreset && onDeletePreset(cam.id, ctxMenu.slot, ctxMenu.kind)}
-                    onRecordAnim={() => onOpenRecorder(ctxMenu.slot)}
+                    onRecordAnim={() => onAnimStartRecording && cam && onAnimStartRecording(ctxMenu.slot, cam.id)}
                 />
             )}
         </div>
@@ -1329,412 +1271,6 @@ function PresetContextMenu({ menu, onClose, onRecall, onOverwrite, onRecapture, 
     );
 }
 
-// ────────────────────────────────────────────────────────────────────────────
-// AnimRecorderModal — opens when user starts a new animation recording.
-// Two modes: GUIDED (default, captures start/end positions) and MANUAL
-// (records joystick freehand at 30Hz via the existing animRecording pipeline).
-// ────────────────────────────────────────────────────────────────────────────
-function AnimRecorderModal({
-    slot, cam, existing, recState,
-    onClose, onSendCommand,
-    onPTZMove, onPTZStop, onPTZRecallPreset,
-    ptzSpeed, zoomSpeed,
-    onAnimStartRecording, onAnimStopRecording, onAnimCancelRecording,
-    onSaveAnimPreset,
-}) {
-    const cameraId = cam?.id;
-    // Remember last-used mode for this session.
-    const [mode, setMode] = React.useState(() => window.__paioLastRecMode || 'guided');
-    React.useEffect(() => { window.__paioLastRecMode = mode; }, [mode]);
-
-    const [name, setName] = React.useState(existing?.label || '');
-    // Guided animations now use a PTZ-speed slider instead of a raw duration
-    // input. 0.2–2.0 mirrors the main workspace pan/tilt slider; the
-    // estimated total duration is derived (4 s baseline at 1.0×). The slider
-    // value is also serialised on the preset so handleAnimPlay can push it
-    // back to the camera as VISCA preset-speed before each recall.
-    const [speed, setSpeed] = React.useState(() => existing?.presetSpeed || 1.0);
-    const estDurationMs = Math.max(500, Math.round(4000 / speed));
-    // Playback mode lives on the tile after save; the modal only carries
-    // through whatever the existing preset had so a re-record doesn't
-    // accidentally reset Loop/Bounce back to Once.
-    const loopMode = existing?.loopMode || 'none';
-
-    // Guided substate.
-    const [startCaptured, setStartCaptured] = React.useState(false);
-    const [endCaptured, setEndCaptured] = React.useState(false);
-    const startPresetId = 100 + slot;
-    const endPresetId = 110 + slot;
-
-    // Local AF + tracking state for the embedded PTZ controls. Independent
-    // of the main card's state — both surfaces just dispatch VISCA
-    // commands; the camera holds the canonical state.
-    const [afMode, setAfMode] = React.useState('auto');
-    const [trackingEnabled, setTrackingEnabled] = React.useState(false);
-    const selectAfMode = (m) => {
-        if (!cameraId) return;
-        setAfMode(m);
-        if (m === 'auto') onSendCommand('PTZ_FOCUS', { camera_id: cameraId, mode: 'auto' });
-        else if (m === 'one_push') onSendCommand('PTZ_FOCUS', { camera_id: cameraId, mode: 'one_push' });
-        else if (m === 'manual') onSendCommand('PTZ_FOCUS', { camera_id: cameraId, mode: 'manual_lock' });
-    };
-    const toggleTracking = () => {
-        if (!cameraId) return;
-        const next = !trackingEnabled;
-        setTrackingEnabled(next);
-        onSendCommand('PTZ_TRACKING', { camera_id: cameraId, enabled: next });
-    };
-
-    // Live-preview replay: once both positions are captured we automatically
-    // replay the move (recall start → settle → recall end) so the operator
-    // can judge the chosen speed against what the camera actually does. The
-    // preview re-runs whenever speed changes; the setSpeed setter is debounced
-    // so dragging the slider doesn't spam VISCA commands.
-    //
-    // IMPORTANT: onSendCommand and onPTZRecallPreset are prop functions that
-    // get a new reference on every parent render (e.g. whenever the camera
-    // stream state updates). Including them in useCallback deps causes
-    // runPreview to re-create each render → the useEffect below fires again
-    // → camera bounces back and forth in a loop. Fix: stable refs so
-    // runPreview itself has a stable identity.
-    const speedRef = React.useRef(speed);
-    speedRef.current = speed;
-    const onSendCommandRef = React.useRef(onSendCommand);
-    onSendCommandRef.current = onSendCommand;
-    const onPTZRecallPresetRef = React.useRef(onPTZRecallPreset);
-    onPTZRecallPresetRef.current = onPTZRecallPreset;
-    const previewTimerRef = React.useRef(null);
-    const previewEndTimerRef = React.useRef(null);
-    const runPreview = React.useCallback(() => {
-        if (!cameraId || !startCaptured || !endCaptured) return;
-        // Cancel any in-flight end-recall from a previous preview run.
-        if (previewEndTimerRef.current) clearTimeout(previewEndTimerRef.current);
-        const viscaSpeed = Math.max(1, Math.min(24, Math.round(12 * speedRef.current)));
-        // Send speed command first, then wait 80ms for the camera to latch it
-        // before issuing the recall. Without the delay the recall races ahead
-        // and executes at the previous speed.
-        onSendCommandRef.current('PTZ_SET_PRESET_SPEED', { camera_id: cameraId, speed: viscaSpeed });
-        previewEndTimerRef.current = setTimeout(() => {
-            onPTZRecallPresetRef.current && onPTZRecallPresetRef.current(cameraId, startPresetId);
-            previewEndTimerRef.current = setTimeout(() => {
-                previewEndTimerRef.current = null;
-                onPTZRecallPresetRef.current && onPTZRecallPresetRef.current(cameraId, endPresetId);
-            }, 1500);
-        }, 80);
-    }, [cameraId, startCaptured, endCaptured, startPresetId, endPresetId]);
-    // Clean up end-recall timer on unmount.
-    React.useEffect(() => () => {
-        if (previewEndTimerRef.current) clearTimeout(previewEndTimerRef.current);
-    }, []);
-    React.useEffect(() => {
-        if (!startCaptured || !endCaptured) return;
-        // Debounce so slider drags don't fire a recall per pixel.
-        if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
-        previewTimerRef.current = setTimeout(runPreview, 400);
-        return () => { if (previewTimerRef.current) clearTimeout(previewTimerRef.current); };
-    }, [speed, startCaptured, endCaptured, runPreview]);
-
-    // Manual substate — driven by App.jsx's animRecording state plus a
-    // synthetic timer for the displayed elapsed seconds.
-    const isManualRecording = !!recState && recState.slot === slot;
-    const [manualElapsed, setManualElapsed] = React.useState(0);
-    React.useEffect(() => {
-        if (!isManualRecording) { setManualElapsed(0); return; }
-        const t0 = recState.startTime || Date.now();
-        const id = setInterval(() => setManualElapsed((Date.now() - t0) / 1000), 100);
-        return () => clearInterval(id);
-    }, [isManualRecording, recState]);
-
-    // Capture an 8-frame thumbnail strip during a manual recording. Sampling
-    // starts when recording begins and stops when it ends or when we hit 48
-    // frames (6 s at 8 fps). Kept renderer-side so we can use the existing
-    // <video> registry instead of plumbing through Python.
-    const thumbFramesRef = React.useRef([]);
-    React.useEffect(() => {
-        if (!isManualRecording) return;
-        thumbFramesRef.current = [];
-        const id = setInterval(() => {
-            if (thumbFramesRef.current.length >= 48) return;
-            const f = captureVideoFrame(cameraId, { width: 160, height: 90, quality: 0.6 });
-            if (f) thumbFramesRef.current.push(f);
-        }, 125); // ≈ 8 fps
-        return () => clearInterval(id);
-    }, [isManualRecording, cameraId]);
-
-    const captureStart = () => {
-        onSendCommand('PTZ_STORE_PRESET', { camera_id: cameraId, preset_id: startPresetId });
-        setStartCaptured(true);
-    };
-    const captureEnd = () => {
-        onSendCommand('PTZ_STORE_PRESET', { camera_id: cameraId, preset_id: endPresetId });
-        setEndCaptured(true);
-    };
-
-    const handleManualToggle = () => {
-        if (isManualRecording) {
-            onAnimStopRecording(cameraId);
-        } else {
-            onAnimStartRecording(slot, cameraId);
-        }
-    };
-
-    // "Has something to save" — true once a manual recording exists OR is
-    // actively in progress (in which case clicking SAVE stops AND saves).
-    const hasManualRecording = !!(existing && existing.keyframes?.length);
-    const canSave = mode === 'guided'
-        ? (startCaptured && endCaptured)
-        : (isManualRecording || hasManualRecording);
-
-    const handleSave = () => {
-        if (mode === 'guided') {
-            if (!startCaptured || !endCaptured) return;
-            // Guided animations are 2-keyframe recall-based: settle on start,
-            // then recall end. The chosen `speed` is stored on the preset and
-            // pushed to the camera as VISCA preset-speed before each recall
-            // at playback time (handleAnimPlay in App.jsx). Duration is
-            // derived from speed (4 s baseline at 1.0×) and drives the
-            // scrubber + loop/bounce cycle timing.
-            const duration = estDurationMs;
-            const endDelay = Math.min(600, Math.max(80, Math.floor(duration * 0.1)));
-            const guidedThumb = captureVideoFrame(cameraId, { width: 160, height: 90, quality: 0.7 });
-            const preset = {
-                label: name.trim() || null,
-                duration,
-                presetSpeed: speed,
-                loopMode,
-                startPresetId,
-                endPresetId,
-                recordingMode: 'guided',
-                keyframes: [{ t: endDelay, cmd: { recall_preset: endPresetId } }],
-                thumb: guidedThumb
-                    ? { kind: 'still-fallback', frames: [guidedThumb], fps: 1 }
-                    : null,
-            };
-            onSaveAnimPreset(cameraId, slot, preset);
-            onClose();
-            return;
-        }
-        // Manual mode — if still recording, stop first so the base preset is
-        // committed before we merge the modal's label/loop/thumb on top.
-        if (isManualRecording) onAnimStopRecording(cameraId);
-        const frames = thumbFramesRef.current.slice();
-        onSaveAnimPreset(cameraId, slot, {
-            label: name.trim() || null,
-            loopMode,
-            recordingMode: 'manual',
-            thumb: frames.length ? { kind: 'gif-frames', frames, fps: 8 } : null,
-        }, { mergeExisting: true });
-        onClose();
-    };
-
-    const handleCancel = () => {
-        if (isManualRecording && onAnimCancelRecording) onAnimCancelRecording(cameraId);
-        onClose();
-    };
-
-    return (
-        <div className="rec-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) handleCancel(); }}>
-            <div className="rec-modal" onMouseDown={(e) => e.stopPropagation()}>
-                <div className="rec-head">
-                    <div className="rec-head-title">
-                        <span className="rec-dot" />
-                        <span>RECORD ANIMATION · SLOT {slot}</span>
-                    </div>
-                    <button className="rec-close" type="button" onClick={handleCancel} title="Cancel">
-                        <PresetIcon name="close" size={10} />
-                    </button>
-                </div>
-
-                <div className="rec-mode-tabs">
-                    <div className={`rec-mode-tab${mode === 'guided' ? ' on' : ''}`} onClick={() => setMode('guided')}>
-                        <div className="t-title"><PresetIcon name="capture" size={10} /> GUIDED</div>
-                        <div className="t-desc">Capture start &amp; end positions. Camera glides between them.</div>
-                    </div>
-                    <div className={`rec-mode-tab${mode === 'manual' ? ' on' : ''}`} onClick={() => setMode('manual')}>
-                        <div className="t-title"><PresetIcon name="rec" size={10} /> MANUAL</div>
-                        <div className="t-desc">Hit record, fly the joystick, hit stop.</div>
-                    </div>
-                </div>
-
-                <div className="rec-body">
-                    {/* Left column: camera mirror + PTZ controls */}
-                    <div className="rec-left-col">
-                        {cam?.stream_url && cameraId ? (
-                            <div className="rec-stage">
-                                <PtzStreamMirror cameraId={cameraId} />
-                            </div>
-                        ) : (
-                            <div className="rec-stage rec-stage-empty">No stream configured</div>
-                        )}
-
-                    <div className="rec-controls">
-                        <V1Joystick
-                            onMove={(d) => cameraId && onPTZMove && onPTZMove(cameraId, d)}
-                            onStop={() => cameraId && onPTZStop && onPTZStop(cameraId)}
-                            speedMultiplier={ptzSpeed}
-                        />
-                        <div className="rec-controls-right">
-                            <div className="rec-zoom">
-                                <span className="rec-ctrl-label">ZOOM</span>
-                                <button
-                                    type="button" className="rec-zoom-btn"
-                                    onMouseDown={() => cameraId && onPTZMove && onPTZMove(cameraId, { direction: 'zoom_out', speed: zoomSpeed })}
-                                    onMouseUp={() => cameraId && onPTZStop && onPTZStop(cameraId)}
-                                    onMouseLeave={(e) => { if (e.buttons) cameraId && onPTZStop && onPTZStop(cameraId); }}
-                                >−</button>
-                                <button
-                                    type="button" className="rec-zoom-btn"
-                                    onMouseDown={() => cameraId && onPTZMove && onPTZMove(cameraId, { direction: 'zoom_in', speed: zoomSpeed })}
-                                    onMouseUp={() => cameraId && onPTZStop && onPTZStop(cameraId)}
-                                    onMouseLeave={(e) => { if (e.buttons) cameraId && onPTZStop && onPTZStop(cameraId); }}
-                                >+</button>
-                            </div>
-                            <div className="rec-af-row">
-                                <span className="rec-ctrl-label">FOCUS</span>
-                                <div className="af-mode-pick">
-                                    {[['auto', 'AF'], ['one_push', 'One'], ['manual', 'Man']].map(([m, lbl]) => (
-                                        <button
-                                            key={m}
-                                            type="button"
-                                            className={`focus-btn${afMode === m ? ' active' : ''}`}
-                                            onClick={() => selectAfMode(m)}
-                                        >{lbl}</button>
-                                    ))}
-                                </div>
-                                <button
-                                    type="button"
-                                    className={`focus-btn${trackingEnabled ? ' active' : ''} rec-track-btn`}
-                                    onClick={toggleTracking}
-                                    title="Toggle onboard auto-tracking"
-                                >TRACK</button>
-                            </div>
-                        </div>
-                    </div>
-                    </div>{/* end rec-left-col */}
-
-                    {/* Right column: capture steps, speed, name */}
-                    <div className="rec-right-col">
-                    {mode === 'guided' ? (
-                        <>
-                            <div className={`rec-step${startCaptured ? ' done' : ' active'}`}>
-                                <div className="rec-step-n">1</div>
-                                <div>
-                                    <div className="rec-step-lbl">START POSITION</div>
-                                    <span className="rec-step-sub">
-                                        {startCaptured ? `Captured · slot ${startPresetId}` : 'Position the camera, then capture'}
-                                    </span>
-                                </div>
-                                <button
-                                    type="button"
-                                    className={`rec-step-btn${startCaptured ? ' ghost' : ' primary'}`}
-                                    onClick={captureStart}
-                                >{startCaptured ? 'RECAPTURE' : 'CAPTURE'}</button>
-                            </div>
-                            <div className={`rec-step${endCaptured ? ' done' : (startCaptured ? ' active' : '')}`}>
-                                <div className="rec-step-n">2</div>
-                                <div>
-                                    <div className="rec-step-lbl">END POSITION</div>
-                                    <span className="rec-step-sub">
-                                        {endCaptured
-                                            ? `Captured · slot ${endPresetId}`
-                                            : startCaptured ? 'Move camera with joystick, then capture' : 'Capture START first'}
-                                    </span>
-                                </div>
-                                <button
-                                    type="button"
-                                    className={`rec-step-btn${endCaptured ? ' ghost' : ' primary'}`}
-                                    disabled={!startCaptured}
-                                    onClick={captureEnd}
-                                >{endCaptured ? 'RECAPTURE' : 'CAPTURE'}</button>
-                            </div>
-
-                            {/* Speed slider — replaces the old fixed-duration input. The
-                                estimated total duration is derived (4 s baseline at 1.0×)
-                                so the operator can see what their move will feel like
-                                before saving. Live preview re-runs on change. */}
-                            <div className="rec-speed">
-                                <div className="rec-speed-head">
-                                    <span className="rec-ctrl-label">PTZ SPEED</span>
-                                    <span className="rec-speed-est">
-                                        <span className="rec-speed-val">{speed.toFixed(1)}×</span>
-                                        <span className="rec-speed-dur">~{(estDurationMs / 1000).toFixed(1)}s</span>
-                                    </span>
-                                </div>
-                                <input
-                                    type="range" min="0.2" max="2" step="0.1"
-                                    value={speed}
-                                    onChange={(e) => setSpeed(parseFloat(e.target.value))}
-                                    className="v1-slider"
-                                />
-                                {startCaptured && endCaptured && (
-                                    <button
-                                        type="button"
-                                        className="rec-step-btn rec-preview-btn"
-                                        onClick={runPreview}
-                                        title="Re-run the move at the current speed"
-                                    >▶ PREVIEW MOVE</button>
-                                )}
-                            </div>
-                        </>
-                    ) : (
-                        <div className="rec-manual-stage">
-                            <div className="rec-manual-rec">
-                                <button
-                                    type="button"
-                                    className={`rec-manual-rec-btn${isManualRecording ? ' recording' : ''}`}
-                                    onClick={handleManualToggle}
-                                    title={isManualRecording ? 'Stop recording' : 'Start recording'}
-                                >
-                                    <div className={`inner${isManualRecording ? ' recording' : ' idle'}`} />
-                                </button>
-                                <div className="rec-manual-status">
-                                    <span className={`lbl${isManualRecording ? '' : ' idle'}`}>
-                                        {isManualRecording ? '● REC · move the joystick' : 'PRESS TO RECORD'}
-                                    </span>
-                                    <span className="sub">Captures pan/tilt/zoom · saves an 8 fps GIF preview from the live stream</span>
-                                </div>
-                                <span className="rec-manual-time">{manualElapsed.toFixed(1)}s</span>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Playback mode (Once / Loop / Bounce) lives on the saved
-                        preset tile, not here — the cycle pill in the tile's
-                        foot updates the stored mode immediately. The modal
-                        keeps the prior mode in state so re-recording an
-                        existing slot doesn't silently reset it. */}
-
-                    <div className="rec-meta">
-                        <div className="rec-meta-row rec-meta-row-name">
-                            <label>NAME</label>
-                            <input
-                                className="rec-input"
-                                value={name}
-                                onChange={(e) => setName(e.target.value)}
-                                placeholder={`Preset ${slot}`}
-                            />
-                        </div>
-                    </div>
-                    </div>{/* end rec-right-col */}
-                </div>{/* end rec-body */}
-
-                <div className="rec-foot">
-                    <button type="button" className="rec-foot-btn" onClick={handleCancel}>CANCEL</button>
-                    <button
-                        type="button"
-                        className="rec-foot-btn primary"
-                        disabled={!canSave}
-                        onClick={handleSave}
-                    >
-                        {mode === 'manual'
-                            ? (isManualRecording ? 'STOP & SAVE' : `SAVE TO SLOT ${slot}`)
-                            : `SAVE TO SLOT ${slot}`}
-                    </button>
-                </div>
-            </div>
-        </div>
-    );
-}
 
 // ────────────────────────────────────────────────────────────────────────────
 // V1ATEMCard
