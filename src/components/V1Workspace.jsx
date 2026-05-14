@@ -1332,19 +1332,37 @@ function AnimRecorderModal({
     // can judge the chosen speed against what the camera actually does. The
     // preview re-runs whenever speed changes; the setSpeed setter is debounced
     // so dragging the slider doesn't spam VISCA commands.
+    //
+    // IMPORTANT: onSendCommand and onPTZRecallPreset are prop functions that
+    // get a new reference on every parent render (e.g. whenever the camera
+    // stream state updates). Including them in useCallback deps causes
+    // runPreview to re-create each render → the useEffect below fires again
+    // → camera bounces back and forth in a loop. Fix: stable refs so
+    // runPreview itself has a stable identity.
     const speedRef = React.useRef(speed);
     speedRef.current = speed;
+    const onSendCommandRef = React.useRef(onSendCommand);
+    onSendCommandRef.current = onSendCommand;
+    const onPTZRecallPresetRef = React.useRef(onPTZRecallPreset);
+    onPTZRecallPresetRef.current = onPTZRecallPreset;
     const previewTimerRef = React.useRef(null);
+    const previewEndTimerRef = React.useRef(null);
     const runPreview = React.useCallback(() => {
         if (!cameraId || !startCaptured || !endCaptured) return;
+        // Cancel any in-flight end-recall from a previous preview run.
+        if (previewEndTimerRef.current) clearTimeout(previewEndTimerRef.current);
         const viscaSpeed = Math.max(1, Math.min(24, Math.round(12 * speedRef.current)));
-        onSendCommand('PTZ_SET_PRESET_SPEED', { camera_id: cameraId, speed: viscaSpeed });
-        onPTZRecallPreset && onPTZRecallPreset(cameraId, startPresetId);
-        setTimeout(() => {
-            if (!cameraId) return;
-            onPTZRecallPreset && onPTZRecallPreset(cameraId, endPresetId);
+        onSendCommandRef.current('PTZ_SET_PRESET_SPEED', { camera_id: cameraId, speed: viscaSpeed });
+        onPTZRecallPresetRef.current && onPTZRecallPresetRef.current(cameraId, startPresetId);
+        previewEndTimerRef.current = setTimeout(() => {
+            previewEndTimerRef.current = null;
+            onPTZRecallPresetRef.current && onPTZRecallPresetRef.current(cameraId, endPresetId);
         }, 1500);
-    }, [cameraId, startCaptured, endCaptured, startPresetId, endPresetId, onPTZRecallPreset, onSendCommand]);
+    }, [cameraId, startCaptured, endCaptured, startPresetId, endPresetId]);
+    // Clean up end-recall timer on unmount.
+    React.useEffect(() => () => {
+        if (previewEndTimerRef.current) clearTimeout(previewEndTimerRef.current);
+    }, []);
     React.useEffect(() => {
         if (!startCaptured || !endCaptured) return;
         // Debounce so slider drags don't fire a recall per pixel.
