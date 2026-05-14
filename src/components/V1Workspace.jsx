@@ -1352,12 +1352,17 @@ function AnimRecorderModal({
         // Cancel any in-flight end-recall from a previous preview run.
         if (previewEndTimerRef.current) clearTimeout(previewEndTimerRef.current);
         const viscaSpeed = Math.max(1, Math.min(24, Math.round(12 * speedRef.current)));
+        // Send speed command first, then wait 80ms for the camera to latch it
+        // before issuing the recall. Without the delay the recall races ahead
+        // and executes at the previous speed.
         onSendCommandRef.current('PTZ_SET_PRESET_SPEED', { camera_id: cameraId, speed: viscaSpeed });
-        onPTZRecallPresetRef.current && onPTZRecallPresetRef.current(cameraId, startPresetId);
         previewEndTimerRef.current = setTimeout(() => {
-            previewEndTimerRef.current = null;
-            onPTZRecallPresetRef.current && onPTZRecallPresetRef.current(cameraId, endPresetId);
-        }, 1500);
+            onPTZRecallPresetRef.current && onPTZRecallPresetRef.current(cameraId, startPresetId);
+            previewEndTimerRef.current = setTimeout(() => {
+                previewEndTimerRef.current = null;
+                onPTZRecallPresetRef.current && onPTZRecallPresetRef.current(cameraId, endPresetId);
+            }, 1500);
+        }, 80);
     }, [cameraId, startCaptured, endCaptured, startPresetId, endPresetId]);
     // Clean up end-recall timer on unmount.
     React.useEffect(() => () => {

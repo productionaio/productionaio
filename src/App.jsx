@@ -612,7 +612,7 @@ function App() {
         });
     };
 
-    const handleAnimPlay = (slotId, cameraId) => {
+    const handleAnimPlay = async (slotId, cameraId) => {
         const cam = cameraId || selectedCamera;
         if (!cam) return;
         // Don't play on a camera that's currently recording. Other cameras can
@@ -651,9 +651,11 @@ function App() {
         // at the operator-selected pace. Cameras that don't support VISCA
         // CAM_PresetSpeed silently ignore it. Mapping: 0.2-2.0 UI multiplier
         // → 1-24 VISCA preset speed (12 ≈ 1.0x default).
+        // IMPORTANT: await the speed command before recalling — the recall
+        // races ahead and executes at the old speed if we don't wait.
         if (preset.recordingMode === 'guided' && preset.presetSpeed != null) {
             const viscaSpeed = Math.max(1, Math.min(24, Math.round(12 * preset.presetSpeed)));
-            handleCommand('PTZ_SET_PRESET_SPEED', { camera_id: cam, speed: viscaSpeed }).catch(() => {});
+            await handleCommand('PTZ_SET_PRESET_SPEED', { camera_id: cam, speed: viscaSpeed }).catch(() => {});
         }
 
         handlePTZRecallPreset(cam, startPresetId);

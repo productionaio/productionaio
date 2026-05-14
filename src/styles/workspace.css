@@ -730,7 +730,7 @@
     padding: 24px;
 }
 .rec-modal {
-    width: 560px; max-height: calc(100vh - 48px);
+    width: 680px; max-height: calc(100vh - 48px);
     display: flex; flex-direction: column;
     background: var(--card);
     border: 1px solid var(--line-strong);
@@ -883,7 +883,7 @@
 .rec-body {
     padding: 14px;
     display: flex; flex-direction: column; gap: 12px;
-    overflow-y: auto;
+    overflow: hidden;
 }
 
 /* Guided steps */
