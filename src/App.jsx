@@ -646,6 +646,16 @@ function App() {
         }));
         animLoopActive.current[cam] = loopMode !== 'none' ? { slot: slotId } : null;
 
+        // For guided animations, push the chosen preset-recall speed to the
+        // camera before the first recall so both start and end recalls move
+        // at the operator-selected pace. Cameras that don't support VISCA
+        // CAM_PresetSpeed silently ignore it. Mapping: 0.2-2.0 UI multiplier
+        // → 1-24 VISCA preset speed (12 ≈ 1.0x default).
+        if (preset.recordingMode === 'guided' && preset.presetSpeed != null) {
+            const viscaSpeed = Math.max(1, Math.min(24, Math.round(12 * preset.presetSpeed)));
+            handleCommand('PTZ_SET_PRESET_SPEED', { camera_id: cam, speed: viscaSpeed }).catch(() => {});
+        }
+
         handlePTZRecallPreset(cam, startPresetId);
 
         const runKeyframe = (cmd) => {

@@ -223,6 +223,9 @@ class ViscaSimulator:
             self.zoom = p['zoom']
         print(f"  📍 VISCA [SIM]: Camera {self.camera_id} recalled preset {preset_id}")
 
+    def set_preset_speed(self, speed):
+        print(f"  📍 VISCA [SIM]: Camera {self.camera_id} preset speed -> {speed}")
+
     def set_focus_mode(self, mode):
         print(f"  🔍 VISCA [SIM]: Camera {self.camera_id} focus mode -> {mode}")
 
@@ -528,17 +531,17 @@ def store_preset(camera_id, preset_id):
 def recall_preset(camera_id, preset_id):
     """
     Recall a stored PTZ preset.
-    
+
     Args:
         camera_id (str): Camera identifier
         preset_id (int): Preset number (typically 0-127)
     """
     global _visca_clients
-    
+
     if camera_id not in _visca_clients:
         print(f"  ⚠️  VISCA: Camera {camera_id} not connected. Recall preset {preset_id} (simulated)")
         return False
-    
+
     try:
         client = _visca_clients[camera_id]
         client.recall_preset(preset_id)
@@ -546,6 +549,39 @@ def recall_preset(camera_id, preset_id):
         return True
     except Exception as e:
         print(f"  ❌ VISCA Error recalling preset for {camera_id}: {e}")
+        return False
+
+
+def set_preset_speed(camera_id, speed):
+    """
+    Set the speed used for subsequent preset recalls. VISCA standard:
+    81 01 06 01 0p FF  where p is 01-18 (1-24 decimal).
+
+    Most PTZOptics / Sony / Lumens cameras honour this; cameras that don't
+    silently ignore it, so this is safe to call defensively before recall.
+
+    Args:
+        camera_id (str): Camera identifier
+        speed (int): 1-24 (clamped). Higher = faster.
+    """
+    global _visca_clients
+
+    speed = max(1, min(24, int(speed)))
+
+    if camera_id not in _visca_clients:
+        print(f"  ⚠️  VISCA: Camera {camera_id} not connected. Preset speed {speed} (simulated)")
+        return False
+
+    try:
+        client = _visca_clients[camera_id]
+        if isinstance(client, ViscaSimulator):
+            client.set_preset_speed(speed)
+            return True
+        # Raw VISCA packet: 81 01 06 01 0p FF
+        cmd = bytes([0x81, 0x01, 0x06, 0x01, speed, 0xFF])
+        return send_raw_visca(camera_id, cmd)
+    except Exception as e:
+        print(f"  ❌ VISCA Error setting preset speed for {camera_id}: {e}")
         return False
 
 def get_status():

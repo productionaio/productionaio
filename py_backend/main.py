@@ -137,7 +137,7 @@ except ImportError as e:
     sys.exit(1)
 
 try:
-    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status, send_visca_focus_command, send_visca_tracking_command, set_visca_notify_fn, get_saved_presets, clear_saved_preset
+    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status, send_visca_focus_command, send_visca_tracking_command, set_visca_notify_fn, get_saved_presets, clear_saved_preset, set_preset_speed
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status, get_atem_labels, set_atem_notify_fn
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
@@ -272,6 +272,17 @@ def dispatch_command(cmd_type, data):
         slots = get_saved_presets(camera_id)
         response["message"] = f"{len(slots)} preset(s) saved for {camera_id}"
         response["preset_slots"] = slots
+
+    elif cmd_type == 'PTZ_SET_PRESET_SPEED':
+        # Sets the camera's preset-recall speed (VISCA CAM_PresetSpeed).
+        # Used by guided animations to control how fast the move from
+        # start → end executes. Cameras that don't support the command
+        # ignore it silently, so the call is always safe.
+        camera_id = data.get('camera_id', 'default')
+        speed = int(data.get('speed', 12))
+        success = set_preset_speed(camera_id, speed)
+        response["message"] = f"Preset speed {speed} set for {camera_id}"
+        response["success"] = success
 
     elif cmd_type == 'CLEAR_PRESET':
         # Frontend tells the backend the user deleted a preset entry in the

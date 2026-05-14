@@ -654,28 +654,6 @@
     box-shadow: 0 0 0 1px var(--active), 0 0 12px rgba(37,99,235,0.35);
 }
 
-/* Live hover preview — fades a fresh frame from the current stream over the
- * stored thumb so the user can compare "what's saved" vs "what's there now". */
-.preset-tile-hover {
-    position: absolute; inset: 0;
-    width: 100%; height: 100%; object-fit: cover;
-    z-index: 6;
-    opacity: 0.9;
-    animation: preset-hover-in 0.15s ease-out;
-}
-.preset-tile-hover::after {
-    content: 'LIVE';
-    position: absolute; right: 3px; bottom: 2px;
-    font-family: var(--mono-v1); font-size: 7px; letter-spacing: 0.1em;
-    color: rgba(255,255,255,0.85);
-    background: rgba(37,99,235,0.85);
-    padding: 0 3px; border-radius: 1px;
-}
-@keyframes preset-hover-in {
-    from { opacity: 0; }
-    to   { opacity: 0.9; }
-}
-
 /* Hardware-preset marker — camera glyph centred in the thumb when a still
  * preset has no captured image (position lives on-camera only). The
  * preset's name still shows in the tile-name row below. */
@@ -752,7 +730,7 @@
     padding: 24px;
 }
 .rec-modal {
-    width: 460px; max-height: calc(100vh - 48px);
+    width: 560px; max-height: calc(100vh - 48px);
     display: flex; flex-direction: column;
     background: var(--card);
     border: 1px solid var(--line-strong);
@@ -761,6 +739,94 @@
     overflow: hidden;
     font-family: var(--sans-v1);
 }
+
+/* Embedded live preview + camera controls inside the recorder modal so the
+ * operator can frame start/end without leaving the dialog. Stream is a
+ * second PtzStreamPreview instance — the shared video registry tracks both. */
+.rec-stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #000;
+    border-bottom: 1px solid var(--line);
+    overflow: hidden;
+    flex-shrink: 0;
+}
+.rec-stage .ptz-preview {
+    position: absolute; inset: 0; aspect-ratio: auto; border-bottom: none;
+}
+.rec-stage-empty {
+    display: flex; align-items: center; justify-content: center;
+    color: var(--fg-dim);
+    font-family: var(--mono-v1); font-size: 11px; letter-spacing: 0.1em;
+    background: repeating-linear-gradient(45deg, #0a0d12 0 6px, #0d1118 6px 12px);
+}
+.rec-controls {
+    display: flex; align-items: stretch; gap: 12px;
+    padding: 10px 14px;
+    background: #11141a;
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+}
+.rec-controls .v1-joystick {
+    flex: 0 0 auto;
+}
+.rec-controls-right {
+    flex: 1; min-width: 0;
+    display: flex; flex-direction: column; gap: 8px; justify-content: center;
+}
+.rec-ctrl-label {
+    font-family: var(--mono-v1); font-size: 9px; letter-spacing: 0.12em;
+    color: var(--fg-dim);
+    text-transform: uppercase;
+}
+.rec-zoom {
+    display: flex; align-items: center; gap: 8px;
+}
+.rec-zoom-btn {
+    width: 32px; height: 28px;
+    background: var(--card-2); border: 1px solid var(--line); border-radius: 4px;
+    color: var(--fg); cursor: pointer;
+    font-family: var(--mono-v1); font-size: 16px; line-height: 1;
+}
+.rec-zoom-btn:hover { background: var(--card-3); border-color: var(--line-strong); }
+.rec-zoom-btn:active { background: var(--active-bg); border-color: var(--active); }
+.rec-af-row {
+    display: flex; align-items: center; gap: 8px;
+}
+.rec-af-row .af-mode-pick { flex: 1; }
+.rec-track-btn { flex: 0 0 auto; padding: 0 10px; }
+
+/* PTZ speed slider inside the guided flow — replaces the static duration
+ * input. The estimated duration is derived from speed (4 s baseline at 1.0×). */
+.rec-speed {
+    padding: 10px;
+    background: var(--card-2);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    display: flex; flex-direction: column; gap: 6px;
+}
+.rec-speed-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+}
+.rec-speed-est {
+    display: inline-flex; align-items: baseline; gap: 8px;
+    font-family: var(--mono-v1);
+}
+.rec-speed-val {
+    color: var(--fg); font-size: 12px; font-weight: 500;
+}
+.rec-speed-dur {
+    color: var(--fg-dim); font-size: 10px; letter-spacing: 0.04em;
+}
+.rec-preview-btn {
+    align-self: flex-start;
+    margin-top: 4px;
+}
+
+/* Name field is the only meta-row now (duration is derived), so let it
+ * span the full width of the meta block. */
+.rec-meta-row-name { grid-column: 1 / -1; }
 .rec-head {
     display: flex; align-items: center; justify-content: space-between;
     padding: 10px 14px;
