@@ -419,7 +419,9 @@ def _safe_video_source_int(me_input_obj, label: str = "") -> Optional[int]:
     except ValueError as exc:
         # Enum construction failed — log once so we know the raw value
         print(f"  ℹ️  ATEM: {label} videoSource enum mismatch: {exc!r} — trying raw fallback", flush=True)
-    except Exception:
+    except Exception as exc:
+        # Log the actual exception type so we can diagnose the root cause
+        print(f"  ℹ️  ATEM: {label} videoSource ({type(exc).__name__}): {exc!r}", flush=True)
         return None
 
     # Fallback: try common internal attribute names for the backing raw int
