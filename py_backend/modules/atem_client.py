@@ -398,6 +398,55 @@ def _detect_input_count(switcher) -> int:
     return result
 
 
+def _safe_video_source_int(me_input_obj, label: str = "") -> Optional[int]:
+    """Extract videoSource as a plain int, bypassing PyATEMMax's enum conversion.
+
+    PyATEMMax converts the raw ATEM integer to an ATEMVideoSources enum member.
+    On some firmware, the raw value isn't in the enum (e.g. internal sources,
+    newer hardware), causing ValueError during enum construction — before we
+    even get a chance to call int().
+
+    We try several fallback paths to get the raw int directly:
+      1. Normal path: .videoSource.value (works on fully-supported firmware)
+      2. Backing attribute: ._videoSource (PyATEMMax stores the raw int here
+         before enum wrapping, though the attribute name isn't public API)
+      3. Other common names used in different PyATEMMax versions
+    """
+    # Normal path — works when the enum value is recognised
+    try:
+        src = me_input_obj.videoSource
+        return int(src.value if hasattr(src, 'value') else src)
+    except ValueError as exc:
+        # Enum construction failed — log once so we know the raw value
+        print(f"  ℹ️  ATEM: {label} videoSource enum mismatch: {exc!r} — trying raw fallback", flush=True)
+    except Exception:
+        return None
+
+    # Fallback: try common internal attribute names for the backing raw int
+    for attr in ('_videoSource', 'videoSourceInt', '_value', 'rawVideoSource', '_raw'):
+        try:
+            val = getattr(me_input_obj, attr)
+            if isinstance(val, int):
+                print(f"  ℹ️  ATEM: {label} read raw videoSource via .{attr} = {val}", flush=True)
+                return val
+            # Some versions store it as a type that int() can cast
+            return int(val)
+        except (AttributeError, TypeError, ValueError):
+            continue
+
+    # Last resort: inspect __dict__ / vars for any integer that looks like an input
+    try:
+        d = vars(me_input_obj)
+        for k, v in d.items():
+            if isinstance(v, int) and 0 < v <= 100:
+                print(f"  ℹ️  ATEM: {label} guessed raw videoSource from .{k} = {v}", flush=True)
+                return v
+    except Exception:
+        pass
+
+    return None
+
+
 def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
     """Return a state snapshot if connected and supported."""
     if atem_id not in _atem_clients:
@@ -427,14 +476,13 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
         # PyATEMMax: switcher.programInput[me].videoSource.value
         for me in range(4):  # ATEMs have up to 4 MEs
             try:
-                pgm_src = switcher.programInput[me].videoSource
-                pvw_src = switcher.previewInput[me].videoSource
-                # .value gives the int, but the object itself may also work.
-                # Note: ValueError is NOT caught by the outer except below —
-                # must be explicit. Some ATEM firmware returns an unrecognised
-                # enum value that raises ValueError inside int().
-                program = int(pgm_src.value if hasattr(pgm_src, 'value') else pgm_src)
-                preview = int(pvw_src.value if hasattr(pvw_src, 'value') else pvw_src)
+                program = _safe_video_source_int(
+                    switcher.programInput[me], f"{atem_id} pgm ME{me}")
+                preview = _safe_video_source_int(
+                    switcher.previewInput[me], f"{atem_id} pvw ME{me}")
+                if program is None or preview is None:
+                    # State not yet populated for this ME — stop here
+                    raise ValueError("videoSource unreadable")
                 out["mes"][str(me)] = {
                     "connected": True,
                     "program": program,
@@ -469,8 +517,7 @@ def _read_program_input(switcher, me: int) -> Optional[int]:
                 st = switcher._ensure_me(me)
                 return st.program
         else:
-            pgm_src = switcher.programInput[me].videoSource
-            return int(pgm_src.value if hasattr(pgm_src, 'value') else pgm_src)
+            return _safe_video_source_int(switcher.programInput[me])
     except Exception:
         return None
 
