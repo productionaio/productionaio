@@ -2361,7 +2361,7 @@ function App() {
                                     atemIp={connectedChurch?.atem_ip}
                                     atemState={atemState}
                                     sourceLabels={sourceLabels}
-                                    atemConnected={!!atemState && Object.values(deviceStatus.atem || {}).some(v => v.status === 'connected')}
+                                    atemConnected={Object.values(deviceStatus.atem || {}).length === 0 ? null : Object.values(deviceStatus.atem || {}).some(v => v.status === 'connected')}
                                     inputCount={atemState?.input_count || connectedChurch?.atem_inputs}
                                     onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
                                 />

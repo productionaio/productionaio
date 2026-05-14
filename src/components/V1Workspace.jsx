@@ -371,10 +371,17 @@ function V1PTZCard({
     const cam = cameras.find(c => c.id === selectedCamera) || cameras[0];
     const camStatus = cam ? deviceStatus.cameras?.[cam.id]?.status : null;
     const camConnected = camStatus === 'connected';
-    const camDotClass = camConnected ? '' : (camStatus === 'reconnecting' || camStatus === 'connecting') ? 'warn' : 'lost';
+    // Only treat the card as "offline" once the backend has actually reported a
+    // non-connected status. While camStatus is null/undefined (not yet received
+    // from the backend) we stay neutral so the card doesn't start at 0.45 opacity
+    // and snap bright the moment the first status poll comes back.
+    const camKnownOffline = !!camStatus && !camConnected
+        && camStatus !== 'connecting' && camStatus !== 'reconnecting';
+    const camDotClass = camConnected ? '' : !camStatus ? '' : (camStatus === 'reconnecting' || camStatus === 'connecting') ? 'warn' : 'lost';
     const camIp = cam?.ip || '';
     const camStatusLabel = camConnected
         ? camIp
+        : !camStatus ? ''
         : camStatus === 'reconnecting' || camStatus === 'connecting' ? 'CONNECTING' : 'OFFLINE';
 
     const selectAfMode = (mode) => {
@@ -416,7 +423,7 @@ function V1PTZCard({
     const lastRecalled = cam ? lastRecalledPreset[cam.id] : null;
 
     return (
-        <div className={`v1-card ptz-card${camConnected ? '' : ' offline'}`}>
+        <div className={`v1-card ptz-card${camKnownOffline ? ' offline' : ''}`}>
             <div className="v1-card-head">
                 <div className="v1-card-title">
                     <span className={`v1-conn-dot${camDotClass ? ' ' + camDotClass : ''}`} />
@@ -1296,10 +1303,10 @@ function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected,
     const fadeSeconds = (fadeFrames / 29.97).toFixed(1);
 
     return (
-        <div className={`v1-card atem-card${atemConnected ? '' : ' offline'}`}>
+        <div className={`v1-card atem-card${atemConnected === false ? ' offline' : ''}`}>
             <div className="v1-card-head">
                 <div className="v1-card-title">
-                    <span className={`v1-conn-dot${atemConnected ? '' : ' lost'}`} />
+                    <span className={`v1-conn-dot${atemConnected ? '' : atemConnected === null ? '' : ' lost'}`} />
                     <span>ATEM</span>
                 </div>
                 <div className="v1-card-actions">
