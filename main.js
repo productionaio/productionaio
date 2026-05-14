@@ -1283,13 +1283,27 @@ function createWindow() {
         height: 900,
         minWidth: 1200,
         minHeight: 700,
+        // Start hidden so the window isn't shown until the renderer is fully
+        // painted. This prevents the GPU compositor initialisation race from
+        // being visible — the user never sees the dark-before-bright frame.
+        show: false,
+        // Match the app's dark background so there's no white flash if the
+        // window does become visible before the CSS is applied.
+        backgroundColor: '#0a0c0f',
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false, // Simplifies IPC for MVP
             devTools: !app.isPackaged,
         }
     });
-    
+
+    // Show the window only once the renderer has finished its first paint.
+    // Without this, the window appears during GPU process init and the user
+    // sees the dark-then-bright compositing artifact.
+    mainWindow.once('ready-to-show', () => {
+        mainWindow.show();
+    });
+
     // Load the React app (will be served by react-scripts in dev mode)
     if (process.env.NODE_ENV === 'development') {
         mainWindow.loadURL('http://localhost:3000');
@@ -1632,6 +1646,13 @@ ipcMain.handle('get-network-interfaces', async () => {
 // dark-then-snap-to-bright jump that looks like an SDR→HDR transition.
 // Must be called before app.whenReady().
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
+// Prevent macOS from activating EDR (Extended Dynamic Range) for the Metal
+// compositor layer. On Apple Silicon, Chromium 120+ uses a CAMetalLayer for
+// GPU compositing; when it initialises, macOS EDR can boost the window's peak
+// brightness, making all content jump brighter once the GPU process is ready.
+// Disabling the CoreAnimation renderer falls back to an IOSurface path that
+// does not trigger EDR. Must be called before app.whenReady().
+app.commandLine.appendSwitch('disable-features', 'CoreAnimationRenderer');
 
 // App lifecycle
 app.whenReady().then(() => {
