@@ -227,8 +227,12 @@ function App() {
             } : {},
             cameras: validCameras.reduce((acc, cam) => {
                 const respStatus = respCams[cam.id]?.status;
+                // Use 'connecting' instead of 'disconnected' as the default seed so the
+                // PTZ card doesn't start at 0.45 opacity and snap bright when the first
+                // backend status poll comes back. The card treats 'connecting' as a
+                // neutral initialising state (no offline dim).
                 acc[cam.id] = {
-                    status: isSim ? 'connected' : (respStatus || 'disconnected'),
+                    status: isSim ? 'connected' : (respStatus || 'connecting'),
                     sim: isSim,
                 };
                 return acc;
@@ -2361,7 +2365,7 @@ function App() {
                                     atemIp={connectedChurch?.atem_ip}
                                     atemState={atemState}
                                     sourceLabels={sourceLabels}
-                                    atemConnected={Object.values(deviceStatus.atem || {}).length === 0 ? null : Object.values(deviceStatus.atem || {}).some(v => v.status === 'connected')}
+                                    atemConnected={!!atemState && Object.values(deviceStatus.atem || {}).some(v => v.status === 'connected')}
                                     inputCount={atemState?.input_count || connectedChurch?.atem_inputs}
                                     onCommand={(cmd) => handleATEMCommand(connectedChurch?.atem_id || 'atem1', cmd)}
                                 />
