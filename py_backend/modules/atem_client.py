@@ -261,13 +261,11 @@ def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
                 _emit_atem_status(atem_id, 'connected')
             else:
                 print(f"  ⚠️  ATEM: {atem_id} initial handshake timed out — handing off to reconnect loop", flush=True)
-                # Clean up the stuck PyATEMMax instance before creating a fresh
-                # one inside the reconnect loop. Without this the old instance
-                # keeps the UDP socket open and the reconnect attempt fails.
-                try:
-                    switcher.disconnect()
-                except Exception:
-                    pass
+                # Do NOT call switcher.disconnect() here. Sending a DISC packet
+                # to the ATEM causes it to enter a cooldown where it sends
+                # topology packets but won't complete the handshake, breaking
+                # every subsequent reconnect attempt. Let the instance go out
+                # of scope naturally — the OS reclaims the UDP socket on GC.
                 with _atem_lock:
                     _atem_clients.pop(atem_id, None)
                 _emit_atem_status(atem_id, 'reconnecting')
