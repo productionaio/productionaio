@@ -240,7 +240,10 @@ def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
 
         switcher = ATEMMax()
         print(f"  📡 ATEM: Connecting to {atem_id} at {atem_ip} (background)...", flush=True)
-        switcher.connect(atem_ip, connTimeout=60)
+        # A fresh instance in the reconnect loop always recovers cleanly, so we
+        # fail fast here (12 s) and let the reconnect loop handle the retry
+        # rather than blocking the UI for a full 60 s on a stuck handshake.
+        switcher.connect(atem_ip, connTimeout=12)
 
         # Register so get_status reports "connecting" and reconnect knows the IP
         with _atem_lock:
@@ -257,10 +260,17 @@ def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
                 print(f"  ✅ ATEM Connected to {atem_id} at {atem_ip}", flush=True)
                 _emit_atem_status(atem_id, 'connected')
             else:
-                print(f"  ❌ ATEM: {atem_id} at {atem_ip} did not connect within 60s", flush=True)
+                print(f"  ⚠️  ATEM: {atem_id} initial handshake timed out — handing off to reconnect loop", flush=True)
+                # Clean up the stuck PyATEMMax instance before creating a fresh
+                # one inside the reconnect loop. Without this the old instance
+                # keeps the UDP socket open and the reconnect attempt fails.
+                try:
+                    switcher.disconnect()
+                except Exception:
+                    pass
                 with _atem_lock:
                     _atem_clients.pop(atem_id, None)
-                _emit_atem_status(atem_id, 'disconnected')
+                _emit_atem_status(atem_id, 'reconnecting')
                 _start_atem_reconnect(atem_id, atem_ip)
 
         t = threading.Thread(target=_wait_for_connection, daemon=True,
