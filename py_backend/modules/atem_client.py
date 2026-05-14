@@ -171,6 +171,17 @@ def _start_atem_reconnect(atem_id: str, atem_ip: str) -> None:
                     _atem_clients[atem_id] = switcher
                     _atem_connecting[atem_id] = True
                 connected = switcher.waitForConnection(infinite=False)
+                # Firmware fallback: same issue as the initial connection path —
+                # waitForConnection can return False even when the ATEM is
+                # fully responsive.  Check inputProperties as a secondary signal.
+                if not connected:
+                    try:
+                        prop = switcher.inputProperties[1]
+                        if prop is not None:
+                            print(f"  ℹ️  ATEM: {atem_id} responsive via state check (reconnect)", flush=True)
+                            connected = True
+                    except Exception:
+                        pass
                 with _atem_lock:
                     _atem_connecting.pop(atem_id, None)
                 if connected:
@@ -254,6 +265,21 @@ def initialize_atem_connection(atem_id: str, atem_ip: str) -> bool:
         # Wait for handshake in a background daemon thread
         def _wait_for_connection():
             connected = switcher.waitForConnection(infinite=False)
+            # Firmware fallback: PyATEMMax's internal 'connected' event sometimes
+            # never fires on certain ATEM models even though the ATEM is fully
+            # responsive (we can read inputProperties and send commands).
+            # If waitForConnection returned False, check whether the ATEM is
+            # actually talking to us by reading inputProperties[1].  It gets
+            # populated within a few seconds of the UDP exchange starting, so
+            # this immediately succeeds where waitForConnection would loop.
+            if not connected:
+                try:
+                    prop = switcher.inputProperties[1]
+                    if prop is not None:
+                        print(f"  ℹ️  ATEM: {atem_id} responsive via state check — waitForConnection unreliable on this firmware", flush=True)
+                        connected = True
+                except Exception:
+                    pass
             with _atem_lock:
                 _atem_connecting.pop(atem_id, None)
             if connected:
