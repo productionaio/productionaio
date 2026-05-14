@@ -1627,6 +1627,12 @@ ipcMain.handle('get-network-interfaces', async () => {
     return interfaces;
 });
 
+// Force sRGB color profile so Chromium doesn't spend the first few seconds
+// negotiating the display's ICC / P3 / EDR profile and producing the
+// dark-then-snap-to-bright jump that looks like an SDR→HDR transition.
+// Must be called before app.whenReady().
+app.commandLine.appendSwitch('force-color-profile', 'srgb');
+
 // App lifecycle
 app.whenReady().then(() => {
     console.log('🚀 Electron app starting...');
