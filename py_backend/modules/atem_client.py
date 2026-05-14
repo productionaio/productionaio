@@ -429,7 +429,10 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
             try:
                 pgm_src = switcher.programInput[me].videoSource
                 pvw_src = switcher.previewInput[me].videoSource
-                # .value gives the int, but the object itself may also work
+                # .value gives the int, but the object itself may also work.
+                # Note: ValueError is NOT caught by the outer except below —
+                # must be explicit. Some ATEM firmware returns an unrecognised
+                # enum value that raises ValueError inside int().
                 program = int(pgm_src.value if hasattr(pgm_src, 'value') else pgm_src)
                 preview = int(pvw_src.value if hasattr(pvw_src, 'value') else pvw_src)
                 out["mes"][str(me)] = {
@@ -439,8 +442,18 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
                     "last_transition": "unknown",
                     "transition_rate": 25,
                 }
-            except (IndexError, AttributeError, TypeError, KeyError):
-                # This ME doesn't exist on this ATEM model
+            except (IndexError, AttributeError, TypeError, KeyError, ValueError):
+                # ME doesn't exist, or state not yet populated. For ME 0 (which
+                # always exists on real hardware) seed with 0 so the UI renders
+                # the buttons and allows clicks even before state is synced.
+                if me == 0 and "0" not in out["mes"]:
+                    out["mes"]["0"] = {
+                        "connected": True,
+                        "program": 0,
+                        "preview": 0,
+                        "last_transition": "unknown",
+                        "transition_rate": 25,
+                    }
                 break
         return out
     except Exception as e:
@@ -642,18 +655,27 @@ def get_atem_labels(atem_id: str, input_count: int = 8) -> Dict[str, str]:
     # Real hardware: attempt to read inputProperties. Prefer shortName because
     # the input buttons are small and the operator's short labels (CAM1, GFX,
     # GFX2) fit better than longNames like "Camera 1 — Stage Left".
+    #
+    # IMPORTANT: do NOT return generic "Input N" fallbacks here. The frontend
+    # merges these live labels over the operator's custom labels (source_labels
+    # saved with the project). Returning "Input N" would overwrite "CAM1" etc.
+    # and then the showLabel check would hide them. Only return labels that
+    # the ATEM itself has set to something non-generic.
     try:
         for i in range(1, input_count + 1):
             try:
                 prop = switcher.inputProperties[i]
                 short = str(getattr(prop, 'shortName', '') or '').strip()
                 long_ = str(getattr(prop, 'longName', '') or '').strip()
-                labels[str(i)] = short or long_ or f'Input {i}'
+                label = short or long_
+                # Skip generic/empty labels — leave those slots to the project's
+                # saved source_labels instead of overwriting with "Input N".
+                if label and not label.lower().startswith('input '):
+                    labels[str(i)] = label
             except (IndexError, AttributeError, KeyError):
-                labels[str(i)] = f'Input {i}'
+                pass  # Leave this input out — project labels win
     except Exception:
-        for i in range(1, input_count + 1):
-            labels[str(i)] = f'Input {i}'
+        pass  # Return whatever we managed to collect
 
     return labels
 
