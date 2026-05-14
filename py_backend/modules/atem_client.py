@@ -483,6 +483,8 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
                 if program is None or preview is None:
                     # State not yet populated for this ME — stop here
                     raise ValueError("videoSource unreadable")
+                if me == 0:
+                    print(f"  🎬 ATEM state: {atem_id} ME0 pgm={program} pvw={preview}", flush=True)
                 out["mes"][str(me)] = {
                     "connected": True,
                     "program": program,
