@@ -330,6 +330,64 @@ function PtzStreamPreview({ streamUrl, cameraId, rtspUser, rtspPassword }) {
     );
 }
 
+// PtzStreamMirror — lightweight mirror of an existing PtzStreamPreview stream.
+// Instead of opening a second WebRTC connection (which takes 2-3 s for ICE
+// gathering), this component reads the MediaStream that the main workspace
+// preview already negotiated from the shared ptzVideos registry and assigns
+// the same srcObject to a new <video> element. MediaStream objects can be
+// shared across multiple video elements with no cost. Falls back to showing
+// "No stream" if the main preview isn't connected yet.
+// ────────────────────────────────────────────────────────────────────────────
+function PtzStreamMirror({ cameraId }) {
+    const videoRef = React.useRef(null);
+    const [ready, setReady] = React.useState(false);
+
+    React.useEffect(() => {
+        const video = videoRef.current;
+        if (!video || !cameraId) return;
+
+        let intervalId = null;
+
+        const tryClone = () => {
+            const set = ptzVideos.get(cameraId);
+            if (set) {
+                for (const v of set) {
+                    if (v.srcObject) {
+                        video.srcObject = v.srcObject;
+                        setReady(true);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        if (!tryClone()) {
+            // Main stream not ready yet — poll until it is
+            intervalId = setInterval(() => { if (tryClone()) clearInterval(intervalId); }, 300);
+        }
+
+        return () => {
+            if (intervalId) clearInterval(intervalId);
+            if (video.srcObject) video.srcObject = null;
+        };
+    }, [cameraId]);
+
+    return (
+        <div className="ptz-preview">
+            <video
+                ref={videoRef}
+                className="ptz-preview-video"
+                autoPlay muted playsInline
+                style={{ display: ready ? 'block' : 'none' }}
+            />
+            {!ready && (
+                <div className="ptz-preview-overlay">Waiting for stream…</div>
+            )}
+        </div>
+    );
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // V1PTZCard
 // ────────────────────────────────────────────────────────────────────────────
@@ -1499,23 +1557,15 @@ function AnimRecorderModal({
                 </div>
 
                 <div className="rec-body">
-                    {/* Embedded camera view + controls so the operator can frame
-                        start/end without leaving the modal. The stream is a
-                        second PtzStreamPreview instance — the registry now
-                        keeps a Set of <video> elements per camera, so both
-                        the workspace one and this one stay live. */}
-                    {cam?.stream_url ? (
-                        <div className="rec-stage">
-                            <PtzStreamPreview
-                                streamUrl={cam.stream_url}
-                                cameraId={cameraId}
-                                rtspUser={cam.rtsp_user}
-                                rtspPassword={cam.rtsp_password}
-                            />
-                        </div>
-                    ) : (
-                        <div className="rec-stage rec-stage-empty">No stream configured</div>
-                    )}
+                    {/* Left column: camera mirror + PTZ controls */}
+                    <div className="rec-left-col">
+                        {cam?.stream_url && cameraId ? (
+                            <div className="rec-stage">
+                                <PtzStreamMirror cameraId={cameraId} />
+                            </div>
+                        ) : (
+                            <div className="rec-stage rec-stage-empty">No stream configured</div>
+                        )}
 
                     <div className="rec-controls">
                         <V1Joystick
@@ -1560,7 +1610,10 @@ function AnimRecorderModal({
                             </div>
                         </div>
                     </div>
+                    </div>{/* end rec-left-col */}
 
+                    {/* Right column: capture steps, speed, name */}
+                    <div className="rec-right-col">
                     {mode === 'guided' ? (
                         <>
                             <div className={`rec-step${startCaptured ? ' done' : ' active'}`}>
@@ -1662,7 +1715,8 @@ function AnimRecorderModal({
                             />
                         </div>
                     </div>
-                </div>
+                    </div>{/* end rec-right-col */}
+                </div>{/* end rec-body */}
 
                 <div className="rec-foot">
                     <button type="button" className="rec-foot-btn" onClick={handleCancel}>CANCEL</button>

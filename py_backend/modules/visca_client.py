@@ -577,8 +577,11 @@ def set_preset_speed(camera_id, speed):
         if isinstance(client, ViscaSimulator):
             client.set_preset_speed(speed)
             return True
-        # Raw VISCA packet: 81 01 06 01 0p FF
-        cmd = bytes([0x81, 0x01, 0x06, 0x01, speed, 0xFF])
+        # VISCA CAM_PresetSpeed: 8x 01 06 24 pp FF
+        # 0x06 0x24 is the standard preset-recall speed opcode for PTZOptics,
+        # Sony, and most VISCA-compliant cameras. The previous 0x06 0x01 was
+        # the Pan/Tilt Drive command (wrong opcode, and incomplete at 6 bytes).
+        cmd = bytes([0x81, 0x01, 0x06, 0x24, speed, 0xFF])
         return send_raw_visca(camera_id, cmd)
     except Exception as e:
         print(f"  ❌ VISCA Error setting preset speed for {camera_id}: {e}")

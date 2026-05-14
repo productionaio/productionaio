@@ -730,7 +730,7 @@
     padding: 24px;
 }
 .rec-modal {
-    width: 680px; max-height: calc(100vh - 48px);
+    width: 760px; max-height: calc(100vh - 48px);
     display: flex; flex-direction: column;
     background: var(--card);
     border: 1px solid var(--line-strong);
@@ -740,9 +740,27 @@
     font-family: var(--sans-v1);
 }
 
-/* Embedded live preview + camera controls inside the recorder modal so the
- * operator can frame start/end without leaving the dialog. Stream is a
- * second PtzStreamPreview instance — the shared video registry tracks both. */
+/* Two-column body: camera + controls on the left, capture steps on the right.
+ * Left col is fixed-width; right col takes the remainder. No scrolling. */
+.rec-body {
+    display: flex; flex-direction: row;
+    flex: 1; min-height: 0;
+    overflow: hidden;
+}
+.rec-left-col {
+    flex: 0 0 280px;
+    display: flex; flex-direction: column;
+    border-right: 1px solid var(--line);
+    overflow: hidden;
+}
+.rec-right-col {
+    flex: 1; min-width: 0;
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 12px 14px;
+    overflow: hidden;
+}
+
+/* Camera preview inside left column */
 .rec-stage {
     position: relative;
     width: 100%;
@@ -761,12 +779,13 @@
     font-family: var(--mono-v1); font-size: 11px; letter-spacing: 0.1em;
     background: repeating-linear-gradient(45deg, #0a0d12 0 6px, #0d1118 6px 12px);
 }
+
+/* PTZ controls (joystick + zoom/AF/track) fill remaining left-col height */
 .rec-controls {
-    display: flex; align-items: stretch; gap: 12px;
-    padding: 10px 14px;
+    display: flex; align-items: stretch; gap: 10px;
+    padding: 10px 12px;
     background: #11141a;
-    border-bottom: 1px solid var(--line);
-    flex-shrink: 0;
+    flex: 1;
 }
 .rec-controls .v1-joystick {
     flex: 0 0 auto;
@@ -781,52 +800,23 @@
     text-transform: uppercase;
 }
 .rec-zoom {
-    display: flex; align-items: center; gap: 8px;
+    display: flex; align-items: center; gap: 6px;
 }
 .rec-zoom-btn {
-    width: 32px; height: 28px;
+    width: 28px; height: 26px;
     background: var(--card-2); border: 1px solid var(--line); border-radius: 4px;
     color: var(--fg); cursor: pointer;
-    font-family: var(--mono-v1); font-size: 16px; line-height: 1;
+    font-family: var(--mono-v1); font-size: 14px; line-height: 1;
 }
 .rec-zoom-btn:hover { background: var(--card-3); border-color: var(--line-strong); }
 .rec-zoom-btn:active { background: var(--active-bg); border-color: var(--active); }
 .rec-af-row {
-    display: flex; align-items: center; gap: 8px;
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
 }
-.rec-af-row .af-mode-pick { flex: 1; }
-.rec-track-btn { flex: 0 0 auto; padding: 0 10px; }
+.rec-af-row .af-mode-pick { flex: 1; min-width: 0; }
+.rec-track-btn { flex: 0 0 auto; padding: 0 8px; }
 
-/* PTZ speed slider inside the guided flow — replaces the static duration
- * input. The estimated duration is derived from speed (4 s baseline at 1.0×). */
-.rec-speed {
-    padding: 10px;
-    background: var(--card-2);
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    display: flex; flex-direction: column; gap: 6px;
-}
-.rec-speed-head {
-    display: flex; align-items: baseline; justify-content: space-between;
-}
-.rec-speed-est {
-    display: inline-flex; align-items: baseline; gap: 8px;
-    font-family: var(--mono-v1);
-}
-.rec-speed-val {
-    color: var(--fg); font-size: 12px; font-weight: 500;
-}
-.rec-speed-dur {
-    color: var(--fg-dim); font-size: 10px; letter-spacing: 0.04em;
-}
-.rec-preview-btn {
-    align-self: flex-start;
-    margin-top: 4px;
-}
-
-/* Name field is the only meta-row now (duration is derived), so let it
- * span the full width of the meta block. */
-.rec-meta-row-name { grid-column: 1 / -1; }
+/* Modal header bar */
 .rec-head {
     display: flex; align-items: center; justify-content: space-between;
     padding: 10px 14px;
@@ -851,40 +841,56 @@
     font-size: 14px; line-height: 0;
 }
 .rec-close:hover { color: var(--fg); border-color: var(--line-strong); }
+
+/* Mode tabs (GUIDED / MANUAL) */
 .rec-mode-tabs {
     display: flex; gap: 6px;
-    padding: 12px 14px 0;
+    padding: 10px 14px;
     flex-shrink: 0;
+    border-bottom: 1px solid var(--line);
 }
 .rec-mode-tab {
     flex: 1;
     display: flex; flex-direction: column; gap: 3px;
-    padding: 10px 12px;
+    padding: 8px 10px;
     background: var(--card-2);
     border: 1px solid var(--line);
     border-radius: 4px;
-    cursor: pointer;
-    text-align: left;
+    cursor: pointer; text-align: left;
 }
-.rec-mode-tab.on {
-    background: var(--active-bg);
-    border-color: var(--active);
-}
+.rec-mode-tab.on { background: var(--active-bg); border-color: var(--active); }
 .rec-mode-tab .t-title {
-    display: flex; align-items: center; gap: 8px;
-    font-family: var(--mono-v1); font-size: 10px; letter-spacing: 0.1em;
-    color: var(--fg);
+    display: flex; align-items: center; gap: 6px;
+    font-family: var(--mono-v1); font-size: 10px; letter-spacing: 0.1em; color: var(--fg);
 }
 .rec-mode-tab.on .t-title { color: #8aaaff; }
 .rec-mode-tab .t-desc {
     font-family: var(--mono-v1); font-size: 9px; line-height: 1.4;
     color: var(--fg-dim); letter-spacing: 0.04em;
 }
-.rec-body {
-    padding: 14px;
-    display: flex; flex-direction: column; gap: 12px;
-    overflow: hidden;
+
+/* PTZ speed slider — right column */
+.rec-speed {
+    padding: 10px;
+    background: var(--card-2);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    display: flex; flex-direction: column; gap: 6px;
+    flex-shrink: 0;
 }
+.rec-speed-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+}
+.rec-speed-est {
+    display: inline-flex; align-items: baseline; gap: 8px;
+    font-family: var(--mono-v1);
+}
+.rec-speed-val { color: var(--fg); font-size: 12px; font-weight: 500; }
+.rec-speed-dur { color: var(--fg-dim); font-size: 10px; letter-spacing: 0.04em; }
+.rec-preview-btn { align-self: flex-start; margin-top: 4px; }
+
+/* Name field spans full meta block width */
+.rec-meta-row-name { grid-column: 1 / -1; }
 
 /* Guided steps */
 .rec-step {
