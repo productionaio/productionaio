@@ -122,6 +122,26 @@ _atem_clients: Dict[str, Any] = {}
 _atem_connecting: Dict[str, bool] = {}  # Track pending background connections
 _atem_lock = threading.Lock()
 
+# ── Tally shadow state ────────────────────────────────────────────────────────
+# PyATEMMax never populates programInput[me].videoSource on firmware that skips
+# the full INIT DONE handshake. We shadow every command we send so get_atem_state
+# can return accurate program/preview even when hardware reads return None.
+# Shape: { atem_id: { me_str: { 'program': int, 'preview': int } } }
+_atem_tally: Dict[str, Dict[str, Dict]] = {}
+
+def _tally_get(atem_id: str, me: int) -> Optional[Dict]:
+    return _atem_tally.get(atem_id, {}).get(str(me))
+
+def _tally_set(atem_id: str, me: int, **kwargs) -> None:
+    """Update cached program/preview for one ME. Only touches supplied keys."""
+    me_str = str(me)
+    if atem_id not in _atem_tally:
+        _atem_tally[atem_id] = {}
+    if me_str not in _atem_tally[atem_id]:
+        _atem_tally[atem_id][me_str] = {'program': 0, 'preview': 0}
+    _atem_tally[atem_id][me_str].update(kwargs)
+
+
 # Reconnect support
 _atem_registered: Dict[str, str] = {}   # { atem_id: atem_ip } — survives drops
 _atem_reconnecting: Set[str] = set()    # IDs currently in reconnect loop
@@ -483,8 +503,16 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
                 preview = _safe_video_source_int(
                     switcher.previewInput[me], f"{atem_id} pvw ME{me}")
                 if program is None or preview is None:
-                    # State not yet populated for this ME — stop here
-                    raise ValueError("videoSource unreadable")
+                    # PyATEMMax state uninitialized (INIT DONE never fired on
+                    # this firmware) — fall back to our locally tracked tally.
+                    cached = _tally_get(atem_id, me)
+                    if cached:
+                        if program is None:
+                            program = cached['program']
+                        if preview is None:
+                            preview = cached['preview']
+                    else:
+                        raise ValueError("videoSource unreadable and no cached tally")
                 if me == 0:
                     print(f"  🎬 ATEM state: {atem_id} ME0 pgm={program} pvw={preview}", flush=True)
                 out["mes"][str(me)] = {
@@ -546,22 +574,42 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
 
         if command_type == "program":
             switcher.setProgramInputVideoSource(me, input_num)
+            _tally_set(atem_id, me, program=input_num)
             print(f"  🎬 ATEM: {atem_id} Program ME{me} -> Input {input_num}")
 
         elif command_type == "preview":
             switcher.setPreviewInputVideoSource(me, input_num)
+            _tally_set(atem_id, me, preview=input_num)
             print(f"  👁️  ATEM: {atem_id} Preview ME{me} -> Input {input_num}")
 
         elif command_type == "cut":
+            # Snapshot current tally before the cut so we can swap correctly
+            cached = _tally_get(atem_id, me) or {}
+            old_pgm = cached.get('program', 0)
+            old_pvw = cached.get('preview', 0)
+
             prev_pgm = _read_program_input(switcher, me) if flip_flop else None
+            # Fall back to cached value if hardware read returned None
+            if prev_pgm is None and flip_flop:
+                prev_pgm = old_pgm
+
             switcher.execCutME(me)
+            # After a cut: what was preview is now program
+            _tally_set(atem_id, me, program=old_pvw)
             if flip_flop and prev_pgm is not None:
                 switcher.setPreviewInputVideoSource(me, prev_pgm)
+                _tally_set(atem_id, me, preview=prev_pgm)
                 print(f"  ✂️  ATEM: {atem_id} CUT on ME{me} (PVW -> {prev_pgm})")
             else:
+                # No flip_flop: preview stays as program was
+                _tally_set(atem_id, me, preview=old_pgm)
                 print(f"  ✂️  ATEM: {atem_id} CUT on ME{me}")
 
         elif command_type == "auto":
+            # Snapshot before auto so we can update tally to reflect the swap
+            cached = _tally_get(atem_id, me) or {}
+            old_pvw = cached.get('preview', 0)
+
             rate = int(data.get("rate", 0))
             style = data.get("style")
             if style and not isinstance(switcher, AtemSimulator):
@@ -579,17 +627,20 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
                     except Exception:
                         print(f"  ⚠️  ATEM: Could not set rate: {rate_err}")
             switcher.execAutoME(me)
-            # No flip_flop for AUTO: the ATEM hardware gradually transitions over
-            # N frames. Setting preview immediately after execAutoME caused the
-            # operator to see "program copied to preview" with no visible dissolve
-            # because the preview monitor jumped before the transition completed.
-            # For CUT (instantaneous) flip_flop is fine; for AUTO, let the ATEM
-            # handle program/preview swap on its own schedule.
+            # After auto: preview becomes program. No flip_flop for AUTO —
+            # setting preview while transition is in progress caused jump.
+            _tally_set(atem_id, me, program=old_pvw)
             print(f"  ⚡ ATEM: {atem_id} AUTO on ME{me} rate={rate}")
 
         elif command_type == "fade":
+            cached = _tally_get(atem_id, me) or {}
+            old_pvw = cached.get('preview', 0)
+            old_pgm_cached = cached.get('program', 0)
+
             rate = int(data.get("rate", 25))
             prev_pgm = _read_program_input(switcher, me) if flip_flop else None
+            if prev_pgm is None and flip_flop:
+                prev_pgm = old_pgm_cached
             try:
                 switcher.setTransitionRate(me, rate)
             except Exception:
@@ -598,8 +649,10 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
                 except Exception:
                     pass
             switcher.execAutoME(me)
+            _tally_set(atem_id, me, program=old_pvw)
             if flip_flop and prev_pgm is not None:
                 switcher.setPreviewInputVideoSource(me, prev_pgm)
+                _tally_set(atem_id, me, preview=prev_pgm)
                 print(f"  🎭 ATEM: {atem_id} FADE on ME{me} rate {rate} (PVW -> {prev_pgm})")
             else:
                 print(f"  🎭 ATEM: {atem_id} FADE on ME{me} at rate {rate}")
