@@ -554,6 +554,29 @@ def _read_program_input(switcher, me: int) -> Optional[int]:
         return None
 
 
+def _atem_exec_packet(switcher, cmd_str: str, me: int, extra_bytes: Optional[dict] = None) -> None:
+    """Send an ATEM 'exec' command packet directly, bypassing PyATEMMax's
+    self.connected guard.
+
+    PyATEMMax's execCutME / execAutoME / execFadeToBlackME all silently return
+    early when self.connected is False — which it always is on firmware that
+    never sends the INIT DONE packet.  The underlying packet methods have no
+    such guard, so we call them directly.
+
+    Args:
+        cmd_str: 4-char ATEM command string (e.g. "DCut", "DAut", "FtbA")
+        me: mix-effect index (int, 0-based)
+        extra_bytes: optional {offset: value} of extra setU8 calls after byte 0
+    """
+    mE_val = switcher.atem.mixEffects[me].value
+    switcher._prepareCommandPacket(cmd_str, 4)
+    switcher._outBuf.setU8(0, mE_val)
+    if extra_bytes:
+        for offset, val in extra_bytes.items():
+            switcher._outBuf.setU8(offset, val)
+    switcher._finishCommandPacket()
+
+
 def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> bool:
     """Send a command to ATEM (or simulator).
 
@@ -593,7 +616,8 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
             if prev_pgm is None and flip_flop:
                 prev_pgm = old_pgm
 
-            switcher.execCutME(me)
+            # execCutME checks self.connected (False on this firmware) — bypass
+            _atem_exec_packet(switcher, "DCut", me)
             # After a cut: what was preview is now program
             _tally_set(atem_id, me, program=old_pvw)
             if flip_flop and prev_pgm is not None:
@@ -626,7 +650,8 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
                         switcher.setTransitionMixRate(me, rate)
                     except Exception:
                         print(f"  ⚠️  ATEM: Could not set rate: {rate_err}")
-            switcher.execAutoME(me)
+            # execAutoME checks self.connected (False on this firmware) — bypass
+            _atem_exec_packet(switcher, "DAut", me)
             # After auto: preview becomes program. No flip_flop for AUTO —
             # setting preview while transition is in progress caused jump.
             _tally_set(atem_id, me, program=old_pvw)
@@ -648,7 +673,8 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
                     switcher.setTransitionMixRate(me, rate)
                 except Exception:
                     pass
-            switcher.execAutoME(me)
+            # execAutoME checks self.connected (False on this firmware) — bypass
+            _atem_exec_packet(switcher, "DAut", me)
             _tally_set(atem_id, me, program=old_pvw)
             if flip_flop and prev_pgm is not None:
                 switcher.setPreviewInputVideoSource(me, prev_pgm)
@@ -711,10 +737,8 @@ def send_atem_command(atem_id: str, command_type: str, data: Dict[str, Any]) -> 
                     st = switcher._ensure_me(me)
                     st.history.append(("ftb", {"me": me}))
             else:
-                try:
-                    switcher.execFadeToBlackME(me)
-                except Exception as e:
-                    print(f"  ⚠️  ATEM: FTB fallback — execFadeToBlackME failed: {e}")
+                # execFadeToBlackME checks self.connected (False on this firmware) — bypass
+                _atem_exec_packet(switcher, "FtbA", me, extra_bytes={1: 0x02})
             print(f"  ⬛ ATEM: {atem_id} FTB on ME{me}")
 
         else:
