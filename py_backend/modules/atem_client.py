@@ -436,12 +436,9 @@ def _safe_video_source_int(me_input_obj, label: str = "") -> Optional[int]:
     try:
         src = me_input_obj.videoSource
         return int(src.value if hasattr(src, 'value') else src)
-    except ValueError as exc:
-        # Enum construction failed — log once so we know the raw value
-        print(f"  ℹ️  ATEM: {label} videoSource enum mismatch: {exc!r} — trying raw fallback", flush=True)
-    except Exception as exc:
-        # Log the actual exception type so we can diagnose the root cause
-        print(f"  ℹ️  ATEM: {label} videoSource ({type(exc).__name__}): {exc!r}", flush=True)
+    except ValueError:
+        pass  # Enum construction failed — try raw fallback below
+    except Exception:
         return None
 
     # Fallback: try common internal attribute names for the backing raw int
@@ -449,7 +446,6 @@ def _safe_video_source_int(me_input_obj, label: str = "") -> Optional[int]:
         try:
             val = getattr(me_input_obj, attr)
             if isinstance(val, int):
-                print(f"  ℹ️  ATEM: {label} read raw videoSource via .{attr} = {val}", flush=True)
                 return val
             # Some versions store it as a type that int() can cast
             return int(val)
@@ -461,7 +457,6 @@ def _safe_video_source_int(me_input_obj, label: str = "") -> Optional[int]:
         d = vars(me_input_obj)
         for k, v in d.items():
             if isinstance(v, int) and 0 < v <= 100:
-                print(f"  ℹ️  ATEM: {label} guessed raw videoSource from .{k} = {v}", flush=True)
                 return v
     except Exception:
         pass
@@ -513,8 +508,6 @@ def get_atem_state(atem_id: str) -> Optional[Dict[str, Any]]:
                             preview = cached['preview']
                     else:
                         raise ValueError("videoSource unreadable and no cached tally")
-                if me == 0:
-                    print(f"  🎬 ATEM state: {atem_id} ME0 pgm={program} pvw={preview}", flush=True)
                 out["mes"][str(me)] = {
                     "connected": True,
                     "program": program,
