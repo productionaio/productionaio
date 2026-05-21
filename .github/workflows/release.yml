@@ -53,96 +53,12 @@ jobs:
           mv dist/paio-backend dist/paio-backend-x64
 
       # ── Fix Python.framework for codesign ────────────────────────────────
-      # PyInstaller bundles Python.framework but its structure varies:
-      # sometimes it's a flat Python.framework/Python (real dylib), sometimes
-      # it already has a versioned Versions/ tree with symlinks. Either way
-      # codesign fails unless the framework has a proper versioned layout AND
-      # Resources/Info.plist with CFBundlePackageType=FMWK.
-      # This Python script handles both cases safely.
+      # scripts/fix_framework.py ensures the PyInstaller-bundled
+      # Python.framework has the canonical macOS versioned layout that
+      # codesign requires. Without it codesign fails with "bundle format
+      # is ambiguous (could be app or framework)".
       - name: Fix Python.framework structure for codesign
-        run: |
-          cat > /tmp/fix_framework.py << 'PYEOF'
-import os, sys, plistlib, shutil
-
-for backend in ["py_backend/dist/paio-backend-arm64", "py_backend/dist/paio-backend-x64"]:
-    fw = os.path.join(backend, "_internal", "Python.framework")
-    if not os.path.isdir(fw):
-        print("No Python.framework in", backend, "- skipping")
-        continue
-    print("=== Fixing", fw, "===")
-    print("  Contents:", sorted(os.listdir(fw)))
-
-    # Locate the real (non-symlink) Python dylib
-    actual = None
-    for candidate in [
-        os.path.join(fw, "Versions", "3.11", "Python"),
-        os.path.join(fw, "Python"),
-    ]:
-        real = os.path.realpath(candidate)
-        if os.path.isfile(real):
-            actual = real
-            print("  Real dylib at:", actual)
-            break
-
-    if actual is None:
-        print("ERROR: cannot find real Python dylib in", fw)
-        sys.exit(1)
-
-    # Ensure Versions/3.11/Resources/ exists
-    v311 = os.path.join(fw, "Versions", "3.11")
-    res_dir = os.path.join(v311, "Resources")
-    os.makedirs(res_dir, exist_ok=True)
-
-    # Copy dylib to Versions/3.11/Python if it isn't already there
-    target = os.path.join(v311, "Python")
-    if actual != os.path.realpath(target):
-        shutil.copy2(actual, target)
-        print("  Copied dylib to", target)
-
-    # Fix top-level Python entry: must be symlink -> Versions/Current/Python
-    top_py = os.path.join(fw, "Python")
-    if os.path.islink(top_py):
-        os.unlink(top_py)
-    elif os.path.isfile(top_py):
-        os.unlink(top_py)  # remove the old flat dylib (already copied above)
-    os.symlink("Versions/Current/Python", top_py)
-    print("  Symlink: Python ->", os.readlink(top_py))
-
-    # Fix top-level Resources entry
-    top_res = os.path.join(fw, "Resources")
-    if os.path.islink(top_res):
-        os.unlink(top_res)
-    if not os.path.isdir(top_res):
-        os.symlink("Versions/Current/Resources", top_res)
-        print("  Symlink: Resources ->", os.readlink(top_res))
-
-    # Fix Versions/Current symlink
-    cur = os.path.join(fw, "Versions", "Current")
-    if os.path.islink(cur):
-        os.unlink(cur)
-    if not os.path.exists(cur):
-        os.symlink("3.11", cur)
-        print("  Symlink: Versions/Current -> 3.11")
-
-    # Write authoritative Info.plist
-    plist = {
-        "CFBundleDevelopmentRegion": "English",
-        "CFBundleExecutable": "Python",
-        "CFBundleIdentifier": "org.python.python",
-        "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleName": "Python",
-        "CFBundlePackageType": "FMWK",
-        "CFBundleVersion": "3.11",
-    }
-    plist_path = os.path.join(res_dir, "Info.plist")
-    with open(plist_path, "wb") as f:
-        plistlib.dump(plist, f, fmt=plistlib.FMT_XML)
-    print("  Wrote Info.plist:", plist_path)
-    print("  Done.")
-
-print("All frameworks fixed.")
-PYEOF
-          python3 /tmp/fix_framework.py
+        run: python3 scripts/fix_framework.py
 
       # ── go2rtc + Node ─────────────────────────────────────────────────────
       - name: Download go2rtc binaries
