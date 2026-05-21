@@ -53,40 +53,50 @@ jobs:
           mv dist/paio-backend dist/paio-backend-x64
 
       # ── Fix Python.framework for codesign ────────────────────────────────
-      # PyInstaller bundles Python.framework from the tool-cache Python, but
-      # the bundled framework lacks Resources/Info.plist with
-      # CFBundlePackageType=FMWK. Without it, codesign can't determine if
-      # the bundle is an app or framework and fails with "ambiguous" error.
+      # PyInstaller creates a flat Python.framework/Python with no versioned
+      # directory structure. macOS codesign requires proper framework layout:
+      #   Python.framework/
+      #     Python -> Versions/Current/Python  (symlink)
+      #     Resources -> Versions/Current/Resources  (symlink)
+      #     Versions/
+      #       Current -> 3.11  (symlink)
+      #       3.11/
+      #         Python  (the actual dylib)
+      #         Resources/Info.plist
+      # Without this structure codesign fails: "bundle format is ambiguous".
       - name: Fix Python.framework structure for codesign
         run: |
           for BACKEND in py_backend/dist/paio-backend-arm64 py_backend/dist/paio-backend-x64; do
             FRAMEWORK="$BACKEND/_internal/Python.framework"
             [ -d "$FRAMEWORK" ] || { echo "No Python.framework in $BACKEND, skipping"; continue; }
-            echo "Fixing $FRAMEWORK (contents: $(ls "$FRAMEWORK"))"
-            mkdir -p "$FRAMEWORK/Resources"
-            cat > "$FRAMEWORK/Resources/Info.plist" << 'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-              <key>CFBundleDevelopmentRegion</key>
-              <string>English</string>
-              <key>CFBundleExecutable</key>
-              <string>Python</string>
-              <key>CFBundleIdentifier</key>
-              <string>org.python.python</string>
-              <key>CFBundleInfoDictionaryVersion</key>
-              <string>6.0</string>
-              <key>CFBundleName</key>
-              <string>Python</string>
-              <key>CFBundlePackageType</key>
-              <string>FMWK</string>
-              <key>CFBundleVersion</key>
-              <string>3.11</string>
-          </dict>
-          </plist>
-          PLIST
-            echo "✓ Created Info.plist in $FRAMEWORK/Resources"
+            echo "Restructuring $FRAMEWORK (current: $(ls $FRAMEWORK))"
+
+            # Move the flat Python dylib into proper versioned location
+            mkdir -p "$FRAMEWORK/Versions/3.11/Resources"
+            mv "$FRAMEWORK/Python" "$FRAMEWORK/Versions/3.11/Python"
+
+            # Create canonical framework symlinks
+            ln -sfn "Versions/Current/Python"    "$FRAMEWORK/Python"
+            ln -sfn "Versions/Current/Resources" "$FRAMEWORK/Resources"
+            ln -sfn "3.11"                        "$FRAMEWORK/Versions/Current"
+
+            # Write Info.plist using printf — no heredoc indentation issues
+            PLIST="$FRAMEWORK/Versions/3.11/Resources/Info.plist"
+            printf '%s\n' \
+              '<?xml version="1.0" encoding="UTF-8"?>' \
+              '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+              '<plist version="1.0"><dict>' \
+              '  <key>CFBundleDevelopmentRegion</key><string>English</string>' \
+              '  <key>CFBundleExecutable</key><string>Python</string>' \
+              '  <key>CFBundleIdentifier</key><string>org.python.python</string>' \
+              '  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>' \
+              '  <key>CFBundleName</key><string>Python</string>' \
+              '  <key>CFBundlePackageType</key><string>FMWK</string>' \
+              '  <key>CFBundleVersion</key><string>3.11</string>' \
+              '</dict></plist>' > "$PLIST"
+
+            echo "✓ $FRAMEWORK restructured:"
+            find "$FRAMEWORK" | sort
           done
 
       # ── go2rtc + Node ─────────────────────────────────────────────────────
