@@ -99,6 +99,26 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> $GITHUB_ENV
 
+      # ── Pre-sign Python.framework ─────────────────────────────────────────
+      # electron-builder's signIgnore skips Python.framework (see package.json),
+      # so we sign it ourselves here. Signing the framework directory (not the
+      # binary within it) lets codesign determine the bundle type correctly.
+      - name: Pre-sign Python.framework bundles
+        run: |
+          SIGN_ID=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
+            | grep "Developer ID Application" | head -1 | awk -F'"' '{print $2}')
+          echo "Signing identity: $SIGN_ID"
+          for FW in \
+            py_backend/dist/paio-backend-arm64/_internal/Python.framework \
+            py_backend/dist/paio-backend-x64/_internal/Python.framework; do
+            [ -d "$FW" ] || { echo "No framework at $FW, skipping"; continue; }
+            codesign --sign "$SIGN_ID" \
+              --keychain "$KEYCHAIN_PATH" \
+              --force --timestamp --options runtime \
+              "$FW"
+            codesign --verify --verbose "$FW" && echo "✓ Signed and verified: $FW"
+          done
+
       # ── arm64 Electron build ──────────────────────────────────────────────
       - name: Prepare arm64 backend for Electron build
         run: cp -r py_backend/dist/paio-backend-arm64 py_backend/dist/paio-backend
