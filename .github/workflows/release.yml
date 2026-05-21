@@ -52,6 +52,43 @@ jobs:
           file dist/paio-backend/paio-backend
           mv dist/paio-backend dist/paio-backend-x64
 
+      # ── Fix Python.framework for codesign ────────────────────────────────
+      # PyInstaller bundles Python.framework from the tool-cache Python, but
+      # the bundled framework lacks Resources/Info.plist with
+      # CFBundlePackageType=FMWK. Without it, codesign can't determine if
+      # the bundle is an app or framework and fails with "ambiguous" error.
+      - name: Fix Python.framework structure for codesign
+        run: |
+          for BACKEND in py_backend/dist/paio-backend-arm64 py_backend/dist/paio-backend-x64; do
+            FRAMEWORK="$BACKEND/_internal/Python.framework"
+            [ -d "$FRAMEWORK" ] || { echo "No Python.framework in $BACKEND, skipping"; continue; }
+            echo "Fixing $FRAMEWORK (contents: $(ls "$FRAMEWORK"))"
+            mkdir -p "$FRAMEWORK/Resources"
+            cat > "$FRAMEWORK/Resources/Info.plist" << 'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleDevelopmentRegion</key>
+              <string>English</string>
+              <key>CFBundleExecutable</key>
+              <string>Python</string>
+              <key>CFBundleIdentifier</key>
+              <string>org.python.python</string>
+              <key>CFBundleInfoDictionaryVersion</key>
+              <string>6.0</string>
+              <key>CFBundleName</key>
+              <string>Python</string>
+              <key>CFBundlePackageType</key>
+              <string>FMWK</string>
+              <key>CFBundleVersion</key>
+              <string>3.11</string>
+          </dict>
+          </plist>
+          PLIST
+            echo "✓ Created Info.plist in $FRAMEWORK/Resources"
+          done
+
       # ── go2rtc + Node ─────────────────────────────────────────────────────
       - name: Download go2rtc binaries
         run: bash scripts/download-go2rtc.sh
