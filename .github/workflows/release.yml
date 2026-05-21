@@ -99,24 +99,26 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> $GITHUB_ENV
 
-      # ── Pre-sign Python.framework ─────────────────────────────────────────
-      # electron-builder's signIgnore skips Python.framework (see package.json),
-      # so we sign it ourselves here. Signing the framework directory (not the
-      # binary within it) lets codesign determine the bundle type correctly.
-      - name: Pre-sign Python.framework bundles
+      # ── Pre-sign Python dylib ─────────────────────────────────────────────
+      # electron-builder's signIgnore skips Python.framework (see package.json).
+      # We sign the BINARY DIRECTLY (not the framework bundle) so the Mach-O
+      # signature is embedded in the file and survives electron-builder's copy
+      # without breaking any _CodeSignature/CodeResources seal.
+      - name: Pre-sign Python dylib in both backends
         run: |
           SIGN_ID=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
             | grep "Developer ID Application" | head -1 | awk -F'"' '{print $2}')
           echo "Signing identity: $SIGN_ID"
-          for FW in \
-            py_backend/dist/paio-backend-arm64/_internal/Python.framework \
-            py_backend/dist/paio-backend-x64/_internal/Python.framework; do
-            [ -d "$FW" ] || { echo "No framework at $FW, skipping"; continue; }
+          for BACKEND in \
+            py_backend/dist/paio-backend-arm64 \
+            py_backend/dist/paio-backend-x64; do
+            DYLIB="$BACKEND/_internal/Python.framework/Versions/3.11/Python"
+            [ -f "$DYLIB" ] || { echo "No dylib at $DYLIB, skipping"; continue; }
             codesign --sign "$SIGN_ID" \
               --keychain "$KEYCHAIN_PATH" \
               --force --timestamp --options runtime \
-              "$FW"
-            codesign --verify --verbose "$FW" && echo "✓ Signed and verified: $FW"
+              "$DYLIB"
+            codesign --verify --verbose "$DYLIB" && echo "✓ Signed: $DYLIB"
           done
 
       # ── arm64 Electron build ──────────────────────────────────────────────
@@ -129,9 +131,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_KEYCHAIN: ${{ env.KEYCHAIN_PATH }}
           CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
 
       - name: Notarize and staple arm64 DMG
         env:
@@ -157,9 +156,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_KEYCHAIN: ${{ env.KEYCHAIN_PATH }}
           CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
 
       - name: Notarize and staple x64 DMG
         env:
