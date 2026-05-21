@@ -53,51 +53,96 @@ jobs:
           mv dist/paio-backend dist/paio-backend-x64
 
       # ── Fix Python.framework for codesign ────────────────────────────────
-      # PyInstaller creates a flat Python.framework/Python with no versioned
-      # directory structure. macOS codesign requires proper framework layout:
-      #   Python.framework/
-      #     Python -> Versions/Current/Python  (symlink)
-      #     Resources -> Versions/Current/Resources  (symlink)
-      #     Versions/
-      #       Current -> 3.11  (symlink)
-      #       3.11/
-      #         Python  (the actual dylib)
-      #         Resources/Info.plist
-      # Without this structure codesign fails: "bundle format is ambiguous".
+      # PyInstaller bundles Python.framework but its structure varies:
+      # sometimes it's a flat Python.framework/Python (real dylib), sometimes
+      # it already has a versioned Versions/ tree with symlinks. Either way
+      # codesign fails unless the framework has a proper versioned layout AND
+      # Resources/Info.plist with CFBundlePackageType=FMWK.
+      # This Python script handles both cases safely.
       - name: Fix Python.framework structure for codesign
         run: |
-          for BACKEND in py_backend/dist/paio-backend-arm64 py_backend/dist/paio-backend-x64; do
-            FRAMEWORK="$BACKEND/_internal/Python.framework"
-            [ -d "$FRAMEWORK" ] || { echo "No Python.framework in $BACKEND, skipping"; continue; }
-            echo "Restructuring $FRAMEWORK (current: $(ls $FRAMEWORK))"
+          cat > /tmp/fix_framework.py << 'PYEOF'
+import os, sys, plistlib, shutil
 
-            # Move the flat Python dylib into proper versioned location
-            mkdir -p "$FRAMEWORK/Versions/3.11/Resources"
-            mv "$FRAMEWORK/Python" "$FRAMEWORK/Versions/3.11/Python"
+for backend in ["py_backend/dist/paio-backend-arm64", "py_backend/dist/paio-backend-x64"]:
+    fw = os.path.join(backend, "_internal", "Python.framework")
+    if not os.path.isdir(fw):
+        print("No Python.framework in", backend, "- skipping")
+        continue
+    print("=== Fixing", fw, "===")
+    print("  Contents:", sorted(os.listdir(fw)))
 
-            # Create canonical framework symlinks
-            ln -sfn "Versions/Current/Python"    "$FRAMEWORK/Python"
-            ln -sfn "Versions/Current/Resources" "$FRAMEWORK/Resources"
-            ln -sfn "3.11"                        "$FRAMEWORK/Versions/Current"
+    # Locate the real (non-symlink) Python dylib
+    actual = None
+    for candidate in [
+        os.path.join(fw, "Versions", "3.11", "Python"),
+        os.path.join(fw, "Python"),
+    ]:
+        real = os.path.realpath(candidate)
+        if os.path.isfile(real):
+            actual = real
+            print("  Real dylib at:", actual)
+            break
 
-            # Write Info.plist using printf — no heredoc indentation issues
-            PLIST="$FRAMEWORK/Versions/3.11/Resources/Info.plist"
-            printf '%s\n' \
-              '<?xml version="1.0" encoding="UTF-8"?>' \
-              '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
-              '<plist version="1.0"><dict>' \
-              '  <key>CFBundleDevelopmentRegion</key><string>English</string>' \
-              '  <key>CFBundleExecutable</key><string>Python</string>' \
-              '  <key>CFBundleIdentifier</key><string>org.python.python</string>' \
-              '  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>' \
-              '  <key>CFBundleName</key><string>Python</string>' \
-              '  <key>CFBundlePackageType</key><string>FMWK</string>' \
-              '  <key>CFBundleVersion</key><string>3.11</string>' \
-              '</dict></plist>' > "$PLIST"
+    if actual is None:
+        print("ERROR: cannot find real Python dylib in", fw)
+        sys.exit(1)
 
-            echo "✓ $FRAMEWORK restructured:"
-            find "$FRAMEWORK" | sort
-          done
+    # Ensure Versions/3.11/Resources/ exists
+    v311 = os.path.join(fw, "Versions", "3.11")
+    res_dir = os.path.join(v311, "Resources")
+    os.makedirs(res_dir, exist_ok=True)
+
+    # Copy dylib to Versions/3.11/Python if it isn't already there
+    target = os.path.join(v311, "Python")
+    if actual != os.path.realpath(target):
+        shutil.copy2(actual, target)
+        print("  Copied dylib to", target)
+
+    # Fix top-level Python entry: must be symlink -> Versions/Current/Python
+    top_py = os.path.join(fw, "Python")
+    if os.path.islink(top_py):
+        os.unlink(top_py)
+    elif os.path.isfile(top_py):
+        os.unlink(top_py)  # remove the old flat dylib (already copied above)
+    os.symlink("Versions/Current/Python", top_py)
+    print("  Symlink: Python ->", os.readlink(top_py))
+
+    # Fix top-level Resources entry
+    top_res = os.path.join(fw, "Resources")
+    if os.path.islink(top_res):
+        os.unlink(top_res)
+    if not os.path.isdir(top_res):
+        os.symlink("Versions/Current/Resources", top_res)
+        print("  Symlink: Resources ->", os.readlink(top_res))
+
+    # Fix Versions/Current symlink
+    cur = os.path.join(fw, "Versions", "Current")
+    if os.path.islink(cur):
+        os.unlink(cur)
+    if not os.path.exists(cur):
+        os.symlink("3.11", cur)
+        print("  Symlink: Versions/Current -> 3.11")
+
+    # Write authoritative Info.plist
+    plist = {
+        "CFBundleDevelopmentRegion": "English",
+        "CFBundleExecutable": "Python",
+        "CFBundleIdentifier": "org.python.python",
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleName": "Python",
+        "CFBundlePackageType": "FMWK",
+        "CFBundleVersion": "3.11",
+    }
+    plist_path = os.path.join(res_dir, "Info.plist")
+    with open(plist_path, "wb") as f:
+        plistlib.dump(plist, f, fmt=plistlib.FMT_XML)
+    print("  Wrote Info.plist:", plist_path)
+    print("  Done.")
+
+print("All frameworks fixed.")
+PYEOF
+          python3 /tmp/fix_framework.py
 
       # ── go2rtc + Node ─────────────────────────────────────────────────────
       - name: Download go2rtc binaries
