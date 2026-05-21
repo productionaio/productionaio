@@ -10,24 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  # Create a draft release immediately so both build jobs can upload to it
-  # in parallel without needing artifact storage.
-  create-release:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Create draft release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create ${{ github.ref_name }} \
-            --repo productionaio/productionaio \
-            --title "ProductionAIO ${{ github.ref_name }}" \
-            --generate-notes \
-            --draft
-
-  build-mac-arm64:
-    needs: [create-release]
+  build-and-release:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
@@ -36,21 +19,39 @@ jobs:
         with:
           node-version: 20
 
-      - uses: actions/setup-python@v5
+      # ── arm64 Python backend ──────────────────────────────────────────────
+      - name: Set up Python (arm64)
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
-      - name: Install Python dependencies & PyInstaller
-        run: |
-          cd py_backend
-          pip install -r requirements.txt pyinstaller
 
       - name: Build Python backend (arm64)
         run: |
           cd py_backend
+          pip install -r requirements.txt pyinstaller
           pyinstaller paio-backend.spec --clean --noconfirm
           file dist/paio-backend/paio-backend
+          mv dist/paio-backend dist/paio-backend-arm64
 
+      # ── x64 Python backend via Rosetta ────────────────────────────────────
+      # setup-python with architecture: x64 installs x86_64 Python on the
+      # arm64 runner. PyInstaller then produces an x64-native binary that
+      # runs directly on Intel Macs — no macos-13 runner needed.
+      - name: Set up Python (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+
+      - name: Build Python backend (x64)
+        run: |
+          cd py_backend
+          arch -x86_64 python3 -m pip install -r requirements.txt pyinstaller
+          arch -x86_64 python3 -m PyInstaller paio-backend.spec --clean --noconfirm
+          file dist/paio-backend/paio-backend
+          mv dist/paio-backend dist/paio-backend-x64
+
+      # ── go2rtc + Node ─────────────────────────────────────────────────────
       - name: Download go2rtc binaries
         run: bash scripts/download-go2rtc.sh
 
@@ -88,6 +89,10 @@ jobs:
           security list-keychain -d user -s "$KEYCHAIN_PATH"
           security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> $GITHUB_ENV
+
+      # ── arm64 Electron build ──────────────────────────────────────────────
+      - name: Prepare arm64 backend for Electron build
+        run: cp -r py_backend/dist/paio-backend-arm64 py_backend/dist/paio-backend
 
       - name: Build Electron app (mac arm64)
         run: npx electron-builder --mac --arm64 --publish never
@@ -106,85 +111,16 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
           DMG=$(ls dist/*arm64*.dmg)
-          echo "Notarizing $DMG..."
           xcrun notarytool submit "$DMG" \
-            --apple-id "$APPLE_ID" \
-            --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-            --wait
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait
           xcrun stapler staple "$DMG"
 
-      - name: Upload arm64 assets to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # ── x64 Electron build ────────────────────────────────────────────────
+      - name: Prepare x64 backend for Electron build
         run: |
-          ls -lh dist/*arm64*.dmg dist/*arm64*.dmg.blockmap dist/latest-mac.yml
-          gh release upload ${{ github.ref_name }} \
-            --repo productionaio/productionaio \
-            dist/*arm64*.dmg dist/*arm64*.dmg.blockmap dist/latest-mac.yml
-
-  build-mac-x64:
-    needs: [create-release]
-    runs-on: macos-13
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install Python dependencies & PyInstaller
-        run: |
-          cd py_backend
-          pip install -r requirements.txt pyinstaller
-
-      - name: Build Python backend (x64)
-        run: |
-          cd py_backend
-          pyinstaller paio-backend.spec --clean --noconfirm
-          file dist/paio-backend/paio-backend
-
-      - name: Download go2rtc binaries
-        run: bash scripts/download-go2rtc.sh
-
-      - name: Install Node dependencies
-        run: npm install
-
-      - name: Inject runtime secrets
-        env:
-          RELAY_TOKEN: ${{ secrets.PAIO_RELAY_TOKEN }}
-        run: |
-          if [ -z "$RELAY_TOKEN" ]; then
-            echo "::error::PAIO_RELAY_TOKEN secret is not set on this repo."
-            exit 1
-          fi
-          node -e 'require("fs").writeFileSync(
-            "src/secrets.js",
-            "// Auto-generated by release.yml — do not edit, do not commit.\n" +
-            "module.exports = " + JSON.stringify({RELAY_TOKEN: process.env.RELAY_TOKEN}) + ";\n"
-          )'
-          test -s src/secrets.js && echo "  ✓ src/secrets.js generated"
-
-      - name: Import Developer ID certificate
-        env:
-          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
-          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
-        run: |
-          CERT_PATH="$RUNNER_TEMP/dev_id.p12"
-          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
-          KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
-          echo "$APPLE_CERT_P12" | base64 --decode -o "$CERT_PATH"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> $GITHUB_ENV
+          rm -rf py_backend/dist/paio-backend
+          cp -r py_backend/dist/paio-backend-x64 py_backend/dist/paio-backend
 
       - name: Build Electron app (mac x64)
         run: npx electron-builder --mac --x64 --publish never
@@ -203,37 +139,25 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
           DMG=$(ls dist/*x64*.dmg)
-          echo "Notarizing $DMG..."
           xcrun notarytool submit "$DMG" \
-            --apple-id "$APPLE_ID" \
-            --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-            --wait
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait
           xcrun stapler staple "$DMG"
 
-      - name: Upload x64 assets to release
+      # ── Publish ───────────────────────────────────────────────────────────
+      - name: Create GitHub release and publish assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ls -lh dist/*x64*.dmg dist/*x64*.dmg.blockmap
-          gh release upload ${{ github.ref_name }} \
+          ls -lh dist/*.dmg dist/*.blockmap dist/latest-mac.yml
+          gh release create ${{ github.ref_name }} \
             --repo productionaio/productionaio \
-            dist/*x64*.dmg dist/*x64*.dmg.blockmap
-
-  publish-release:
-    needs: [build-mac-arm64, build-mac-x64]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Publish release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release edit ${{ github.ref_name }} \
-            --repo productionaio/productionaio \
-            --draft=false
+            --title "ProductionAIO ${{ github.ref_name }}" \
+            --generate-notes \
+            dist/*.dmg dist/*.blockmap dist/latest-mac.yml
 
   sync-update-mirror:
-    needs: [publish-release]
+    needs: [build-and-release]
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
