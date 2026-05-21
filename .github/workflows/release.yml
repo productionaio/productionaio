@@ -28,17 +28,16 @@ jobs:
       - name: Build Python backend (arm64)
         run: |
           cd py_backend
-          # Use an isolated venv so arm64 packages don't bleed into the x64 build.
-          python3 -m venv /tmp/venv-arm64
-          /tmp/venv-arm64/bin/pip install -r requirements.txt pyinstaller
-          /tmp/venv-arm64/bin/python3 -m PyInstaller paio-backend.spec --clean --noconfirm
+          pip install -r requirements.txt pyinstaller
+          python3 -m PyInstaller paio-backend.spec --clean --noconfirm
           file dist/paio-backend/paio-backend
           mv dist/paio-backend dist/paio-backend-arm64
 
       # ── x64 Python backend via Rosetta ────────────────────────────────────
       # setup-python with architecture: x64 installs x86_64 Python on the
-      # arm64 runner. A separate venv ensures x64 wheels get installed fresh
-      # into their own site-packages, avoiding any arm64 .so conflicts.
+      # arm64 runner (runs under Rosetta). --force-reinstall ensures pip
+      # downloads x64 wheels, overwriting any arm64 .so files from the step
+      # above, without the Python.framework codesign issues that venvs cause.
       - name: Set up Python (x64)
         uses: actions/setup-python@v5
         with:
@@ -48,11 +47,8 @@ jobs:
       - name: Build Python backend (x64)
         run: |
           cd py_backend
-          # After setup-python architecture:x64, python3 in PATH is the x86_64
-          # binary (runs under Rosetta). Fresh venv = clean x64 site-packages.
-          python3 -m venv /tmp/venv-x64
-          /tmp/venv-x64/bin/pip install -r requirements.txt pyinstaller
-          /tmp/venv-x64/bin/python3 -m PyInstaller paio-backend.spec --clean --noconfirm
+          pip install -r requirements.txt pyinstaller --force-reinstall
+          python3 -m PyInstaller paio-backend.spec --clean --noconfirm
           file dist/paio-backend/paio-backend
           mv dist/paio-backend dist/paio-backend-x64
 
