@@ -110,6 +110,29 @@ jobs:
           CSC_KEYCHAIN: ${{ env.KEYCHAIN_PATH }}
           CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
 
+      - name: Debug Python.framework in built app
+        if: failure()
+        run: |
+          FRAMEWORK=$(find dist/mac-arm64 -name "Python.framework" -type d 2>/dev/null | head -1)
+          if [ -n "$FRAMEWORK" ]; then
+            echo "=== Python.framework in built app: $FRAMEWORK ==="
+            echo "--- Top level ---"
+            ls -la "$FRAMEWORK/"
+            echo "--- Versions/ ---"
+            ls -la "$FRAMEWORK/Versions/" 2>/dev/null || echo "No Versions dir"
+            echo "--- Versions/Current ---"
+            ls -la "$FRAMEWORK/Versions/Current/" 2>/dev/null || echo "Not a dir (might be symlink)"
+            echo "--- Python file type ---"
+            file "$FRAMEWORK/Python" 2>/dev/null || echo "Python file not found"
+            echo "--- Resources/Info.plist ---"
+            cat "$FRAMEWORK/Resources/Info.plist" 2>/dev/null || echo "No Resources/Info.plist"
+            echo "--- Versions/3.11/Resources/Info.plist ---"
+            cat "$FRAMEWORK/Versions/3.11/Resources/Info.plist" 2>/dev/null || echo "Not found"
+          else
+            echo "No Python.framework in dist/mac-arm64; listing dist/:"
+            ls dist/ 2>/dev/null || echo "No dist dir"
+          fi
+
       - name: Notarize and staple arm64 DMG
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
