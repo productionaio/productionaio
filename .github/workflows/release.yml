@@ -139,9 +139,28 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
           DMG=$(ls dist/*arm64*.dmg)
-          xcrun notarytool submit "$DMG" \
+          echo "Notarizing $DMG..."
+          SUBMIT_OUT=$(xcrun notarytool submit "$DMG" \
             --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --wait --output-format json 2>&1)
+          echo "$SUBMIT_OUT"
+          STATUS=$(echo "$SUBMIT_OUT" | python3 -c \
+            "import sys,json; d=json.loads(sys.stdin.read()); print(d.get('status','unknown'))" \
+            2>/dev/null || echo "unknown")
+          echo "Notarization status: $STATUS"
+          if [ "$STATUS" != "Accepted" ]; then
+            NOTARY_ID=$(echo "$SUBMIT_OUT" | python3 -c \
+              "import sys,json; d=json.loads(sys.stdin.read()); print(d.get('id',''))" \
+              2>/dev/null || echo "")
+            if [ -n "$NOTARY_ID" ]; then
+              echo "=== Notarization log for $NOTARY_ID ==="
+              xcrun notarytool log "$NOTARY_ID" \
+                --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD" 2>&1 || true
+            fi
+            exit 1
+          fi
           xcrun stapler staple "$DMG"
 
       # ── x64 Electron build ────────────────────────────────────────────────
@@ -164,9 +183,28 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
           DMG=$(ls dist/*x64*.dmg)
-          xcrun notarytool submit "$DMG" \
+          echo "Notarizing $DMG..."
+          SUBMIT_OUT=$(xcrun notarytool submit "$DMG" \
             --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --wait --output-format json 2>&1)
+          echo "$SUBMIT_OUT"
+          STATUS=$(echo "$SUBMIT_OUT" | python3 -c \
+            "import sys,json; d=json.loads(sys.stdin.read()); print(d.get('status','unknown'))" \
+            2>/dev/null || echo "unknown")
+          echo "Notarization status: $STATUS"
+          if [ "$STATUS" != "Accepted" ]; then
+            NOTARY_ID=$(echo "$SUBMIT_OUT" | python3 -c \
+              "import sys,json; d=json.loads(sys.stdin.read()); print(d.get('id',''))" \
+              2>/dev/null || echo "")
+            if [ -n "$NOTARY_ID" ]; then
+              echo "=== Notarization log for $NOTARY_ID ==="
+              xcrun notarytool log "$NOTARY_ID" \
+                --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD" 2>&1 || true
+            fi
+            exit 1
+          fi
           xcrun stapler staple "$DMG"
 
       # ── Publish ───────────────────────────────────────────────────────────
