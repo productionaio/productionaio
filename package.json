@@ -76,7 +76,6 @@
       "artifactName": "Production-AIO-${version}-Mac-${arch}.${ext}",
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
-      "signIgnore": ["Python\\.framework"],
       "extendInfo": {
         "NSCameraUsageDescription": "Production AIO needs camera access for video capture and monitoring.",
         "NSMicrophoneUsageDescription": "Production AIO needs microphone access for audio monitoring."

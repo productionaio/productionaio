@@ -99,28 +99,6 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> $GITHUB_ENV
 
-      # ── Pre-sign Python dylib ─────────────────────────────────────────────
-      # electron-builder's signIgnore skips Python.framework (see package.json).
-      # We sign the BINARY DIRECTLY (not the framework bundle) so the Mach-O
-      # signature is embedded in the file and survives electron-builder's copy
-      # without breaking any _CodeSignature/CodeResources seal.
-      - name: Pre-sign Python dylib in both backends
-        run: |
-          SIGN_ID=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
-            | grep "Developer ID Application" | head -1 | awk -F'"' '{print $2}')
-          echo "Signing identity: $SIGN_ID"
-          for BACKEND in \
-            py_backend/dist/paio-backend-arm64 \
-            py_backend/dist/paio-backend-x64; do
-            DYLIB="$BACKEND/_internal/Python.framework/Versions/3.11/Python"
-            [ -f "$DYLIB" ] || { echo "No dylib at $DYLIB, skipping"; continue; }
-            codesign --sign "$SIGN_ID" \
-              --keychain "$KEYCHAIN_PATH" \
-              --force --timestamp --options runtime \
-              "$DYLIB"
-            codesign --verify --verbose "$DYLIB" && echo "✓ Signed: $DYLIB"
-          done
-
       # ── arm64 Electron build ──────────────────────────────────────────────
       - name: Prepare arm64 backend for Electron build
         run: cp -r py_backend/dist/paio-backend-arm64 py_backend/dist/paio-backend
