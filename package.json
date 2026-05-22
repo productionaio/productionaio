@@ -38,6 +38,7 @@
   "build": {
     "appId": "com.productionaio.app",
     "productName": "Production AIO",
+    "afterPack": "scripts/after-pack.js",
     "directories": {
       "output": "dist"
     },
@@ -76,6 +77,7 @@
       "artifactName": "Production-AIO-${version}-Mac-${arch}.${ext}",
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
+      "signIgnore": ["Python\\.framework"],
       "extendInfo": {
         "NSCameraUsageDescription": "Production AIO needs camera access for video capture and monitoring.",
         "NSMicrophoneUsageDescription": "Production AIO needs microphone access for audio monitoring."

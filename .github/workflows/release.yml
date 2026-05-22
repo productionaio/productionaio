@@ -55,8 +55,12 @@ jobs:
       # ── Fix Python.framework for codesign ────────────────────────────────
       # scripts/fix_framework.py ensures the PyInstaller-bundled
       # Python.framework has the canonical macOS versioned layout that
-      # codesign requires. Without it codesign fails with "bundle format
-      # is ambiguous (could be app or framework)".
+      # codesign requires (proper Info.plist, Versions/3.11/, symlinks).
+      # scripts/after-pack.js (called by electron-builder's afterPack hook)
+      # then restores the symlinks electron-builder dereferences during copy,
+      # and signs Python.framework as a proper bundle before the outer app
+      # is sealed. signIgnore in package.json tells electron-builder to skip
+      # Python.framework when signing the outer app.
       - name: Fix Python.framework structure for codesign
         run: python3 scripts/fix_framework.py
 
@@ -100,6 +104,11 @@ jobs:
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> $GITHUB_ENV
 
       # ── arm64 Electron build ──────────────────────────────────────────────
+      # afterPack hook (scripts/after-pack.js) runs inside this step:
+      #   - Restores symlinks electron-builder dereferenced in Python.framework
+      #   - Signs Python.framework as a proper bundle with our Developer ID
+      # signIgnore in package.json then tells electron-builder to skip
+      # Python.framework when signing the outer app.
       - name: Prepare arm64 backend for Electron build
         run: cp -r py_backend/dist/paio-backend-arm64 py_backend/dist/paio-backend
 
@@ -109,29 +118,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_KEYCHAIN: ${{ env.KEYCHAIN_PATH }}
           CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
-
-      - name: Debug Python.framework in built app
-        if: failure()
-        run: |
-          FRAMEWORK=$(find dist/mac-arm64 -name "Python.framework" -type d 2>/dev/null | head -1)
-          if [ -n "$FRAMEWORK" ]; then
-            echo "=== Python.framework in built app: $FRAMEWORK ==="
-            echo "--- Top level ---"
-            ls -la "$FRAMEWORK/"
-            echo "--- Versions/ ---"
-            ls -la "$FRAMEWORK/Versions/" 2>/dev/null || echo "No Versions dir"
-            echo "--- Versions/Current ---"
-            ls -la "$FRAMEWORK/Versions/Current/" 2>/dev/null || echo "Not a dir (might be symlink)"
-            echo "--- Python file type ---"
-            file "$FRAMEWORK/Python" 2>/dev/null || echo "Python file not found"
-            echo "--- Resources/Info.plist ---"
-            cat "$FRAMEWORK/Resources/Info.plist" 2>/dev/null || echo "No Resources/Info.plist"
-            echo "--- Versions/3.11/Resources/Info.plist ---"
-            cat "$FRAMEWORK/Versions/3.11/Resources/Info.plist" 2>/dev/null || echo "Not found"
-          else
-            echo "No Python.framework in dist/mac-arm64; listing dist/:"
-            ls dist/ 2>/dev/null || echo "No dist dir"
-          fi
 
       - name: Notarize and staple arm64 DMG
         env:
