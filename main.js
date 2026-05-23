@@ -572,6 +572,38 @@ function startPythonBackend() {
     });
 
     let zmqConnected = false;
+    let _meterPubPort = 5556;
+    let _meterSubSocket = null;
+
+    function setupMeterSubscription(pubPort) {
+        if (_meterSubSocket) {
+            try { _meterSubSocket.close(); } catch (e) {}
+            _meterSubSocket = null;
+        }
+        try {
+            const sub = new zmq.Subscriber();
+            sub.connect(`tcp://127.0.0.1:${pubPort}`);
+            sub.subscribe('');
+            _meterSubSocket = sub;
+            safeLog(`📊 Subscribed to ZMQ PUB on port ${pubPort}`);
+            (async () => {
+                try {
+                    for await (const [msg] of sub) {
+                        try {
+                            const event = JSON.parse(msg.toString());
+                            if (mainWindow && !mainWindow.isDestroyed()) {
+                                mainWindow.webContents.send('zmq-event', event);
+                            }
+                        } catch (e) {}
+                    }
+                } catch (e) {
+                    if (!_quitting) safeLog(`Meter SUB error: ${e.message}`, true);
+                }
+            })();
+        } catch (e) {
+            safeLog(`⚠️  Could not subscribe to meter PUB on port ${pubPort}: ${e.message}`, true);
+        }
+    }
 
     pythonProcess.stdout.on('data', (data) => {
         const text = data.toString();
@@ -586,7 +618,18 @@ function startPythonBackend() {
                 safeLog(`🔌 Python backend is on ZMQ port ${port}`);
                 zmqConnected = true;
                 setupZMQConnection(port);
+                setupMeterSubscription(_meterPubPort);
                 startConnectionHealthCheck();
+            }
+        }
+
+        // Parse the ZMQ PUB port emitted by x32_client — reconnect meter sub if it changes
+        const pubMatch = text.match(/__ZMQ_PUB_PORT__:(\d+)/);
+        if (pubMatch) {
+            const pubPort = parseInt(pubMatch[1]);
+            if (pubPort !== _meterPubPort) {
+                _meterPubPort = pubPort;
+                setupMeterSubscription(pubPort);
             }
         }
     });
@@ -614,12 +657,13 @@ function startPythonBackend() {
         }
     });
 
-    // Fallback: if we haven't detected the port after 5 seconds, connect to default
+    // Fallback: if we haven't detected the port after 5 seconds, connect to defaults
     setTimeout(() => {
         if (!zmqConnected) {
             safeLog('⚠️  No port signal from Python after 5s, defaulting to 5555');
             zmqConnected = true;
             setupZMQConnection(5555);
+            setupMeterSubscription(_meterPubPort);
             startConnectionHealthCheck();
         }
     }, 5000);
@@ -1441,7 +1485,7 @@ ipcMain.handle('push-config', async (event, { config }) => {
             remotePendingRequests.delete(id);
             resolve({ status: 'error', message: 'Push config timed out' });
         }, 15000);
-        remotePendingRequests.set(id, { resolve, reject: resolve, timeout });
+        remotePendingRequests.set(id, { resolve, reject, timeout });
         remoteBridgeSocket.send(JSON.stringify({
             type: 'push_config',
             id,
