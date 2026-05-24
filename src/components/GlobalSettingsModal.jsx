@@ -664,6 +664,77 @@ function AboutSection({ appVersion }) {
     );
 }
 
+// ─── Section: Account ─────────────────────────────────────────────────────────
+function AccountSection() {
+    const [confirming, setConfirming] = React.useState(false);
+    const [busy, setBusy] = React.useState(false);
+
+    const handleSignOut = async () => {
+        if (!confirming) { setConfirming(true); return; }
+        setBusy(true);
+        try {
+            const { ipcRenderer } = require('electron');
+            await ipcRenderer.invoke('auth:sign-out-device');
+            // App will relaunch; nothing to do here
+        } catch (err) {
+            setBusy(false);
+            setConfirming(false);
+        }
+    };
+
+    return (
+        <div>
+            <div className="gsm-section">
+                <div className="gsm-section-title">Device</div>
+                <p style={{ fontSize: 11, color: 'var(--fg-dim)', marginBottom: 16, lineHeight: 1.6 }}>
+                    Signing out clears this device's stored credentials and license activation,
+                    then restarts the app. Use this to transfer a seat to another machine or
+                    to sign in with a different account.
+                </p>
+                <div style={{
+                    borderTop: '1px solid var(--line)',
+                    paddingTop: 16,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                }}>
+                    {confirming ? (
+                        <>
+                            <div style={{ fontSize: 11.5, color: '#f0c870', marginBottom: 4 }}>
+                                This will sign out and restart the app. Are you sure?
+                            </div>
+                            <div style={{ display: 'flex', gap: 8 }}>
+                                <button
+                                    className="btn-primary btn-sm"
+                                    style={{ background: '#7a2b2b', borderColor: '#7a2b2b' }}
+                                    onClick={handleSignOut}
+                                    disabled={busy}
+                                >
+                                    {busy ? 'Signing out…' : 'Yes, sign out'}
+                                </button>
+                                <button
+                                    className="btn-secondary btn-sm"
+                                    onClick={() => setConfirming(false)}
+                                    disabled={busy}
+                                >
+                                    Cancel
+                                </button>
+                            </div>
+                        </>
+                    ) : (
+                        <button
+                            className="btn-secondary btn-sm"
+                            onClick={handleSignOut}
+                        >
+                            Sign out / Deactivate device
+                        </button>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}
+
 // ─── Nav items ─────────────────────────────────────────────────────────────────
 const NAV_ITEMS = [
     {
@@ -686,6 +757,10 @@ const NAV_ITEMS = [
         id: 'about', label: 'About',
         icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>,
     },
+    {
+        id: 'account', label: 'Account',
+        icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>,
+    },
 ];
 
 const SECTION_TITLES = {
@@ -694,6 +769,7 @@ const SECTION_TITLES = {
     connections: 'Connections',
     updates:     'Updates',
     about:       'About',
+    account:     'Account',
 };
 
 // ─── Main component ────────────────────────────────────────────────────────────
@@ -783,6 +859,9 @@ function GlobalSettingsModal({
                             )}
                             {activeSection === 'about' && (
                                 <AboutSection appVersion={appVersion} />
+                            )}
+                            {activeSection === 'account' && (
+                                <AccountSection />
                             )}
                         </div>
                     </div>

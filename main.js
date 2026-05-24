@@ -1533,6 +1533,27 @@ ipcMain.handle('license:contact-sales', async () => {
     } catch (e) { return { ok: false, error: e.message }; }
 });
 
+// Sign out / deactivate device — clears all local auth state (Clerk device
+// token and offline license key) then relaunches so the auth gate appears.
+// Used by the "Sign out / Deactivate device" button in Settings > Account.
+ipcMain.handle('auth:sign-out-device', async () => {
+    safeLog('🔒 Sign-out / deactivate requested — clearing auth state and relaunching');
+    try {
+        // Clear Clerk device token cache
+        clearAuthCache();
+        authState = null;
+        // Clear offline license key so the trial/key gate also resets
+        const lp = getLicenseFilePath();
+        if (fs.existsSync(lp)) fs.unlinkSync(lp);
+        licenseState = null;
+    } catch (e) {
+        safeLog(`⚠️  Error clearing auth state during sign-out: ${e.message}`, true);
+    }
+    app.relaunch();
+    app.exit(0);
+    return { ok: true };
+});
+
 // First-launch setup flag
 ipcMain.handle('check-first-launch', async () => {
     const setupFlagPath = path.join(app.getPath('userData'), 'setup-complete.json');
