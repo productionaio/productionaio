@@ -1,4 +1,4 @@
-const { ipcRenderer } = require('electron');
+const ipcRenderer = window.electronAPI;
 
 const DEVICE_TYPES = [
     { key: 'atem',    label: 'Video Switcher', icon: 'ATEM' },

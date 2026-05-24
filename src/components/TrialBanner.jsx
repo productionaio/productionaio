@@ -1,7 +1,7 @@
 // Banner shown above the workspace while a Clerk subscription is in trial.
 // Hidden once the customer is fully on a paid plan.
 function TrialBanner({ status }) {
-    const { ipcRenderer } = require('electron');
+    const ipcRenderer = window.electronAPI;
 
     if (!status) return null;
     if (status.source !== 'clerk' || status.state !== 'trialing') return null;

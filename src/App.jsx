@@ -1,4 +1,4 @@
-const { ipcRenderer } = require('electron');
+const ipcRenderer = window.electronAPI;
 
 // ─── PTZ Animation Helpers ────────────────────────────────────────────────────
 
@@ -1423,52 +1423,32 @@ function App() {
             }));
         };
 
+        const unsubs = [];
         if (ipcRenderer) {
-            ipcRenderer.on('device-status-update-all', handleDeviceStatusAll);
-            ipcRenderer.on('menu-action', handleMenuAction);
-            ipcRenderer.on('backend-status', handleBackendStatus);
-            ipcRenderer.on('backend-error', handleBackendError);
-            ipcRenderer.on('update-available', handleUpdateAvailable);
-            ipcRenderer.on('update-not-available', handleUpdateNotAvailable);
-            ipcRenderer.on('update-downloaded', handleUpdateDownloaded);
-            ipcRenderer.on('update-error', handleUpdateError);
-            ipcRenderer.on('update-download-progress', handleDownloadProgress);
-            ipcRenderer.on('operator-joined', handleOperatorJoined);
-            ipcRenderer.on('operator-left', handleOperatorLeft);
-            ipcRenderer.on('operator-list-sync', handleOperatorListSync);
-            ipcRenderer.on('config-pushed', handleConfigPushed);
-            ipcRenderer.on('relay-latency', handleRelayLatency);
-            ipcRenderer.on('project-connected', handleProjectConnected);
-            ipcRenderer.on('project-disconnected', handleProjectDisconnected);
-            ipcRenderer.on('relay-bridge-status', handleRelayBridgeStatus);
-            ipcRenderer.on('relay-reconnecting', handleRelayReconnecting);
-            ipcRenderer.on('relay-reconnected', handleRelayReconnected);
-            ipcRenderer.on('atem-status', handleAtemStatus);
+            unsubs.push(ipcRenderer.on('device-status-update-all', handleDeviceStatusAll));
+            unsubs.push(ipcRenderer.on('menu-action', handleMenuAction));
+            unsubs.push(ipcRenderer.on('backend-status', handleBackendStatus));
+            unsubs.push(ipcRenderer.on('backend-error', handleBackendError));
+            unsubs.push(ipcRenderer.on('update-available', handleUpdateAvailable));
+            unsubs.push(ipcRenderer.on('update-not-available', handleUpdateNotAvailable));
+            unsubs.push(ipcRenderer.on('update-downloaded', handleUpdateDownloaded));
+            unsubs.push(ipcRenderer.on('update-error', handleUpdateError));
+            unsubs.push(ipcRenderer.on('update-download-progress', handleDownloadProgress));
+            unsubs.push(ipcRenderer.on('operator-joined', handleOperatorJoined));
+            unsubs.push(ipcRenderer.on('operator-left', handleOperatorLeft));
+            unsubs.push(ipcRenderer.on('operator-list-sync', handleOperatorListSync));
+            unsubs.push(ipcRenderer.on('config-pushed', handleConfigPushed));
+            unsubs.push(ipcRenderer.on('relay-latency', handleRelayLatency));
+            unsubs.push(ipcRenderer.on('project-connected', handleProjectConnected));
+            unsubs.push(ipcRenderer.on('project-disconnected', handleProjectDisconnected));
+            unsubs.push(ipcRenderer.on('relay-bridge-status', handleRelayBridgeStatus));
+            unsubs.push(ipcRenderer.on('relay-reconnecting', handleRelayReconnecting));
+            unsubs.push(ipcRenderer.on('relay-reconnected', handleRelayReconnected));
+            unsubs.push(ipcRenderer.on('atem-status', handleAtemStatus));
         }
 
         return () => {
-            if (ipcRenderer) {
-                ipcRenderer.removeListener('device-status-update-all', handleDeviceStatusAll);
-                ipcRenderer.removeListener('menu-action', handleMenuAction);
-                ipcRenderer.removeListener('backend-status', handleBackendStatus);
-                ipcRenderer.removeListener('backend-error', handleBackendError);
-                ipcRenderer.removeListener('update-available', handleUpdateAvailable);
-                ipcRenderer.removeListener('update-not-available', handleUpdateNotAvailable);
-                ipcRenderer.removeListener('update-downloaded', handleUpdateDownloaded);
-                ipcRenderer.removeListener('update-error', handleUpdateError);
-                ipcRenderer.removeListener('update-download-progress', handleDownloadProgress);
-                ipcRenderer.removeListener('operator-joined', handleOperatorJoined);
-                ipcRenderer.removeListener('operator-left', handleOperatorLeft);
-                ipcRenderer.removeListener('operator-list-sync', handleOperatorListSync);
-                ipcRenderer.removeListener('config-pushed', handleConfigPushed);
-                ipcRenderer.removeListener('relay-latency', handleRelayLatency);
-                ipcRenderer.removeListener('project-connected', handleProjectConnected);
-                ipcRenderer.removeListener('project-disconnected', handleProjectDisconnected);
-                ipcRenderer.removeListener('relay-bridge-status', handleRelayBridgeStatus);
-                ipcRenderer.removeListener('relay-reconnecting', handleRelayReconnecting);
-                ipcRenderer.removeListener('relay-reconnected', handleRelayReconnected);
-                ipcRenderer.removeListener('atem-status', handleAtemStatus);
-            }
+            unsubs.forEach(fn => fn && fn());
         };
     }, []);
 
@@ -2107,7 +2087,7 @@ function App() {
                 <div className="update-banner">
                     <span>v{updateAvailable.version} {updateAvailable.installFailed ? '— download manually' : updateAvailable.downloaded ? 'ready' : 'available'}</span>
                     {updateAvailable.installFailed ? (
-                        <button onClick={() => require('electron').shell.openExternal(
+                        <button onClick={() => window.electronAPI.openExternal(
                             `https://updates.productionaio.com/Production-AIO-${updateAvailable.version}-Mac-arm64.dmg`
                         )}>Download</button>
                     ) : updateAvailable.downloaded ? (
@@ -2130,7 +2110,7 @@ function App() {
                                 } else if (result.status === 'error') {
                                     toast.error('Download Failed', result.message || 'Could not download update');
                                 } else if (result.status === 'no-updater') {
-                                    require('electron').shell.openExternal('https://updates.productionaio.com/');
+                                    window.electronAPI.openExternal('https://updates.productionaio.com/');
                                 }
                             });
                         }}>Update</button>
@@ -2230,7 +2210,7 @@ function App() {
                     onHandoff={() => setLocalControlDisabled(prev => !prev)}
                     handoffActive={localControlDisabled}
                     saveFlash={saveFlash}
-                    appVersion={(() => { try { return require('../package.json').version; } catch (e) { return ''; } })()}
+                    appVersion={window.electronAPI?.appVersion || ''}
                     storedSceneIds={storedSceneIds}
                     sceneNames={sceneNames}
                     sceneLoading={sceneLoading}
@@ -2455,7 +2435,7 @@ function App() {
                 onClose={() => setShowGlobalSettings(false)}
                 connectedChurch={connectedChurch}
                 bridgeStatus={bridgeStatus}
-                appVersion={(() => { try { return require('../package.json').version; } catch (e) { return ''; } })()}
+                appVersion={window.electronAPI?.appVersion || ''}
                 onCheckUpdates={() => {
                     manualUpdateCheck.current = true;
                     toast.info('Checking...', 'Looking for updates');
@@ -2574,8 +2554,7 @@ class ErrorBoundary extends React.Component {
         this.setState({ errorInfo });
         // Log to main process for diagnostics
         try {
-            const { ipcRenderer } = require('electron');
-            ipcRenderer.invoke('send-command', {
+            window.electronAPI.invoke('send-command', {
                 type: 'LOG',
                 data: {
                     level: 'error',

@@ -143,7 +143,7 @@
     </div>
 
     <script>
-        const { ipcRenderer } = require('electron');
+        const ipcRenderer = window.electronAPI;
 
         const form = document.getElementById('activate-form');
         const input = document.getElementById('key-input');

@@ -371,8 +371,9 @@ function createAuthGateWindow() {
         maximizable: false,
         fullscreenable: false,
         webPreferences: {
-            nodeIntegration: true,
-            contextIsolation: false,
+            nodeIntegration: false,
+            contextIsolation: true,
+            preload: path.join(__dirname, 'src', 'preload.js'),
         },
     });
     if (typeof authGateWindow.removeMenu === 'function') {
@@ -1341,8 +1342,9 @@ function createWindow() {
         // window does become visible before the CSS is applied.
         backgroundColor: '#0a0c0f',
         webPreferences: {
-            nodeIntegration: true,
-            contextIsolation: false, // Simplifies IPC for MVP
+            nodeIntegration: false,
+            contextIsolation: true,
+            preload: path.join(__dirname, 'src', 'preload.js'),
             devTools: !app.isPackaged,
         }
     });

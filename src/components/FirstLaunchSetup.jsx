@@ -1,4 +1,4 @@
-const { ipcRenderer } = require('electron');
+const ipcRenderer = window.electronAPI;
 
 /**
  * FirstLaunchSetup — Onboarding wizard for first-time installs.

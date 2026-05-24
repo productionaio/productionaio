@@ -614,14 +614,9 @@ function UpdatesSection({ appVersion, onCheckUpdates }) {
 // ─── Section: About ────────────────────────────────────────────────────────────
 function AboutSection({ appVersion }) {
     const openExternal = (url) => {
-        try { require('electron').shell.openExternal(url); } catch (_) {}
+        try { window.electronAPI.openExternal(url); } catch (_) {}
     };
-    const buildDate = (() => {
-        try {
-            const pkg = require('../../package.json');
-            return pkg.buildDate || null;
-        } catch (_) { return null; }
-    })();
+    const buildDate = window.electronAPI?.buildDate || null;
 
     return (
         <div>
@@ -643,7 +638,7 @@ function AboutSection({ appVersion }) {
                 )}
                 <div className="gsm-about-row">
                     <span className="gsm-about-key">Platform</span>
-                    <span className="gsm-about-val">{typeof process !== 'undefined' ? (process.platform + ' ' + process.arch) : '—'}</span>
+                    <span className="gsm-about-val">{window.electronAPI ? (window.electronAPI.platform + ' ' + window.electronAPI.arch) : '—'}</span>
                 </div>
             </div>
             <div className="gsm-section">
@@ -673,8 +668,7 @@ function AccountSection() {
         if (!confirming) { setConfirming(true); return; }
         setBusy(true);
         try {
-            const { ipcRenderer } = require('electron');
-            await ipcRenderer.invoke('auth:sign-out-device');
+            await window.electronAPI.invoke('auth:sign-out-device');
             // App will relaunch; nothing to do here
         } catch (err) {
             setBusy(false);

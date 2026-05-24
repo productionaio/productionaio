@@ -231,7 +231,7 @@
     </div>
 
     <script>
-        const { ipcRenderer } = require('electron');
+        const ipcRenderer = window.electronAPI;
 
         const titleEl = document.getElementById('title');
         const leadEl = document.getElementById('lead');

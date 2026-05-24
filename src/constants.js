@@ -10,12 +10,10 @@
 // gitignored so the value never lives in the repo. For local development,
 // either copy ./secrets.example.js → ./secrets.js and fill it in, or set
 // PAIO_RELAY_TOKEN in your environment before launching `npm start`.
-let _injectedSecrets = {};
-try {
-    _injectedSecrets = require('./secrets');
-} catch (_) { /* not present — will fall back to env var or empty */ }
-const _envRelayToken = (typeof process !== 'undefined' && process && process.env)
-    ? (process.env.PAIO_RELAY_TOKEN || '')
+// _envRelayToken is read from the preload-exposed electronAPI (injected by CI at
+// build time via process.env in the privileged preload context).
+const _envRelayToken = (typeof window !== 'undefined' && window.electronAPI)
+    ? (window.electronAPI.relayToken || '')
     : '';
 
 const PAIO = {
@@ -38,10 +36,10 @@ const PAIO = {
         URL:   'wss://bridge.productionaio.com',
         WS:    'wss://bridge.productionaio.com/bridge',
         // Loaded from src/secrets.js (CI-injected, gitignored) or
-        // process.env.PAIO_RELAY_TOKEN. Empty string in dev when neither
-        // is present — the relay will reject the connection but the rest
-        // of the UI still works.
-        TOKEN: _injectedSecrets.RELAY_TOKEN || _envRelayToken || '',
+        // window.electronAPI.relayToken is set from process.env.PAIO_RELAY_TOKEN
+        // in the preload (CI-injected). Empty string in dev when not present —
+        // the relay will reject the connection but the rest of the UI still works.
+        TOKEN: _envRelayToken || '',
     },
 
     // ─── Device Types ────────────────────────────────────────────

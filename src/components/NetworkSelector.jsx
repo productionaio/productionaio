@@ -1,4 +1,4 @@
-const { ipcRenderer } = require('electron');
+const ipcRenderer = window.electronAPI;
 
 function NetworkSelector({ selectedInterface, onSelect, isOpen, onClose }) {
     const [interfaces, setInterfaces] = React.useState([]);

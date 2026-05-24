@@ -4,7 +4,7 @@
 // joystick when a camera has stream_url set; otherwise the controls take
 // the full card width.
 
-const { ipcRenderer } = require('electron');
+const ipcRenderer = window.electronAPI;
 
 // ────────────────────────────────────────────────────────────────────────────
 // V1Joystick — visual joystick that emits the same move commands as PTZJoystick.
