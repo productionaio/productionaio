@@ -7,6 +7,16 @@ const zmq = require('zeromq');
 
 const WebSocket = require('ws');
 
+// Inject relay token from bundled secrets.js into process.env so preload.js
+// can expose it via contextBridge without needing nodeIntegration.
+// secrets.js is CI-generated (gitignored); falls back to empty string in dev.
+try {
+    const { RELAY_TOKEN } = require('./src/secrets');
+    if (RELAY_TOKEN) process.env.PAIO_RELAY_TOKEN = RELAY_TOKEN;
+} catch (e) {
+    // secrets.js not present — dev mode without secrets, or env var already set
+}
+
 // Augment PATH on macOS packaged builds. The .app bundle does not inherit the
 // user's shell PATH, so Homebrew binaries are invisible to shutil.which() and
 // any exec() calls in child processes. Prepending here covers every spawn()
