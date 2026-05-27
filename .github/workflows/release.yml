@@ -220,7 +220,7 @@ jobs:
         shell: pwsh
         run: |
           $version = "v1.9.14"
-          $url = "https://github.com/AlexxIT/go2rtc/releases/download/$version/go2rtc_windows_amd64.zip"
+          $url = "https://github.com/AlexxIT/go2rtc/releases/download/$version/go2rtc_win64.zip"
           $tmpZip = "$env:RUNNER_TEMP\go2rtc_win.zip"
           $tmpDir = "$env:RUNNER_TEMP\go2rtc_win"
           New-Item -ItemType Directory -Force -Path "build\bin" | Out-Null
