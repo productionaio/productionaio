@@ -1,8 +1,9 @@
 const ipcRenderer = window.electronAPI;
 
 const DEVICE_TYPES = [
-    { key: 'atem',    label: 'Video Switcher', icon: 'ATEM' },
-    { key: 'cameras', label: 'PTZ Cameras',    icon: 'PTZ'  },
+    { key: 'atem',      label: 'Video Switcher',   icon: 'ATEM' },
+    { key: 'gostream',  label: 'GoStream (OSEE)',   icon: 'GS'   },
+    { key: 'cameras',   label: 'PTZ Cameras',       icon: 'PTZ'  },
 ];
 
 
@@ -16,9 +17,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         atem_ip: '',
         atem_id: 'atem1',
         switcher_type: 'atem',
+        gostream_ip: '',
+        gostream_id: 'gostream1',
+        gostream_port: 19010,
     });
     const [visibleSections, setVisibleSections] = React.useState({
-        atem: false, cameras: false,
+        atem: false, gostream: false, cameras: false,
     });
     const [expandedSection, setExpandedSection]     = React.useState(null);
     const [showAddDevice, setShowAddDevice]         = React.useState(false);
@@ -38,9 +42,13 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                     atem_ip: editProfile.atem_ip || '',
                     atem_id: editProfile.atem_id || 'atem1',
                     switcher_type: editProfile.switcher_type || 'atem',
+                    gostream_ip: editProfile.gostream_ip || '',
+                    gostream_id: editProfile.gostream_id || 'gostream1',
+                    gostream_port: editProfile.gostream_port || 19010,
                 });
                 setVisibleSections({
                     atem: !!editProfile.atem_ip || editProfile.switcher_type === 'virtual',
+                    gostream: !!editProfile.gostream_ip,
                     cameras: (editProfile.cameras || []).length > 0,
                 });
                 const iface = editProfile.network_interface || editProfile.device_interface;
@@ -51,8 +59,9 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                     cameras: [],
                     atem_ip: '', atem_id: 'atem1',
                     switcher_type: 'atem',
+                    gostream_ip: '', gostream_id: 'gostream1', gostream_port: 19010,
                 });
-                setVisibleSections({ atem: false, cameras: false });
+                setVisibleSections({ atem: false, gostream: false, cameras: false });
                 setSelectedNetworkInterface(null);
             }
             setExpandedSection(null);
@@ -141,6 +150,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         if (expandedSection === deviceType) setExpandedSection(null);
         if (deviceType === 'atem') {
             setFormData(prev => ({ ...prev, atem_ip: '', atem_id: 'atem1', switcher_type: 'atem' }));
+        } else if (deviceType === 'gostream') {
+            setFormData(prev => ({ ...prev, gostream_ip: '', gostream_id: 'gostream1', gostream_port: 19010 }));
         } else if (deviceType === 'cameras') {
             setFormData(prev => ({ ...prev, cameras: [] }));
         }
@@ -225,6 +236,8 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         return `${count} camera${count > 1 ? 's' : ''} • ${formData.cameras.map(c => c.id).join(', ')}`;
     };
 
+    const gostreamSummary = () => formData.gostream_ip || 'Not configured';
+
     if (!isOpen) return null;
 
     return (
@@ -307,6 +320,36 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                         ) : (
                                             <div className="drawer-hint">ProductionAIO will cut between your Video Sources in software. Add your camera feeds using the Video Sources card.</div>
                                         )}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* GoStream (OSEE) */}
+                        {visibleSections.gostream && (
+                            <div className={`device-card ${expandedSection === 'gostream' ? 'expanded' : ''}`}>
+                                <div className="device-card-header" onClick={() => toggleSection('gostream')}>
+                                    <span className="device-card-icon">GS</span>
+                                    <div className="device-card-info">
+                                        <div className="device-card-title">GoStream (OSEE)</div>
+                                        {expandedSection !== 'gostream' && <div className="device-card-summary">{gostreamSummary()}</div>}
+                                    </div>
+                                    <button className="btn-remove" onClick={(e) => { e.stopPropagation(); handleRemoveDevice('gostream'); }} type="button">&times;</button>
+                                </div>
+                                {expandedSection === 'gostream' && (
+                                    <div className="device-card-body">
+                                        <div className="form-group">
+                                            <label>GoStream IP Address</label>
+                                            <input type="text" value={formData.gostream_ip} onChange={(e) => handleInputChange('gostream_ip', e.target.value)} placeholder="192.168.1.210" />
+                                        </div>
+                                        <div className="form-group">
+                                            <label>Device ID</label>
+                                            <input type="text" value={formData.gostream_id} onChange={(e) => handleInputChange('gostream_id', e.target.value)} placeholder="gostream1" />
+                                        </div>
+                                        <div className="form-group">
+                                            <label>Port</label>
+                                            <input type="number" value={formData.gostream_port} onChange={(e) => handleInputChange('gostream_port', parseInt(e.target.value) || 19010)} placeholder="19010" />
+                                        </div>
                                     </div>
                                 )}
                             </div>

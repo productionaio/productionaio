@@ -1751,3 +1751,70 @@ function V1ScenesRail({
         </div>
     );
 }
+
+// ────────────────────────────────────────────────────────────────────────────
+// V1GoStreamCard — OSEE GoStream video switcher control card
+// ────────────────────────────────────────────────────────────────────────────
+function V1GoStreamCard({ gsIp, gsState, onCommand, gsConnected }) {
+    const program = gsState?.program;
+    const preview = gsState?.preview;
+    const inputs = [1, 2, 3, 4, 5, 6, 7, 8];
+    const subtitle = gsConnected
+        ? (gsIp ? `${gsIp}` : 'ONLINE')
+        : (gsIp ? `OFFLINE · ${gsIp}` : 'OFFLINE');
+
+    return (
+        <div className={`v1-card atem-card${gsConnected ? '' : ' offline'}`}>
+            <div className="v1-card-head">
+                <div className="v1-card-title">
+                    <span className={`v1-conn-dot${gsConnected ? '' : ' lost'}`} />
+                    <span>GoStream</span>
+                </div>
+                <div className="v1-card-actions">
+                    <span className="v1-label-dim">{subtitle}</span>
+                </div>
+            </div>
+            <div className="atem-body">
+                <div className="atem-section">
+                    <div className="atem-section-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>PROGRAM</span>
+                        <span style={{ color: 'var(--fg-dim)' }}>{`PGM ${program ?? '–'} · PVW ${preview ?? '–'}`}</span>
+                    </div>
+                    <div className="input-row">
+                        {inputs.map((n) => (
+                            <button
+                                key={n}
+                                className={`input-btn${program === n ? ' pgm' : ''}`}
+                                onClick={() => onCommand({ command: 'program', input: n })}
+                                title={`Input ${n}`}
+                                type="button"
+                            >
+                                <span className="input-btn-num">{n}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                <div className="atem-section">
+                    <div className="atem-section-label">PREVIEW</div>
+                    <div className="input-row">
+                        {inputs.map((n) => (
+                            <button
+                                key={n}
+                                className={`input-btn${preview === n ? ' pvw' : ''}`}
+                                onClick={() => onCommand({ command: 'preview', input: n })}
+                                title={`Input ${n}`}
+                                type="button"
+                            >
+                                <span className="input-btn-num">{n}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                <div className="atem-action-row">
+                    <button className="atem-btn cut" onClick={() => onCommand({ command: 'cut' })} type="button">CUT</button>
+                    <button className="atem-btn" onClick={() => onCommand({ command: 'auto' })} type="button">AUTO</button>
+                </div>
+            </div>
+        </div>
+    );
+}

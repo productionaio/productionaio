@@ -143,6 +143,11 @@ try:
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
     from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
     from modules.go2rtc_manager import ensure_hls_url, stop_go2rtc
+    from modules.gostream_client import (
+        initialize_gostream_connection, send_gostream_command,
+        get_gostream_state, get_status as gostream_get_status,
+        disconnect_gostream, set_gostream_notify_fn,
+    )
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -351,9 +356,24 @@ def dispatch_command(cmd_type, data):
 
         _active_atem_id = atem_id if atem_success else None
 
+        # GoStream switcher (optional)
+        gostream_ip = (data.get('gostream_ip') or '').strip()
+        gostream_id = data.get('gostream_id', 'gostream1')
+        gostream_port = int(data.get('gostream_port') or 19010)
+        gostream_success = False
+        if _is_valid_ip(gostream_ip):
+            try:
+                gostream_success = initialize_gostream_connection(gostream_id, gostream_ip, gostream_port)
+                print(f"  GoStream: Connecting {gostream_id} at {gostream_ip}:{gostream_port}", flush=True)
+            except Exception as gs_err:
+                print(f"  ⚠️ GoStream connection failed: {gs_err}", flush=True)
+        else:
+            print(f"  ⏭️  GoStream IP blank — skipping")
+
         response["message"] = f"Connected to {church_name}"
         response["cameras"] = visca_successes
         response["atem_connected"] = atem_success
+        response["gostream_connected"] = gostream_success
 
         # Update API state cache
         update_state("connected", True)
@@ -427,10 +447,51 @@ def dispatch_command(cmd_type, data):
         response["success"] = success
         publish_event("ATEM_COMMAND", {"atem_id": atem_id, "command": command})
 
+    # ── GoStream video switcher ───────────────────────────────────────────────
+    elif cmd_type == 'GOSTREAM_CONNECT':
+        gs_id = data.get('gs_id', 'gostream1')
+        gs_ip = (data.get('ip') or '').strip()
+        gs_port = int(data.get('port') or 19010)
+        if not _is_valid_ip(gs_ip):
+            response = {"status": "error", "message": "Valid ip required"}
+        else:
+            try:
+                ok = initialize_gostream_connection(gs_id, gs_ip, gs_port)
+                response["success"] = ok
+                response["message"] = f"GoStream {gs_id} connecting to {gs_ip}:{gs_port}"
+            except Exception as e:
+                response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'GOSTREAM_DISCONNECT':
+        gs_id = data.get('gs_id')
+        try:
+            disconnect_gostream(gs_id)
+            response["message"] = f"GoStream {'all' if gs_id is None else gs_id} disconnected"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'GOSTREAM_COMMAND':
+        gs_id = data.get('gs_id', 'gostream1')
+        command = data.get('command')
+        ok = send_gostream_command(gs_id, command, data)
+        response["message"] = f"GoStream {command} executed"
+        response["success"] = ok
+        publish_event("GOSTREAM_COMMAND", {"gs_id": gs_id, "command": command})
+
+    elif cmd_type == 'QUERY_GOSTREAM_STATE':
+        gs_id = data.get('gs_id', 'gostream1')
+        state = get_gostream_state(gs_id)
+        response["gs_state"] = state
+        response["message"] = f"GoStream state for {gs_id}"
+
     elif cmd_type == 'DISCONNECT_CHURCH':
         print("🔌 Disconnecting from church...")
         disconnect_visca()
         disconnect_atem()
+        try:
+            disconnect_gostream()
+        except Exception:
+            pass
         _active_atem_id = None
         response["message"] = "Disconnected"
         update_state("connected", False)
@@ -821,6 +882,7 @@ def dispatch_command(cmd_type, data):
     elif cmd_type == 'QUERY_DEVICE_STATUS':
         response["devices"] = {
             "atem": atem_get_status(),
+            "gostream": gostream_get_status(),
             "cameras": visca_get_status(),
         }
         response["message"] = "Device status"
@@ -927,6 +989,10 @@ def dispatch_command(cmd_type, data):
             except Exception:
                 pass
             try:
+                disconnect_gostream()
+            except Exception:
+                pass
+            try:
                 disconnect_visca()
             except Exception:
                 pass
@@ -997,6 +1063,9 @@ publish_event = _publish_with_bridge
 # Wire ATEM and VISCA reconnect notifications into the same event bus
 set_atem_notify_fn(publish_event)
 set_visca_notify_fn(publish_event)
+
+# Wire GoStream notifications into the same event bus
+set_gostream_notify_fn(publish_event)
 
 # Register dispatch function with the API server and start it
 set_dispatch_fn(dispatch_command)

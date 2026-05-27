@@ -1412,6 +1412,56 @@ ipcMain.handle('get-ptz-hls-url', async (event, { stream_name, rtsp_url, rtsp_us
     }
 });
 
+// ── GoStream IPC handlers ──────────────────────────────────────────────────
+
+ipcMain.handle('gostream:connect', async (event, { ip, port, gsId }) => {
+    try {
+        return await sendToPython('GOSTREAM_CONNECT', { ip, port: port || 19010, gs_id: gsId || 'gostream1' });
+    } catch (e) {
+        return { status: 'error', message: e?.message || String(e) };
+    }
+});
+
+ipcMain.handle('gostream:disconnect', async (event, { gsId } = {}) => {
+    try {
+        return await sendToPython('GOSTREAM_DISCONNECT', { gs_id: gsId || null });
+    } catch (e) {
+        return { status: 'error', message: e?.message || String(e) };
+    }
+});
+
+ipcMain.handle('gostream:cut', async (event, { gsId } = {}) => {
+    try {
+        return await sendToPython('GOSTREAM_COMMAND', { gs_id: gsId || 'gostream1', command: 'cut' });
+    } catch (e) {
+        return { status: 'error', message: e?.message || String(e) };
+    }
+});
+
+ipcMain.handle('gostream:auto', async (event, { gsId } = {}) => {
+    try {
+        return await sendToPython('GOSTREAM_COMMAND', { gs_id: gsId || 'gostream1', command: 'auto' });
+    } catch (e) {
+        return { status: 'error', message: e?.message || String(e) };
+    }
+});
+
+ipcMain.handle('gostream:set-program', async (event, { gsId, input }) => {
+    try {
+        return await sendToPython('GOSTREAM_COMMAND', { gs_id: gsId || 'gostream1', command: 'program', input });
+    } catch (e) {
+        return { status: 'error', message: e?.message || String(e) };
+    }
+});
+
+ipcMain.handle('gostream:set-preview', async (event, { gsId, input }) => {
+    try {
+        return await sendToPython('GOSTREAM_COMMAND', { gs_id: gsId || 'gostream1', command: 'preview', input });
+    } catch (e) {
+        return { status: 'error', message: e?.message || String(e) };
+    }
+});
+
 // Remote bridge connection
 ipcMain.handle('connect-remote-bridge', async (event, { url, authToken }) => {
     try {

@@ -66,6 +66,7 @@ function App() {
     const [cameras, setCameras] = React.useState([]);
     const [selectedCamera, setSelectedCamera] = React.useState(null);
     const [atemState, setAtemState] = React.useState(null); // { mes: { "0": { program, preview } } }
+    const [gsState, setGsState] = React.useState(null);   // { program, preview, connected }
     const [sourceLabels, setSourceLabels] = React.useState({}); // { inputNum: "Label" }
     const [presetLabels, setPresetLabels] = React.useState({}); // { presetId: "Label" }
     const [lastRecalledPreset, setLastRecalledPreset] = React.useState({}); // { cameraId: presetId }
@@ -76,6 +77,7 @@ function App() {
     const [deviceStatus, setDeviceStatus] = React.useState({
         atem: {},      // { atem_id: { status, sim } }
         cameras: {},   // { cam_id: { status, sim } }
+        gostream: {},  // { gs_id: { status } }
     });
     const [devicePings, setDevicePings] = React.useState({}); // { device_key: { latency_ms, reachable } }
     const [connectionMode, setConnectionMode] = React.useState(MODE.LOCAL);
@@ -359,7 +361,7 @@ function App() {
         setConnectedChurch(null);
         setCameras([]);
         setSelectedCamera(null);
-        setDeviceStatus({ atem: {}, cameras: {} });
+        setDeviceStatus({ atem: {}, cameras: {}, gostream: {} });
         setStoredSceneIds([]);
         setConnectionMode(MODE.LOCAL);
         setRelayLatency(null);
@@ -407,7 +409,7 @@ function App() {
             setPresetLabels({});
             setSceneNames({});
             setStoredSceneIds([]);
-            setDeviceStatus({ atem: {}, cameras: {} });
+            setDeviceStatus({ atem: {}, cameras: {}, gostream: {} });
             setDevicePings({});
             setConnectionMode(MODE.LOCAL);
             setRelayLatency(null);
@@ -483,6 +485,38 @@ function App() {
                 }
             }).catch(() => {});
         });
+    };
+
+    // GoStream command handler — optimistic UI update + backend sync
+    const handleGoStreamCommand = (gsId, commandData) => {
+        // Optimistic UI update
+        setGsState(prev => {
+            if (!prev) return prev;
+            const next = { ...prev };
+            const cmd = commandData.command;
+            if (cmd === 'cut') {
+                next.program = prev.preview;
+                next.preview = prev.program;
+            } else if (cmd === 'program' && commandData.input != null) {
+                next.program = commandData.input;
+            } else if (cmd === 'preview' && commandData.input != null) {
+                next.preview = commandData.input;
+            }
+            return next;
+        });
+
+        // Map command to ipcMain handler
+        const ipcChannel = {
+            cut: 'gostream:cut',
+            auto: 'gostream:auto',
+            program: 'gostream:set-program',
+            preview: 'gostream:set-preview',
+        }[commandData.command];
+
+        if (ipcChannel) {
+            ipcRenderer.invoke(ipcChannel, { gsId, input: commandData.input })
+                .catch(() => {});
+        }
     };
 
     // Ask the backend for the authoritative set of preset slots known to
@@ -1263,7 +1297,7 @@ function App() {
                 setConnectedChurch(null);
                 setCameras([]);
                 setSelectedCamera(null);
-                setDeviceStatus({ atem: {}, cameras: {} });
+                setDeviceStatus({ atem: {}, cameras: {}, gostream: {} });
                 setConnectionMode(MODE.LOCAL);
                 setRelayLatency(null);
                 setStatus('Ready');
@@ -1358,7 +1392,7 @@ function App() {
                 }) : null);
                 setCameras([]);
                 setSelectedCamera(null);
-                setDeviceStatus({ atem: {}, cameras: {} });
+                setDeviceStatus({ atem: {}, cameras: {}, gostream: {} });
                 setStatus(`Remote: No Project`);
                 // Refresh project list so operator can pick another
                 handleCommand('LOAD_PROFILES', {}).then(resp => {
@@ -1371,7 +1405,7 @@ function App() {
                 setConnectedChurch(null);
                 setCameras([]);
                 setSelectedCamera(null);
-                setDeviceStatus({ atem: {}, cameras: {} });
+                setDeviceStatus({ atem: {}, cameras: {}, gostream: {} });
                 setCurrentView(VIEW.HOME);
                 setStatus('Ready');
                 refreshProfiles();
@@ -1423,6 +1457,26 @@ function App() {
             }));
         };
 
+        // GoStream status / state updates
+        const handleGoStreamStatus = (event, data) => {
+            if (data.status === 'state_update' || data.status === 'connected') {
+                // Fetch fresh state from backend
+                ipcRenderer.invoke('send-command', { type: 'QUERY_GOSTREAM_STATE', data: { gs_id: data.gs_id || 'gostream1' } })
+                    .then(resp => {
+                        if (resp?.gs_state) setGsState(resp.gs_state);
+                    }).catch(() => {});
+            }
+            if (data.gs_id) {
+                setDeviceStatus(prev => ({
+                    ...prev,
+                    gostream: {
+                        ...prev.gostream,
+                        [data.gs_id]: { ...(prev.gostream[data.gs_id] || {}), status: data.status },
+                    },
+                }));
+            }
+        };
+
         const unsubs = [];
         if (ipcRenderer) {
             unsubs.push(ipcRenderer.on('device-status-update-all', handleDeviceStatusAll));
@@ -1445,6 +1499,7 @@ function App() {
             unsubs.push(ipcRenderer.on('relay-reconnecting', handleRelayReconnecting));
             unsubs.push(ipcRenderer.on('relay-reconnected', handleRelayReconnected));
             unsubs.push(ipcRenderer.on('atem-status', handleAtemStatus));
+            unsubs.push(ipcRenderer.on('gostream-status', handleGoStreamStatus));
         }
 
         return () => {
@@ -2359,6 +2414,17 @@ function App() {
                                         <span>Add an ATEM switcher in Settings.</span>
                                     </div>
                                 </div>
+                            )}
+
+                            {/* GoStream Card — only shown when gostream_ip is configured */}
+                            {connectedChurch?.gostream_ip && (
+                                <V1GoStreamCard
+                                    gsId={connectedChurch?.gostream_id || 'gostream1'}
+                                    gsIp={connectedChurch?.gostream_ip}
+                                    gsState={gsState}
+                                    gsConnected={!!gsState?.connected || Object.values(deviceStatus.gostream || {}).some(v => v.status === 'connected')}
+                                    onCommand={(cmd) => handleGoStreamCommand(connectedChurch?.gostream_id || 'gostream1', cmd)}
+                                />
                             )}
 
                         </div>

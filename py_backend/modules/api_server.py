@@ -133,6 +133,9 @@ class APIHandler(BaseHTTPRequestHandler):
         elif path == "/api/events":
             self._handle_sse()
 
+        elif path == "/gostream/state":
+            self._handle_gostream_state()
+
         else:
             self._json_response({"error": "Not found"}, 404)
 
@@ -144,6 +147,18 @@ class APIHandler(BaseHTTPRequestHandler):
 
         if path == "/api/command":
             self._handle_command()
+        elif path == "/gostream/connect":
+            self._handle_gostream_connect()
+        elif path == "/gostream/disconnect":
+            self._handle_gostream_disconnect()
+        elif path == "/gostream/cut":
+            self._handle_gostream_cut()
+        elif path == "/gostream/auto":
+            self._handle_gostream_auto()
+        elif path == "/gostream/program":
+            self._handle_gostream_program()
+        elif path == "/gostream/preview":
+            self._handle_gostream_preview()
         else:
             self._json_response({"error": "Not found"}, 404)
 
@@ -193,6 +208,108 @@ class APIHandler(BaseHTTPRequestHandler):
             self._json_response(response)
         except Exception as e:
             self._json_response({"status": "error", "message": str(e)}, 500)
+
+    # ── GoStream handlers ──────────────────────────────────────────────────────
+
+    def _read_json_body(self):
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(length)
+            return json.loads(body) if body else {}
+        except (json.JSONDecodeError, ValueError):
+            return None
+
+    def _handle_gostream_connect(self):
+        """POST /gostream/connect — {ip, port}"""
+        body = self._read_json_body()
+        if body is None:
+            self._json_response({"status": "error", "message": "Invalid JSON"}, 400)
+            return
+        ip = (body.get("ip") or "").strip()
+        port = int(body.get("port") or 19010)
+        gs_id = body.get("gs_id", "gostream1")
+        if not ip:
+            self._json_response({"status": "error", "message": "ip required"}, 400)
+            return
+        try:
+            from modules.gostream_client import initialize_gostream_connection
+            initialize_gostream_connection(gs_id, ip, port)
+            self._json_response({"status": "ok", "message": f"Connecting {gs_id} to {ip}:{port}"})
+        except Exception as e:
+            self._json_response({"status": "error", "message": str(e)}, 500)
+
+    def _handle_gostream_disconnect(self):
+        """POST /gostream/disconnect — {gs_id} (optional)"""
+        body = self._read_json_body() or {}
+        gs_id = body.get("gs_id")
+        try:
+            from modules.gostream_client import disconnect_gostream
+            disconnect_gostream(gs_id)
+            self._json_response({"status": "ok", "message": "Disconnected"})
+        except Exception as e:
+            self._json_response({"status": "error", "message": str(e)}, 500)
+
+    def _handle_gostream_cut(self):
+        """POST /gostream/cut — {gs_id}"""
+        body = self._read_json_body() or {}
+        gs_id = body.get("gs_id", "gostream1")
+        try:
+            from modules.gostream_client import send_gostream_command
+            ok = send_gostream_command(gs_id, "cut", {})
+            self._json_response({"status": "ok" if ok else "error", "success": ok})
+        except Exception as e:
+            self._json_response({"status": "error", "message": str(e)}, 500)
+
+    def _handle_gostream_auto(self):
+        """POST /gostream/auto — {gs_id}"""
+        body = self._read_json_body() or {}
+        gs_id = body.get("gs_id", "gostream1")
+        try:
+            from modules.gostream_client import send_gostream_command
+            ok = send_gostream_command(gs_id, "auto", {})
+            self._json_response({"status": "ok" if ok else "error", "success": ok})
+        except Exception as e:
+            self._json_response({"status": "error", "message": str(e)}, 500)
+
+    def _handle_gostream_program(self):
+        """POST /gostream/program — {gs_id, input}"""
+        body = self._read_json_body() or {}
+        gs_id = body.get("gs_id", "gostream1")
+        src = body.get("input", 1)
+        try:
+            from modules.gostream_client import send_gostream_command
+            ok = send_gostream_command(gs_id, "program", {"input": src})
+            self._json_response({"status": "ok" if ok else "error", "success": ok})
+        except Exception as e:
+            self._json_response({"status": "error", "message": str(e)}, 500)
+
+    def _handle_gostream_preview(self):
+        """POST /gostream/preview — {gs_id, input}"""
+        body = self._read_json_body() or {}
+        gs_id = body.get("gs_id", "gostream1")
+        src = body.get("input", 1)
+        try:
+            from modules.gostream_client import send_gostream_command
+            ok = send_gostream_command(gs_id, "preview", {"input": src})
+            self._json_response({"status": "ok" if ok else "error", "success": ok})
+        except Exception as e:
+            self._json_response({"status": "error", "message": str(e)}, 500)
+
+    def _handle_gostream_state(self):
+        """GET /gostream/state"""
+        try:
+            from modules.gostream_client import get_gostream_state, get_status as gs_get_status
+            states = {}
+            statuses = gs_get_status()
+            for gs_id in statuses:
+                s = get_gostream_state(gs_id)
+                if s:
+                    states[gs_id] = s
+            self._json_response({"status": "ok", "switchers": states})
+        except Exception as e:
+            self._json_response({"status": "error", "message": str(e)}, 500)
+
+    # ── SSE handler ────────────────────────────────────────────────────────────
 
     def _handle_sse(self):
         """GET /api/events — Server-Sent Events stream."""
