@@ -1212,6 +1212,7 @@ function App() {
                 setDeviceStatus(prev => ({
                     atem: devices.atem || prev.atem,
                     cameras: devices.cameras || prev.cameras,
+                    gostream: devices.gostream || prev.gostream,
                 }));
             }
         };
