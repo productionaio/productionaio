@@ -394,6 +394,7 @@ function createAuthGateWindow() {
         webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
+            sandbox: false,
             preload: path.join(__dirname, 'src', 'preload.js'),
         },
     });
@@ -1365,6 +1366,7 @@ function createWindow() {
         webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
+            sandbox: false,
             preload: path.join(__dirname, 'src', 'preload.js'),
             devTools: !app.isPackaged,
         }
