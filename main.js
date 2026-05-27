@@ -1324,6 +1324,15 @@ function startConnectionHealthCheck() {
                     const statusResp = await sendToPython('QUERY_DEVICE_STATUS', {});
                     if (statusResp && statusResp.devices && mainWindow && !mainWindow.isDestroyed()) {
                         mainWindow.webContents.send('device-status-update-all', statusResp.devices);
+                        // Forward GoStream status as gostream-status events so the
+                        // renderer's gsState and status indicator stay in sync.
+                        const gsDevices = statusResp.devices.gostream || {};
+                        for (const [gsId, gsStatus] of Object.entries(gsDevices)) {
+                            mainWindow.webContents.send('gostream-status', {
+                                gs_id: gsId,
+                                status: gsStatus.status,
+                            });
+                        }
                     }
                 } catch (e) {
                     // Non-critical — device status is also pushed via ZMQ PUB
