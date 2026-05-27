@@ -294,6 +294,14 @@ function evaluateAuth() {
             }
         }
     }
+    // Fallback: check saved offline license key (persisted to license.json
+    // on first activation). This lets license-key users stay authenticated
+    // across launches without re-entering the key every time.
+    const licenseData = readLicenseFile();
+    if (licenseData && licenseData.key && validateLicenseKey(licenseData.key)) {
+        authState = { source: 'license', state: 'active' };
+        return authState;
+    }
     authState = { source: 'none', state: 'unauthenticated' };
     return authState;
 }
@@ -303,6 +311,9 @@ function authAllowsApp(state) {
     if (!state) return false;
     if (state.source === 'clerk') {
         return state.state === 'active' || state.state === 'trialing';
+    }
+    if (state.source === 'license') {
+        return true; // valid offline license key (one-time activation, re-validated on each launch)
     }
     return false;
 }
