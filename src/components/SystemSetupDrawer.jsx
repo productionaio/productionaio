@@ -1,8 +1,7 @@
 const ipcRenderer = window.electronAPI;
 
 const DEVICE_TYPES = [
-    { key: 'atem',      label: 'Video Switcher',   icon: 'ATEM' },
-    { key: 'gostream',  label: 'GoStream (OSEE)',   icon: 'GS'   },
+    { key: 'switcher',  label: 'Video Switcher',   icon: 'SW'   },
     { key: 'cameras',   label: 'PTZ Cameras',       icon: 'PTZ'  },
 ];
 
@@ -22,7 +21,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         gostream_port: 19010,
     });
     const [visibleSections, setVisibleSections] = React.useState({
-        atem: false, gostream: false, cameras: false,
+        switcher: false, cameras: false,
     });
     const [expandedSection, setExpandedSection]     = React.useState(null);
     const [showAddDevice, setShowAddDevice]         = React.useState(false);
@@ -47,8 +46,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                     gostream_port: editProfile.gostream_port || 19010,
                 });
                 setVisibleSections({
-                    atem: !!editProfile.atem_ip || editProfile.switcher_type === 'virtual',
-                    gostream: !!editProfile.gostream_ip,
+                    switcher: !!(editProfile.atem_ip || editProfile.gostream_ip || editProfile.switcher_type),
                     cameras: (editProfile.cameras || []).length > 0,
                 });
                 const iface = editProfile.network_interface || editProfile.device_interface;
@@ -61,7 +59,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                     switcher_type: 'atem',
                     gostream_ip: '', gostream_id: 'gostream1', gostream_port: 19010,
                 });
-                setVisibleSections({ atem: false, gostream: false, cameras: false });
+                setVisibleSections({ switcher: false, cameras: false });
                 setSelectedNetworkInterface(null);
             }
             setExpandedSection(null);
@@ -148,10 +146,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const handleRemoveDevice = (deviceType) => {
         setVisibleSections(prev => ({ ...prev, [deviceType]: false }));
         if (expandedSection === deviceType) setExpandedSection(null);
-        if (deviceType === 'atem') {
-            setFormData(prev => ({ ...prev, atem_ip: '', atem_id: 'atem1', switcher_type: 'atem' }));
-        } else if (deviceType === 'gostream') {
-            setFormData(prev => ({ ...prev, gostream_ip: '', gostream_id: 'gostream1', gostream_port: 19010 }));
+        if (deviceType === 'switcher') {
+            setFormData(prev => ({
+                ...prev,
+                atem_ip: '', atem_id: 'atem1', switcher_type: 'atem',
+                gostream_ip: '', gostream_id: 'gostream1', gostream_port: 19010,
+            }));
         } else if (deviceType === 'cameras') {
             setFormData(prev => ({ ...prev, cameras: [] }));
         }
@@ -225,9 +225,10 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const hasAnyDevice = Object.values(visibleSections).some(Boolean);
 
     // ── Summary helpers ────────────────────────────────────────────────────
-    const atemSummary = () => {
+    const switcherSummary = () => {
         if (formData.switcher_type === 'virtual') return 'Virtual Switcher';
-        return formData.atem_ip || 'Not configured';
+        if (formData.switcher_type === 'gostream') return formData.gostream_ip || 'GoStream — not configured';
+        return formData.atem_ip || 'ATEM — not configured';
     };
 
     const camerasSummary = () => {
@@ -235,8 +236,6 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         if (count === 0) return 'No cameras';
         return `${count} camera${count > 1 ? 's' : ''} • ${formData.cameras.map(c => c.id).join(', ')}`;
     };
-
-    const gostreamSummary = () => formData.gostream_ip || 'Not configured';
 
     if (!isOpen) return null;
 
@@ -282,23 +281,28 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                         {/* Devices */}
                         <div className="drawer-section-title" style={{ marginTop: '12px' }}>Devices</div>
 
-                        {/* ATEM / Switcher */}
-                        {visibleSections.atem && (
-                            <div className={`device-card ${expandedSection === 'atem' ? 'expanded' : ''}`}>
-                                <div className="device-card-header" onClick={() => toggleSection('atem')}>
-                                    <span className="device-card-icon">ATEM</span>
+                        {/* Video Switcher — unified ATEM / GoStream / Virtual */}
+                        {visibleSections.switcher && (
+                            <div className={`device-card ${expandedSection === 'switcher' ? 'expanded' : ''}`}>
+                                <div className="device-card-header" onClick={() => toggleSection('switcher')}>
+                                    <span className="device-card-icon">SW</span>
                                     <div className="device-card-info">
                                         <div className="device-card-title">Video Switcher</div>
-                                        {expandedSection !== 'atem' && <div className="device-card-summary">{atemSummary()}</div>}
+                                        {expandedSection !== 'switcher' && <div className="device-card-summary">{switcherSummary()}</div>}
                                     </div>
-                                    <button className="btn-remove" onClick={(e) => { e.stopPropagation(); handleRemoveDevice('atem'); }} type="button">&times;</button>
+                                    <button className="btn-remove" onClick={(e) => { e.stopPropagation(); handleRemoveDevice('switcher'); }} type="button">&times;</button>
                                 </div>
-                                {expandedSection === 'atem' && (
+                                {expandedSection === 'switcher' && (
                                     <div className="device-card-body">
-                                        <div className="form-group" style={{ marginBottom: '10px' }}>
+                                        {/* Switcher type picker */}
+                                        <div className="form-group" style={{ marginBottom: '12px' }}>
                                             <label style={{ marginBottom: '6px', display: 'block' }}>Switcher Type</label>
                                             <div style={{ display: 'flex', gap: '6px' }}>
-                                                {[{ v: 'atem', label: 'Physical ATEM' }, { v: 'virtual', label: 'Virtual Switcher' }].map(opt => (
+                                                {[
+                                                    { v: 'atem',      label: 'Blackmagic ATEM' },
+                                                    { v: 'gostream',  label: 'GoStream (OSEE)' },
+                                                    { v: 'virtual',   label: 'Virtual' },
+                                                ].map(opt => (
                                                     <button key={opt.v} type="button"
                                                         onClick={() => handleInputChange('switcher_type', opt.v)}
                                                         style={{
@@ -312,44 +316,33 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                                 ))}
                                             </div>
                                         </div>
-                                        {formData.switcher_type !== 'virtual' ? (
+
+                                        {/* ATEM fields */}
+                                        {formData.switcher_type === 'atem' && (
                                             <div className="form-group">
                                                 <label>ATEM IP Address</label>
                                                 <input type="text" value={formData.atem_ip} onChange={(e) => handleInputChange('atem_ip', e.target.value)} placeholder="192.168.1.200" />
                                             </div>
-                                        ) : (
-                                            <div className="drawer-hint">ProductionAIO will cut between your Video Sources in software. Add your camera feeds using the Video Sources card.</div>
                                         )}
-                                    </div>
-                                )}
-                            </div>
-                        )}
 
-                        {/* GoStream (OSEE) */}
-                        {visibleSections.gostream && (
-                            <div className={`device-card ${expandedSection === 'gostream' ? 'expanded' : ''}`}>
-                                <div className="device-card-header" onClick={() => toggleSection('gostream')}>
-                                    <span className="device-card-icon">GS</span>
-                                    <div className="device-card-info">
-                                        <div className="device-card-title">GoStream (OSEE)</div>
-                                        {expandedSection !== 'gostream' && <div className="device-card-summary">{gostreamSummary()}</div>}
-                                    </div>
-                                    <button className="btn-remove" onClick={(e) => { e.stopPropagation(); handleRemoveDevice('gostream'); }} type="button">&times;</button>
-                                </div>
-                                {expandedSection === 'gostream' && (
-                                    <div className="device-card-body">
-                                        <div className="form-group">
-                                            <label>GoStream IP Address</label>
-                                            <input type="text" value={formData.gostream_ip} onChange={(e) => handleInputChange('gostream_ip', e.target.value)} placeholder="192.168.1.210" />
-                                        </div>
-                                        <div className="form-group">
-                                            <label>Device ID</label>
-                                            <input type="text" value={formData.gostream_id} onChange={(e) => handleInputChange('gostream_id', e.target.value)} placeholder="gostream1" />
-                                        </div>
-                                        <div className="form-group">
-                                            <label>Port</label>
-                                            <input type="number" value={formData.gostream_port} onChange={(e) => handleInputChange('gostream_port', parseInt(e.target.value) || 19010)} placeholder="19010" />
-                                        </div>
+                                        {/* GoStream fields */}
+                                        {formData.switcher_type === 'gostream' && (
+                                            <>
+                                                <div className="form-group">
+                                                    <label>GoStream IP Address</label>
+                                                    <input type="text" value={formData.gostream_ip} onChange={(e) => handleInputChange('gostream_ip', e.target.value)} placeholder="192.168.1.210" />
+                                                </div>
+                                                <div className="form-group">
+                                                    <label>Port</label>
+                                                    <input type="number" value={formData.gostream_port} onChange={(e) => handleInputChange('gostream_port', parseInt(e.target.value) || 19010)} placeholder="19010" />
+                                                </div>
+                                            </>
+                                        )}
+
+                                        {/* Virtual switcher hint */}
+                                        {formData.switcher_type === 'virtual' && (
+                                            <div className="drawer-hint">Production AIO will cut between your Video Sources in software. Add your camera feeds using the PTZ Cameras card.</div>
+                                        )}
                                     </div>
                                 )}
                             </div>
