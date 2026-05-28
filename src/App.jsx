@@ -2079,6 +2079,20 @@ function App() {
                         .catch(() => {});
                 }
 
+                // Fetch live device connection statuses from the bridge.
+                // The bridge only pushes DEVICE_STATUS on *changes*, so a
+                // newly joined operator would stay stuck at 'disconnected'
+                // unless we explicitly poll once on join.
+                handleCommand('QUERY_DEVICE_STATUS', {}).then(resp => {
+                    if (resp?.status === 'ok' && resp.devices) {
+                        setDeviceStatus(prev => ({
+                            atem:     Object.keys(resp.devices.atem     || {}).length ? resp.devices.atem     : prev.atem,
+                            cameras:  Object.keys(resp.devices.cameras  || {}).length ? resp.devices.cameras  : prev.cameras,
+                            gostream: Object.keys(resp.devices.gostream || {}).length ? resp.devices.gostream : prev.gostream,
+                        }));
+                    }
+                }).catch(() => {});
+
                 // Load saved scenes/presets from the remote bridge
                 handleCommand('LOAD_SCENES', { project_name: virtualChurch.name || '' }).then(resp => {
                     if (resp?.status === 'ok' && Array.isArray(resp.scenes)) {
@@ -2086,10 +2100,16 @@ function App() {
                     }
                 }).catch(() => {});
 
-                // Load labels/presets from the bridge profile so they autofill
+                // Load labels/presets from the bridge profile so they autofill.
+                // Prefer result.projectName (the active project) over bridgeName
+                // (the relay display name) — they differ when the bridge was
+                // started before a project was connected.
+                const profileLookupName = result.projectName || virtualChurch.name;
                 handleCommand('LOAD_PROFILES', {}).then(resp => {
                     if (resp?.profiles) {
-                        const profile = resp.profiles.find(p => p.name === virtualChurch.name);
+                        const profile = resp.profiles.find(p =>
+                            p.name === profileLookupName || p.name === virtualChurch.name
+                        );
                         if (profile) {
                             setSourceLabels(profile.source_labels || {});
                             setPresetLabels(profile.preset_labels || {});
@@ -2736,3 +2756,4 @@ class ErrorBoundary extends React.Component {
 // Render the app
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(<ErrorBoundary><App /></ErrorBoundary>);
+
