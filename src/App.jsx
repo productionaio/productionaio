@@ -2418,15 +2418,21 @@ function App() {
                             )}
 
                             {/* GoStream Card — only shown when gostream_ip is configured */}
-                            {connectedChurch?.gostream_ip && (
-                                <V1GoStreamCard
-                                    gsId={connectedChurch?.gostream_id || 'gostream1'}
-                                    gsIp={connectedChurch?.gostream_ip}
-                                    gsState={gsState}
-                                    gsConnected={!!gsState?.connected || Object.values(deviceStatus.gostream || {}).some(v => v.status === 'connected')}
-                                    onCommand={(cmd) => handleGoStreamCommand(connectedChurch?.gostream_id || 'gostream1', cmd)}
-                                />
-                            )}
+                            {connectedChurch?.gostream_ip && (() => {
+                                const gsId = connectedChurch?.gostream_id || 'gostream1';
+                                const gsDevStatus = deviceStatus.gostream?.[gsId] || {};
+                                const gsConn = !!gsState?.connected || gsDevStatus.status === 'connected';
+                                return (
+                                    <V1GoStreamCard
+                                        gsId={gsId}
+                                        gsIp={connectedChurch?.gostream_ip}
+                                        gsState={gsState}
+                                        gsConnected={gsConn}
+                                        gsStatus={gsDevStatus.status || 'disconnected'}
+                                        onCommand={(cmd) => handleGoStreamCommand(gsId, cmd)}
+                                    />
+                                );
+                            })()}
 
                         </div>
                         {/* Scenes rail is a *sibling* of .v1-workspace inside the wrap so it

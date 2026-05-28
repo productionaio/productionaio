@@ -1755,13 +1755,16 @@ function V1ScenesRail({
 // ────────────────────────────────────────────────────────────────────────────
 // V1GoStreamCard — OSEE GoStream video switcher control card
 // ────────────────────────────────────────────────────────────────────────────
-function V1GoStreamCard({ gsIp, gsState, onCommand, gsConnected }) {
+function V1GoStreamCard({ gsIp, gsState, onCommand, gsConnected, gsStatus }) {
     const program = gsState?.program;
     const preview = gsState?.preview;
     const inputs = [1, 2, 3, 4, 5, 6, 7, 8];
+    const isReconnecting = !gsConnected && gsStatus === 'reconnecting';
     const subtitle = gsConnected
         ? (gsIp ? `${gsIp}` : 'ONLINE')
-        : (gsIp ? `OFFLINE · ${gsIp}` : 'OFFLINE');
+        : isReconnecting
+            ? (gsIp ? `CONNECTING · ${gsIp}` : 'CONNECTING...')
+            : (gsIp ? `OFFLINE · ${gsIp}` : 'OFFLINE');
 
     return (
         <div className={`v1-card atem-card${gsConnected ? '' : ' offline'}`}>
@@ -1785,8 +1788,9 @@ function V1GoStreamCard({ gsIp, gsState, onCommand, gsConnected }) {
                             <button
                                 key={n}
                                 className={`input-btn${program === n ? ' pgm' : ''}`}
-                                onClick={() => onCommand({ command: 'program', input: n })}
-                                title={`Input ${n}`}
+                                onClick={() => gsConnected && onCommand({ command: 'program', input: n })}
+                                title={gsConnected ? `Input ${n}` : 'GoStream offline'}
+                                disabled={!gsConnected}
                                 type="button"
                             >
                                 <span className="input-btn-num">{n}</span>
@@ -1801,8 +1805,9 @@ function V1GoStreamCard({ gsIp, gsState, onCommand, gsConnected }) {
                             <button
                                 key={n}
                                 className={`input-btn${preview === n ? ' pvw' : ''}`}
-                                onClick={() => onCommand({ command: 'preview', input: n })}
-                                title={`Input ${n}`}
+                                onClick={() => gsConnected && onCommand({ command: 'preview', input: n })}
+                                title={gsConnected ? `Input ${n}` : 'GoStream offline'}
+                                disabled={!gsConnected}
                                 type="button"
                             >
                                 <span className="input-btn-num">{n}</span>
@@ -1811,8 +1816,8 @@ function V1GoStreamCard({ gsIp, gsState, onCommand, gsConnected }) {
                     </div>
                 </div>
                 <div className="atem-action-row">
-                    <button className="atem-btn cut" onClick={() => onCommand({ command: 'cut' })} type="button">CUT</button>
-                    <button className="atem-btn" onClick={() => onCommand({ command: 'auto' })} type="button">AUTO</button>
+                    <button className="atem-btn cut" onClick={() => gsConnected && onCommand({ command: 'cut' })} disabled={!gsConnected} type="button">CUT</button>
+                    <button className="atem-btn" onClick={() => gsConnected && onCommand({ command: 'auto' })} disabled={!gsConnected} type="button">AUTO</button>
                 </div>
             </div>
         </div>
