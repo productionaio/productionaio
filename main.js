@@ -1337,6 +1337,29 @@ function startConnectionHealthCheck() {
                 } catch (e) {
                     // Non-critical — device status is also pushed via ZMQ PUB
                 }
+
+                // Poll relay status so the host UI stays current on
+                // operator presence and join code without needing async
+                // push events from the Python backend.
+                try {
+                    const relayResp = await sendToPython('QUERY_RELAY_STATUS', {});
+                    if (relayResp && relayResp.status === 'ok' && mainWindow && !mainWindow.isDestroyed()) {
+                        // Sync operator list into renderer
+                        if (Array.isArray(relayResp.operators)) {
+                            mainWindow.webContents.send('operator-list-sync', {
+                                operators: relayResp.operators,
+                            });
+                        }
+                        // Keep join code / connection indicator fresh
+                        mainWindow.webContents.send('relay-bridge-status', {
+                            connected: relayResp.connected !== false,
+                            join_code: relayResp.join_code || null,
+                        });
+                    }
+                } catch (e) {
+                    // QUERY_RELAY_STATUS is best-effort; older backend versions
+                    // may not support it and will return an error — that is fine.
+                }
             }
         } catch (error) {
             healthCheckConsecutiveFailures++;
@@ -1427,6 +1450,14 @@ ipcMain.handle('get-ptz-hls-url', async (event, { stream_name, rtsp_url, rtsp_us
             rtsp_user: rtsp_user || '',
             rtsp_password: rtsp_password || '',
         });
+        // In relay/operator mode the bridge returns an HLS URL that points to
+        // its own localhost — unusable from a remote machine. Surface a clear
+        // error so the PTZ card shows a legible message instead of failing silently.
+        if (remoteBridgeMode && response?.hls_url &&
+            (response.hls_url.includes('127.0.0.1') || response.hls_url.includes('localhost'))) {
+            return { status: 'error', relay_viewport_unavailable: true,
+                     message: 'PTZ preview is not available in remote mode — the video stream runs locally on the host machine.' };
+        }
         return response;
     } catch (error) {
         if (error && error.status === 'error') return error;
@@ -2278,3 +2309,4 @@ app.on('will-quit', () => {
         } catch (e) {}
     }
 });
+
