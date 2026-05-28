@@ -3153,6 +3153,14 @@ select option { background: var(--card-2); color: var(--fg); }
   background: rgba(109, 209, 127, 0.12);
   border-color: rgba(109, 209, 127, 0.5);
 }
+.trial-banner-dismiss {
+  background: none; border: none; cursor: pointer;
+  color: rgba(109, 209, 127, 0.4);
+  font-size: 16px; line-height: 1; padding: 0 2px;
+  position: absolute; right: 10px;
+  transition: color 0.12s;
+}
+.trial-banner-dismiss:hover { color: rgba(109, 209, 127, 0.8); }
 
 /* ════════════════════════════════════════════════════════════════════
    UPDATE BANNER
