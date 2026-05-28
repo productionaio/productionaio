@@ -29,7 +29,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // ── IPC on (main → renderer push events) ───────────────────────────────
     // Returns an unsubscribe function so callers can clean up in useEffect.
     on: (channel, callback) => {
-        const sub = (_event, ...args) => callback(...args);
+        const sub = (_event, ...args) => callback(null, ...args);
         ipcRenderer.on(channel, sub);
         return () => ipcRenderer.removeListener(channel, sub);
     },
