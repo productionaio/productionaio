@@ -1352,22 +1352,49 @@ function App() {
         const handleProjectConnected = (event, data) => {
             if (connectedChurch?._relay) {
                 // Operator side: update our virtualChurch with the new project details
+                const newCameras = Array.isArray(data.cameras) ? data.cameras : [];
+                const validCams = newCameras.filter(c => c.ip && c.ip.trim() !== '' && c.ip.trim() !== '0.0.0.0');
                 setConnectedChurch(prev => ({
                     ...prev,
                     name: data.name,
                     atem_ip: data.atem_ip || '',
                     atem_id: data.atem_id || 'atem1',
+                    cameras: newCameras,
+                    gostream_ip: data.gostream_ip || null,
+                    gostream_id: data.gostream_id || 'gostream1',
                 }));
+                if (validCams.length > 0) {
+                    setCameras(validCams);
+                    setSelectedCamera(validCams[0].id);
+                }
                 // Query for full state since we're remote
                 if (data.atem_ip) {
                     handleCommand('QUERY_ATEM_STATE', { atem_id: data.atem_id || 'atem1' }).catch(() => {});
                 }
                 setDeviceStatus({
                     atem: data.atem_ip ? { [data.atem_id || 'atem1']: { status: data.atem_connected ? 'connected' : 'disconnected' } } : {},
-                    cameras: {},
+                    cameras: validCams.reduce((acc, cam) => { acc[cam.id] = { status: 'disconnected' }; return acc; }, {}),
+                    gostream: data.gostream_ip ? { [data.gostream_id || 'gostream1']: { status: data.gostream_connected ? 'connected' : 'disconnected' } } : {},
                 });
                 setStatus(`Remote: ${data.name}`);
                 toast.info('Project Changed', `"${data.name}" is now active`);
+
+                // Load labels/presets from bridge profile so they autofill
+                handleCommand('LOAD_PROFILES', {}).then(resp => {
+                    if (resp?.profiles) {
+                        const profile = resp.profiles.find(p => p.name === data.name);
+                        if (profile) {
+                            setSourceLabels(profile.source_labels || {});
+                            setPresetLabels(profile.preset_labels || {});
+                            setPtzSpeed(profile.ptz_speed || 1.0);
+                            setZoomSpeed(profile.zoom_speed || 7);
+                            setSceneNames(profile.scene_names || {});
+                            setAnimationPresets(profile.animation_presets || {});
+                            setStillPresetThumbs(profile.still_preset_thumbs || {});
+                            setPresetOrder(profile.preset_order || {});
+                        }
+                    }
+                }).catch(() => {});
             } else if (!connectedChurch || currentView === VIEW.HOME) {
                 // Bridge side: a remote operator connected a project
                 const churchData = {
@@ -1961,6 +1988,8 @@ function App() {
                     atem_ip: meta.atem_ip || null,
                     atem_id: meta.atem_id || 'atem1',
                     cameras: meta.cameras || [],
+                    gostream_ip: meta.gostream_ip || null,
+                    gostream_id: meta.gostream_id || 'gostream1',
                     _remote: true,
                     _relay: true,
                     _bridgeId: result.bridgeId,
@@ -2054,6 +2083,23 @@ function App() {
                 handleCommand('LOAD_SCENES', { project_name: virtualChurch.name || '' }).then(resp => {
                     if (resp?.status === 'ok' && Array.isArray(resp.scenes)) {
                         setStoredSceneIds(resp.scenes.map(s => s.id));
+                    }
+                }).catch(() => {});
+
+                // Load labels/presets from the bridge profile so they autofill
+                handleCommand('LOAD_PROFILES', {}).then(resp => {
+                    if (resp?.profiles) {
+                        const profile = resp.profiles.find(p => p.name === virtualChurch.name);
+                        if (profile) {
+                            setSourceLabels(profile.source_labels || {});
+                            setPresetLabels(profile.preset_labels || {});
+                            setPtzSpeed(profile.ptz_speed || 1.0);
+                            setZoomSpeed(profile.zoom_speed || 7);
+                            setSceneNames(profile.scene_names || {});
+                            setAnimationPresets(profile.animation_presets || {});
+                            setStillPresetThumbs(profile.still_preset_thumbs || {});
+                            setPresetOrder(profile.preset_order || {});
+                        }
                     }
                 }).catch(() => {});
 

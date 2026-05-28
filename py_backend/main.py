@@ -417,13 +417,21 @@ def dispatch_command(cmd_type, data):
             except Exception:
                 pass
 
+        # Build full camera objects for relay (include stream_url so operators get PTZ previews)
+        cameras_meta = []
+        for cam in cameras:
+            cam_id = cam.get('id', '')
+            cameras_meta.append({**cam, 'connected': visca_successes.get(cam_id)})
+
         # Push updated metadata to relay so operators see labels on join/reconnect
         try:
             relay_meta = {
-                'cameras': visca_successes,
+                'cameras': cameras_meta,
                 'atem_ip': atem_ip,
                 'atem_inputs': data.get('atem_inputs', 8),
                 'atem_labels': atem_labels,
+                'gostream_ip': gostream_ip,
+                'gostream_id': gostream_id,
             }
             update_relay_metadata(relay_meta)
         except Exception:
@@ -432,11 +440,14 @@ def dispatch_command(cmd_type, data):
         # Broadcast project change to all connected operators + local UI
         broadcast_event("PROJECT_CONNECTED", {
             "name": church_name,
-            "cameras": visca_successes,
+            "cameras": cameras_meta,
             "atem_connected": atem_success,
             "atem_ip": atem_ip,
             "atem_id": atem_id,
             "atem_labels": atem_labels,
+            "gostream_ip": gostream_ip,
+            "gostream_id": gostream_id,
+            "gostream_connected": gostream_success,
         })
 
     elif cmd_type == 'ATEM_COMMAND':
