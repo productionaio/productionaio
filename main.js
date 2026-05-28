@@ -2011,6 +2011,20 @@ app.whenReady().then(() => {
         createAuthGateWindow();
     }
 
+    // Windows/Linux deep-link cold start: when the OS launches the app via a
+    // paio:// URL (e.g. after Stripe checkout redirects back), the URL arrives
+    // as a command-line argument rather than via 'open-url' (which is macOS-only).
+    // Process it here so the auth callback isn't silently dropped.
+    if (process.platform !== 'darwin') {
+        const deepLinkUrl = process.argv.find(
+            a => typeof a === 'string' && a.startsWith('paio://')
+        );
+        if (deepLinkUrl) {
+            safeLog(`🔐 Deep link from cold start: ${deepLinkUrl}`);
+            handleAuthCallback(deepLinkUrl);
+        }
+    }
+
     // Auto-updater — check for updates on launch (packaged builds only)
     let appAutoUpdater = null;
     if (app.isPackaged) {
