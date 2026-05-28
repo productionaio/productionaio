@@ -103,7 +103,7 @@ jobs:
         run: npx electron-builder --mac --arm64 --publish never
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_KEYCHAIN: ${{ env.KEYCHAIN_PATH }}
+          CSC_LINK: ${{ runner.temp }}/dev_id.p12
           CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
 
       - name: Notarize and staple arm64 DMG
@@ -147,7 +147,7 @@ jobs:
         run: npx electron-builder --mac --x64 --publish never
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_KEYCHAIN: ${{ env.KEYCHAIN_PATH }}
+          CSC_LINK: ${{ runner.temp }}/dev_id.p12
           CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
 
       - name: Notarize and staple x64 DMG
@@ -285,3 +285,4 @@ jobs:
           username: root
           key: ${{ secrets.VPS_SSH_KEY }}
           script: systemctl start paio-update-mirror.service
+
