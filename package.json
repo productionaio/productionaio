@@ -83,7 +83,8 @@
       "extendInfo": {
         "NSCameraUsageDescription": "Production AIO needs camera access for video capture and monitoring.",
         "NSMicrophoneUsageDescription": "Production AIO needs microphone access for audio monitoring."
-      }
+      },
+      "hardenedRuntime": true
     },
     "win": {
       "target": [
