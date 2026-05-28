@@ -84,7 +84,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         const u = (user || '').trim();
         const p = (pass || '').trim();
         const auth = u ? `${encodeURIComponent(u)}:${encodeURIComponent(p)}@` : '';
-        return `rtsp://${auth}${ip}:554/live/av2`;
+        return `rtsp://${auth}${ip}:554/live/av0`;
     };
 
     const handleCameraChange = (index, field, value) => {
@@ -383,7 +383,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                                     <input
                                                         type="text"
                                                         className="camera-rtsp-input"
-                                                        placeholder="rtsp://ip:554/live/av2 or http://ip/stream.m3u8"
+                                                        placeholder="rtsp://ip:554/live/av0 or http://ip/stream.m3u8"
                                                         value={camera.stream_url || ''}
                                                         onChange={(e) => handleCameraChange(idx, 'stream_url', e.target.value)}
                                                         title="View-only live preview shown in the PTZ card. Leave blank to disable."
