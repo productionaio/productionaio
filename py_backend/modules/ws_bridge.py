@@ -551,13 +551,13 @@ async def _handle_relay_message(ws, msg: Dict[str, Any]):
     - heartbeat_ack
     - Commands from operators (forwarded by relay, include operatorId)
     """
+    global _relay_operators
     msg_type = msg.get('type')
 
     if msg_type == 'heartbeat_ack':
         # Sync operator list from relay (fallback in case join/leave events were missed)
         operator_list = msg.get('operatorList', [])
         if operator_list is not None:
-            global _relay_operators
             _relay_operators = [{'operatorId': o.get('operatorId', ''), 'name': o.get('name', 'Unknown')} for o in operator_list]
         if _relay_notify_fn and operator_list is not None:
             _relay_notify_fn('OPERATOR_LIST_SYNC', {
@@ -581,7 +581,6 @@ async def _handle_relay_message(ws, msg: Dict[str, Any]):
         total = msg.get('totalOperators', 0)
         op_id = msg.get('operatorId', '')
         print(f"  👤 Relay: operator \"{name}\" joined ({total} total)", flush=True)
-        global _relay_operators
         _relay_operators = [o for o in _relay_operators if o.get('operatorId') != op_id]
         _relay_operators.append({'operatorId': op_id, 'name': name})
         if _relay_notify_fn:
@@ -597,7 +596,6 @@ async def _handle_relay_message(ws, msg: Dict[str, Any]):
         total = msg.get('totalOperators', 0)
         op_id = msg.get('operatorId', '')
         print(f"  👤 Relay: operator \"{name}\" left ({total} remaining)", flush=True)
-        global _relay_operators
         _relay_operators = [o for o in _relay_operators if o.get('operatorId') != op_id]
         if _relay_notify_fn:
             _relay_notify_fn('OPERATOR_LEFT', {
