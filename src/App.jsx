@@ -1528,6 +1528,10 @@ function App() {
             unsubs.push(ipcRenderer.on('relay-reconnected', handleRelayReconnected));
             unsubs.push(ipcRenderer.on('atem-status', handleAtemStatus));
             unsubs.push(ipcRenderer.on('gostream-status', handleGoStreamStatus));
+            // Refresh auth/subscription banner when paio:// deep-link sign-in completes
+            unsubs.push(ipcRenderer.on('auth:status-changed', (event, state) => {
+                setAuthStatus(state);
+            }));
         }
 
         return () => {
@@ -2416,6 +2420,7 @@ function App() {
                                     setSelectedCamera={setSelectedCamera}
                                     deviceStatus={deviceStatus}
                                     devicePings={devicePings}
+                                    isRemote={!!connectedChurch?._relay}
                                     ptzSpeed={ptzSpeed}
                                     onPtzSpeedChange={handlePtzSpeedChange}
                                     zoomSpeed={zoomSpeed}
