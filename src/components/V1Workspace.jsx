@@ -335,6 +335,7 @@ function PtzStreamPreview({ streamUrl, cameraId, rtspUser, rtspPassword }) {
 // ────────────────────────────────────────────────────────────────────────────
 function V1PTZCard({
     cameras, selectedCamera, setSelectedCamera, deviceStatus, devicePings,
+    isRemote,
     ptzSpeed, onPtzSpeedChange,
     zoomSpeed, onZoomSpeedChange,
     onPTZMove, onPTZStop,
@@ -456,8 +457,19 @@ function V1PTZCard({
                 </div>
             )}
 
-            <div className={`ptz-stage${cam && cam.stream_url ? ' has-preview' : ''}`}>
-                {cam && cam.stream_url ? (
+            <div className={`ptz-stage${(cam && cam.stream_url) || (cam && isRemote) ? ' has-preview' : ''}`}>
+                {cam && isRemote ? (
+                    // Relay mode: stream video through relay via WebRTC (VideoPlayer handles SDP offer via relay)
+                    <div className="ptz-viewport" style={{ position: 'relative', background: '#000', borderRadius: 4, overflow: 'hidden', aspectRatio: '16/9', width: '100%' }}>
+                        <VideoPlayer
+                            key={`${cam.id}-remote`}
+                            streamUrl={`go2rtc://${cam.id}`}
+                            cameraId={cam.id}
+                            label={cam.id.toUpperCase()}
+                            isRemote={true}
+                        />
+                    </div>
+                ) : cam && cam.stream_url ? (
                     <PtzStreamPreview
                         streamUrl={cam.stream_url}
                         cameraId={cam.id}
