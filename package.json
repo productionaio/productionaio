@@ -1,6 +1,6 @@
 {
   "name": "productionaio",
-  "version": "1.2.9",
+  "version": "1.4.10",
   "description": "Production AIO - Universal Remote Console for Church Production",
   "main": "main.js",
   "repository": {
@@ -24,7 +24,7 @@
   },
   "devDependencies": {
     "concurrently": "^8.0.0",
-    "electron": "^28.0.0",
+    "electron": "^39.8.10",
     "electron-builder": "^26.4.0"
   },
   "keywords": [
@@ -38,6 +38,7 @@
   "build": {
     "appId": "com.productionaio.app",
     "productName": "Production AIO",
+    "afterPack": "scripts/after-pack.js",
     "directories": {
       "output": "dist"
     },
@@ -76,10 +77,15 @@
       "artifactName": "Production-AIO-${version}-Mac-${arch}.${ext}",
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
+      "signIgnore": [
+        "Python\\.framework"
+      ],
       "extendInfo": {
         "NSCameraUsageDescription": "Production AIO needs camera access for video capture and monitoring.",
         "NSMicrophoneUsageDescription": "Production AIO needs microphone access for audio monitoring."
-      }
+      },
+      "hardenedRuntime": true,
+      "notarize": true
     },
     "win": {
       "target": [
@@ -91,7 +97,13 @@
         }
       ],
       "icon": "build/icon.ico",
-      "artifactName": "Production-AIO-${version}-Windows-${arch}.${ext}"
+      "artifactName": "Production-AIO-${version}-Windows-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "build/bin/go2rtc_windows_amd64.exe",
+          "to": "go2rtc/go2rtc.exe"
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,
