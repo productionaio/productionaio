@@ -102,9 +102,9 @@ const RELAY_RECONNECT_MAX = 10;
 let powerSaveBlockerId = null;
 
 // Safe logging function that handles EPIPE errors (module-level so all functions can use it)
-// On Windows, also writes to a log file in userData so crashes are diagnosable without DevTools.
+// On Windows and macOS, also writes to a log file in userData so crashes are diagnosable without DevTools.
 let _logStream = null;
-if (process.platform === 'win32') {
+if (process.platform === 'win32' || process.platform === 'darwin') {
     try {
         const logDir = app.getPath('userData');
         const logPath = path.join(logDir, 'paio-backend.log');
