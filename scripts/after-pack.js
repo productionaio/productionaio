@@ -108,7 +108,8 @@ function signFramework(fw, signId, keychainPath) {
   try {
     execSync(
       `codesign --sign "${signId}" --keychain "${keychainPath}" ` +
-      `--force --timestamp --options runtime "${fw}"`,
+      `--force --timestamp --options runtime ` +
+      `--entitlements "${path.join(__dirname, '..', 'build', 'entitlements.mac.plist')}" "${fw}"`,
       { encoding: 'utf8', stdio: 'inherit' }
     );
     execSync(`codesign --verify --verbose "${fw}"`, { encoding: 'utf8', stdio: 'inherit' });
