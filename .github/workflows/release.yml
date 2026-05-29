@@ -204,6 +204,16 @@ jobs:
           fi
           xcrun stapler staple "$DMG"
 
+      # ── Re-sync latest-mac.yml with the stapled DMGs ──────────────────────
+      # electron-builder writes latest-mac.yml during the x64 build, before the
+      # notarization ticket is stapled above. Stapling mutates the DMG, so the
+      # yml's x64 sha512/size no longer match the uploaded file and Intel
+      # electron-updater rejects the download. Recompute from the final DMGs.
+      - name: Refresh latest-mac.yml after notarization
+        run: |
+          python3 scripts/refresh-latest-mac-yml.py dist/latest-mac.yml
+          cat dist/latest-mac.yml
+
       # ── Upload Mac assets ─────────────────────────────────────────────────
       - name: Upload Mac assets to release
         env:
