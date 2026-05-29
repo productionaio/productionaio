@@ -1,6 +1,6 @@
 {
   "name": "productionaio",
-  "version": "1.4.8",
+  "version": "1.4.9",
   "description": "Production AIO - Universal Remote Console for Church Production",
   "main": "main.js",
   "repository": {
@@ -84,7 +84,10 @@
         "NSCameraUsageDescription": "Production AIO needs camera access for video capture and monitoring.",
         "NSMicrophoneUsageDescription": "Production AIO needs microphone access for audio monitoring."
       },
-      "hardenedRuntime": true
+      "hardenedRuntime": true,
+      "notarize": {
+        "teamId": "8N9PV69MCL"
+      }
     },
     "win": {
       "target": [
