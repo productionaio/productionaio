@@ -10,8 +10,29 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  # ── Create the GitHub release first so Mac and Windows can upload in parallel
+  create-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=${{ github.ref_name }}
+          if gh release view "$TAG" --repo productionaio/productionaio > /dev/null 2>&1; then
+            echo "Release $TAG already exists — skipping creation"
+          else
+            gh release create "$TAG" \
+              --repo productionaio/productionaio \
+              --title "ProductionAIO $TAG" \
+              --generate-notes \
+              --draft
+          fi
+
+  # ── macOS (arm64 + x64) ───────────────────────────────────────────────────
+  build-mac:
     runs-on: macos-14
+    needs: [create-release]
     steps:
       - uses: actions/checkout@v4
 
@@ -34,10 +55,6 @@ jobs:
           mv dist/paio-backend dist/paio-backend-arm64
 
       # ── x64 Python backend via Rosetta ────────────────────────────────────
-      # setup-python with architecture: x64 installs x86_64 Python on the
-      # arm64 runner (runs under Rosetta). --force-reinstall ensures pip
-      # downloads x64 wheels, overwriting any arm64 .so files from the step
-      # above, without the Python.framework codesign issues that venvs cause.
       - name: Set up Python (x64)
         uses: actions/setup-python@v5
         with:
@@ -181,28 +198,20 @@ jobs:
           fi
           xcrun stapler staple "$DMG"
 
-      # ── Publish (Mac assets + create release) ─────────────────────────────
-      - name: Create or update GitHub release with Mac assets
+      # ── Upload Mac assets ─────────────────────────────────────────────────
+      - name: Upload Mac assets to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ls -lh dist/*.dmg dist/*.blockmap dist/latest-mac.yml
-          TAG=${{ github.ref_name }}
-          if gh release view "$TAG" --repo productionaio/productionaio > /dev/null 2>&1; then
-            echo "Release $TAG already exists — uploading/updating Mac assets"
-            gh release upload "$TAG" dist/*.dmg dist/*.blockmap dist/latest-mac.yml \
-              --repo productionaio/productionaio --clobber
-          else
-            gh release create "$TAG" \
-              --repo productionaio/productionaio \
-              --title "ProductionAIO $TAG" \
-              --generate-notes \
-              dist/*.dmg dist/*.blockmap dist/latest-mac.yml
-          fi
+          gh release upload "${{ github.ref_name }}" \
+            dist/*.dmg dist/*.blockmap dist/latest-mac.yml \
+            --repo productionaio/productionaio --clobber
 
+  # ── Windows x64 ───────────────────────────────────────────────────────────
   build-windows:
     runs-on: windows-latest
-    needs: [build-and-release]
+    needs: [create-release]
     steps:
       - uses: actions/checkout@v4
 
@@ -222,7 +231,6 @@ jobs:
           pip install -r requirements.txt pyinstaller
           python -m PyInstaller paio-backend.spec --clean --noconfirm
 
-      # ── Download go2rtc for Windows ───────────────────────────────────────
       - name: Download go2rtc (Windows amd64)
         shell: pwsh
         run: |
@@ -257,8 +265,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # ── Upload Windows installer to the release created by the Mac job ────
-      - name: Upload Windows installer to release
+      - name: Upload Windows assets to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
@@ -272,12 +279,20 @@ jobs:
             gh release upload $tag $yml.FullName --repo productionaio/productionaio --clobber
           }
 
-  sync-update-mirror:
-    needs: [build-windows]
+  # ── Publish + mirror sync (runs after both builds complete) ───────────────
+  publish:
     runs-on: ubuntu-latest
-    continue-on-error: true
+    needs: [build-mac, build-windows]
     steps:
-      - name: Trigger VPS mirror sync
+      - name: Publish release (remove draft)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release edit "${{ github.ref_name }}" \
+            --repo productionaio/productionaio \
+            --draft=false
+
+      - name: Trigger VPS update mirror sync
         uses: appleboy/ssh-action@v1
         continue-on-error: true
         with:
@@ -285,4 +300,3 @@ jobs:
           username: root
           key: ${{ secrets.VPS_SSH_KEY }}
           script: systemctl start paio-update-mirror.service
-
