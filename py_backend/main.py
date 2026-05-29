@@ -847,6 +847,16 @@ def dispatch_command(cmd_type, data):
         response["bridge"] = bridge_get_status()
         response["message"] = "Bridge status"
 
+    elif cmd_type == 'QUERY_RELAY_STATUS':
+        bridge_status = bridge_get_status()
+        relay_info = bridge_status.get('relay', {})
+        from modules.ws_bridge import get_operator_list
+        response["connected"] = relay_info.get('connected', False)
+        response["join_code"] = relay_info.get('join_code')
+        response["bridge_name"] = relay_info.get('bridge_name')
+        response["operators"] = get_operator_list()
+        response["message"] = "Relay status"
+
     elif cmd_type == 'PING':
         response["message"] = "pong"
         response["timestamp"] = time.time()
