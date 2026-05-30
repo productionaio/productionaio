@@ -1765,6 +1765,83 @@ function V1ScenesRail({
 }
 
 // ────────────────────────────────────────────────────────────────────────────
+// V1TriCasterCard — NewTek/Vizrt TriCaster video switcher control card
+// MVP: PGM row, PVW row, TAKE (cut), AUTO. T-bar / audio / macros are TODO.
+// ────────────────────────────────────────────────────────────────────────────
+function V1TriCasterCard({ tcIp, tcState, onCommand, tcConnected, tcStatus }) {
+    const program = tcState?.program;
+    const preview = tcState?.preview;
+    const labels = tcState?.labels || {};
+    const inputCount = Math.max(8, tcState?.input_count || 8);
+    const inputs = Array.from({ length: inputCount }, (_, i) => i + 1);
+    const isReconnecting = !tcConnected && tcStatus === 'reconnecting';
+    const subtitle = tcConnected
+        ? (tcIp ? `${tcIp}` : 'ONLINE')
+        : isReconnecting
+            ? (tcIp ? `CONNECTING · ${tcIp}` : 'CONNECTING...')
+            : (tcIp ? `OFFLINE · ${tcIp}` : 'OFFLINE');
+
+    const labelFor = (n) => labels[String(n)] || `Input ${n}`;
+
+    return (
+        <div className={`v1-card atem-card${tcConnected ? '' : ' offline'}`}>
+            <div className="v1-card-head">
+                <div className="v1-card-title">
+                    <span className={`v1-conn-dot${tcConnected ? '' : ' lost'}`} />
+                    <span>TriCaster</span>
+                </div>
+                <div className="v1-card-actions">
+                    <span className="v1-label-dim">{subtitle}</span>
+                </div>
+            </div>
+            <div className="atem-body">
+                <div className="atem-section">
+                    <div className="atem-section-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>PROGRAM</span>
+                        <span style={{ color: 'var(--fg-dim)' }}>{`PGM ${program ?? '–'} · PVW ${preview ?? '–'}`}</span>
+                    </div>
+                    <div className="input-row">
+                        {inputs.map((n) => (
+                            <button
+                                key={n}
+                                className={`input-btn${program === n ? ' pgm' : ''}`}
+                                onClick={() => tcConnected && onCommand({ command: 'program', input: n })}
+                                title={tcConnected ? labelFor(n) : 'TriCaster offline'}
+                                disabled={!tcConnected}
+                                type="button"
+                            >
+                                <span className="input-btn-num">{n}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                <div className="atem-section">
+                    <div className="atem-section-label">PREVIEW</div>
+                    <div className="input-row">
+                        {inputs.map((n) => (
+                            <button
+                                key={n}
+                                className={`input-btn${preview === n ? ' pvw' : ''}`}
+                                onClick={() => tcConnected && onCommand({ command: 'preview', input: n })}
+                                title={tcConnected ? labelFor(n) : 'TriCaster offline'}
+                                disabled={!tcConnected}
+                                type="button"
+                            >
+                                <span className="input-btn-num">{n}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                <div className="atem-action-row">
+                    <button className="atem-btn cut" onClick={() => tcConnected && onCommand({ command: 'cut' })} disabled={!tcConnected} type="button">TAKE</button>
+                    <button className="atem-btn" onClick={() => tcConnected && onCommand({ command: 'auto' })} disabled={!tcConnected} type="button">AUTO</button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
 // V1GoStreamCard — OSEE GoStream video switcher control card
 // ────────────────────────────────────────────────────────────────────────────
 function V1GoStreamCard({ gsIp, gsState, onCommand, gsConnected, gsStatus }) {

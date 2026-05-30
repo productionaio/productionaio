@@ -19,6 +19,9 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         gostream_ip: '',
         gostream_id: 'gostream1',
         gostream_port: 19010,
+        tricaster_ip: '',
+        tricaster_id: 'tricaster1',
+        tricaster_port: 5952,
     });
     const [visibleSections, setVisibleSections] = React.useState({
         switcher: false, cameras: false,
@@ -44,9 +47,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                     gostream_ip: editProfile.gostream_ip || '',
                     gostream_id: editProfile.gostream_id || 'gostream1',
                     gostream_port: editProfile.gostream_port || 19010,
+                    tricaster_ip: editProfile.tricaster_ip || '',
+                    tricaster_id: editProfile.tricaster_id || 'tricaster1',
+                    tricaster_port: editProfile.tricaster_port || 5952,
                 });
                 setVisibleSections({
-                    switcher: !!(editProfile.atem_ip || editProfile.gostream_ip || editProfile.switcher_type),
+                    switcher: !!(editProfile.atem_ip || editProfile.gostream_ip || editProfile.tricaster_ip || editProfile.switcher_type),
                     cameras: (editProfile.cameras || []).length > 0,
                 });
                 const iface = editProfile.network_interface || editProfile.device_interface;
@@ -58,6 +64,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                     atem_ip: '', atem_id: 'atem1',
                     switcher_type: 'atem',
                     gostream_ip: '', gostream_id: 'gostream1', gostream_port: 19010,
+                    tricaster_ip: '', tricaster_id: 'tricaster1', tricaster_port: 5952,
                 });
                 setVisibleSections({ switcher: false, cameras: false });
                 setSelectedNetworkInterface(null);
@@ -151,6 +158,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                 ...prev,
                 atem_ip: '', atem_id: 'atem1', switcher_type: 'atem',
                 gostream_ip: '', gostream_id: 'gostream1', gostream_port: 19010,
+                tricaster_ip: '', tricaster_id: 'tricaster1', tricaster_port: 5952,
             }));
         } else if (deviceType === 'cameras') {
             setFormData(prev => ({ ...prev, cameras: [] }));
@@ -228,6 +236,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const switcherSummary = () => {
         if (formData.switcher_type === 'virtual') return 'Virtual Switcher';
         if (formData.switcher_type === 'gostream') return formData.gostream_ip || 'GoStream — not configured';
+        if (formData.switcher_type === 'tricaster') return formData.tricaster_ip || 'TriCaster — not configured';
         return formData.atem_ip || 'ATEM — not configured';
     };
 
@@ -301,6 +310,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                                 {[
                                                     { v: 'atem',      label: 'Blackmagic ATEM' },
                                                     { v: 'gostream',  label: 'GoStream (OSEE)' },
+                                                    { v: 'tricaster', label: 'TriCaster' },
                                                     { v: 'virtual',   label: 'Virtual' },
                                                 ].map(opt => (
                                                     <button key={opt.v} type="button"
@@ -336,6 +346,21 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                                     <label>Port</label>
                                                     <input type="number" value={formData.gostream_port} onChange={(e) => handleInputChange('gostream_port', parseInt(e.target.value) || 19010)} placeholder="19010" />
                                                 </div>
+                                            </>
+                                        )}
+
+                                        {/* TriCaster fields */}
+                                        {formData.switcher_type === 'tricaster' && (
+                                            <>
+                                                <div className="form-group">
+                                                    <label>TriCaster IP Address</label>
+                                                    <input type="text" value={formData.tricaster_ip} onChange={(e) => handleInputChange('tricaster_ip', e.target.value)} placeholder="192.168.1.220" />
+                                                </div>
+                                                <div className="form-group">
+                                                    <label>Port</label>
+                                                    <input type="number" value={formData.tricaster_port} onChange={(e) => handleInputChange('tricaster_port', parseInt(e.target.value) || 5952)} placeholder="5952" />
+                                                </div>
+                                                <div className="drawer-hint">Uses the TriCaster HTTP shortcut interface (no auth on local LAN by default).</div>
                                             </>
                                         )}
 

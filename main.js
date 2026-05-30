@@ -1333,6 +1333,13 @@ function startConnectionHealthCheck() {
                                 status: gsStatus.status,
                             });
                         }
+                        const tcDevices = statusResp.devices.tricaster || {};
+                        for (const [tcId, tcStatus] of Object.entries(tcDevices)) {
+                            mainWindow.webContents.send('tricaster-status', {
+                                tc_id: tcId,
+                                status: tcStatus.status,
+                            });
+                        }
                     }
                 } catch (e) {
                     // Non-critical — device status is also pushed via ZMQ PUB
@@ -1510,6 +1517,56 @@ ipcMain.handle('gostream:set-program', async (event, { gsId, input }) => {
 ipcMain.handle('gostream:set-preview', async (event, { gsId, input }) => {
     try {
         return await sendToPython('GOSTREAM_COMMAND', { gs_id: gsId || 'gostream1', command: 'preview', input });
+    } catch (e) {
+        return { status: 'error', message: e?.message || String(e) };
+    }
+});
+
+// ── TriCaster IPC handlers ─────────────────────────────────────────────────
+
+ipcMain.handle('tricaster:connect', async (event, { ip, port, tcId }) => {
+    try {
+        return await sendToPython('TRICASTER_CONNECT', { ip, port: port || 5952, tc_id: tcId || 'tricaster1' });
+    } catch (e) {
+        return { status: 'error', message: e?.message || String(e) };
+    }
+});
+
+ipcMain.handle('tricaster:disconnect', async (event, { tcId } = {}) => {
+    try {
+        return await sendToPython('TRICASTER_DISCONNECT', { tc_id: tcId || null });
+    } catch (e) {
+        return { status: 'error', message: e?.message || String(e) };
+    }
+});
+
+ipcMain.handle('tricaster:cut', async (event, { tcId } = {}) => {
+    try {
+        return await sendToPython('TRICASTER_COMMAND', { tc_id: tcId || 'tricaster1', command: 'cut' });
+    } catch (e) {
+        return { status: 'error', message: e?.message || String(e) };
+    }
+});
+
+ipcMain.handle('tricaster:auto', async (event, { tcId } = {}) => {
+    try {
+        return await sendToPython('TRICASTER_COMMAND', { tc_id: tcId || 'tricaster1', command: 'auto' });
+    } catch (e) {
+        return { status: 'error', message: e?.message || String(e) };
+    }
+});
+
+ipcMain.handle('tricaster:set-program', async (event, { tcId, input }) => {
+    try {
+        return await sendToPython('TRICASTER_COMMAND', { tc_id: tcId || 'tricaster1', command: 'program', input });
+    } catch (e) {
+        return { status: 'error', message: e?.message || String(e) };
+    }
+});
+
+ipcMain.handle('tricaster:set-preview', async (event, { tcId, input }) => {
+    try {
+        return await sendToPython('TRICASTER_COMMAND', { tc_id: tcId || 'tricaster1', command: 'preview', input });
     } catch (e) {
         return { status: 'error', message: e?.message || String(e) };
     }
