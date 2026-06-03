@@ -67,6 +67,7 @@ function App() {
     const [selectedCamera, setSelectedCamera] = React.useState(null);
     const [atemState, setAtemState] = React.useState(null); // { mes: { "0": { program, preview } } }
     const [gsState, setGsState] = React.useState(null);   // { program, preview, connected }
+    const [tcState, setTcState] = React.useState(null);   // { program, preview, labels, input_count, connected }
     const [sourceLabels, setSourceLabels] = React.useState({}); // { inputNum: "Label" }
     const [presetLabels, setPresetLabels] = React.useState({}); // { presetId: "Label" }
     const [lastRecalledPreset, setLastRecalledPreset] = React.useState({}); // { cameraId: presetId }
@@ -75,9 +76,10 @@ function App() {
     const [sceneNames, setSceneNames] = React.useState({}); // { sceneId: "Name" }
     const [storedSceneIds, setStoredSceneIds] = React.useState([]); // IDs of scenes that have data
     const [deviceStatus, setDeviceStatus] = React.useState({
-        atem: {},      // { atem_id: { status, sim } }
-        cameras: {},   // { cam_id: { status, sim } }
-        gostream: {},  // { gs_id: { status } }
+        atem: {},       // { atem_id: { status, sim } }
+        cameras: {},    // { cam_id: { status, sim } }
+        gostream: {},   // { gs_id: { status } }
+        tricaster: {},  // { tc_id: { status } }
     });
     const [devicePings, setDevicePings] = React.useState({}); // { device_key: { latency_ms, reachable } }
     const [connectionMode, setConnectionMode] = React.useState(MODE.LOCAL);
@@ -361,7 +363,7 @@ function App() {
         setConnectedChurch(null);
         setCameras([]);
         setSelectedCamera(null);
-        setDeviceStatus({ atem: {}, cameras: {}, gostream: {} });
+        setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {} });
         setStoredSceneIds([]);
         setConnectionMode(MODE.LOCAL);
         setRelayLatency(null);
@@ -409,7 +411,7 @@ function App() {
             setPresetLabels({});
             setSceneNames({});
             setStoredSceneIds([]);
-            setDeviceStatus({ atem: {}, cameras: {}, gostream: {} });
+            setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {} });
             setDevicePings({});
             setConnectionMode(MODE.LOCAL);
             setRelayLatency(null);
@@ -515,6 +517,39 @@ function App() {
 
         if (ipcChannel) {
             ipcRenderer.invoke(ipcChannel, { gsId, input: commandData.input })
+                .catch(() => {});
+        }
+    };
+
+    // TriCaster command handler — optimistic UI update + backend sync.
+    // Mirror handleGoStreamCommand: TriCaster's shortcut API is fire-and-forget
+    // so we update local tally immediately and let the backend's tally swap
+    // (in send_tricaster_command) catch up on the next QUERY_TRICASTER_STATE.
+    const handleTriCasterCommand = (tcId, commandData) => {
+        setTcState(prev => {
+            if (!prev) return prev;
+            const next = { ...prev };
+            const cmd = commandData.command;
+            if (cmd === 'cut' || cmd === 'auto') {
+                next.program = prev.preview;
+                next.preview = prev.program;
+            } else if (cmd === 'program' && commandData.input != null) {
+                next.program = commandData.input;
+            } else if (cmd === 'preview' && commandData.input != null) {
+                next.preview = commandData.input;
+            }
+            return next;
+        });
+
+        const ipcChannel = {
+            cut: 'tricaster:cut',
+            auto: 'tricaster:auto',
+            program: 'tricaster:set-program',
+            preview: 'tricaster:set-preview',
+        }[commandData.command];
+
+        if (ipcChannel) {
+            ipcRenderer.invoke(ipcChannel, { tcId, input: commandData.input })
                 .catch(() => {});
         }
     };
@@ -1213,6 +1248,7 @@ function App() {
                     atem: devices.atem || prev.atem,
                     cameras: devices.cameras || prev.cameras,
                     gostream: devices.gostream || prev.gostream,
+                    tricaster: devices.tricaster || prev.tricaster,
                 }));
             }
         };
@@ -1298,7 +1334,7 @@ function App() {
                 setConnectedChurch(null);
                 setCameras([]);
                 setSelectedCamera(null);
-                setDeviceStatus({ atem: {}, cameras: {}, gostream: {} });
+                setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {} });
                 setConnectionMode(MODE.LOCAL);
                 setRelayLatency(null);
                 setStatus('Ready');
@@ -1362,6 +1398,9 @@ function App() {
                     cameras: newCameras,
                     gostream_ip: data.gostream_ip || null,
                     gostream_id: data.gostream_id || 'gostream1',
+                    tricaster_ip: data.tricaster_ip || null,
+                    tricaster_id: data.tricaster_id || 'tricaster1',
+                    tricaster_port: data.tricaster_port || 5952,
                 }));
                 if (validCams.length > 0) {
                     setCameras(validCams);
@@ -1375,6 +1414,7 @@ function App() {
                     atem: data.atem_ip ? { [data.atem_id || 'atem1']: { status: data.atem_connected ? 'connected' : 'disconnected' } } : {},
                     cameras: validCams.reduce((acc, cam) => { acc[cam.id] = { status: 'disconnected' }; return acc; }, {}),
                     gostream: data.gostream_ip ? { [data.gostream_id || 'gostream1']: { status: data.gostream_connected ? 'connected' : 'disconnected' } } : {},
+                    tricaster: data.tricaster_ip ? { [data.tricaster_id || 'tricaster1']: { status: data.tricaster_connected ? 'connected' : 'disconnected' } } : {},
                 });
                 setStatus(`Remote: ${data.name}`);
                 toast.info('Project Changed', `"${data.name}" is now active`);
@@ -1420,7 +1460,7 @@ function App() {
                 }) : null);
                 setCameras([]);
                 setSelectedCamera(null);
-                setDeviceStatus({ atem: {}, cameras: {}, gostream: {} });
+                setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {} });
                 setStatus(`Remote: No Project`);
                 // Refresh project list so operator can pick another
                 handleCommand('LOAD_PROFILES', {}).then(resp => {
@@ -1433,7 +1473,7 @@ function App() {
                 setConnectedChurch(null);
                 setCameras([]);
                 setSelectedCamera(null);
-                setDeviceStatus({ atem: {}, cameras: {}, gostream: {} });
+                setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {} });
                 setCurrentView(VIEW.HOME);
                 setStatus('Ready');
                 refreshProfiles();
@@ -1485,6 +1525,25 @@ function App() {
             }));
         };
 
+        // TriCaster status / state updates
+        const handleTriCasterStatus = (event, data) => {
+            if (data.status === 'state_update' || data.status === 'connected') {
+                ipcRenderer.invoke('send-command', { type: 'QUERY_TRICASTER_STATE', data: { tc_id: data.tc_id || 'tricaster1' } })
+                    .then(resp => {
+                        if (resp?.tc_state) setTcState(resp.tc_state);
+                    }).catch(() => {});
+            }
+            if (data.tc_id) {
+                setDeviceStatus(prev => ({
+                    ...prev,
+                    tricaster: {
+                        ...prev.tricaster,
+                        [data.tc_id]: { ...(prev.tricaster[data.tc_id] || {}), status: data.status },
+                    },
+                }));
+            }
+        };
+
         // GoStream status / state updates
         const handleGoStreamStatus = (event, data) => {
             if (data.status === 'state_update' || data.status === 'connected') {
@@ -1528,6 +1587,7 @@ function App() {
             unsubs.push(ipcRenderer.on('relay-reconnected', handleRelayReconnected));
             unsubs.push(ipcRenderer.on('atem-status', handleAtemStatus));
             unsubs.push(ipcRenderer.on('gostream-status', handleGoStreamStatus));
+            unsubs.push(ipcRenderer.on('tricaster-status', handleTriCasterStatus));
             // Refresh auth/subscription banner when paio:// deep-link sign-in completes
             unsubs.push(ipcRenderer.on('auth:status-changed', (event, state) => {
                 setAuthStatus(state);
@@ -1994,6 +2054,9 @@ function App() {
                     cameras: meta.cameras || [],
                     gostream_ip: meta.gostream_ip || null,
                     gostream_id: meta.gostream_id || 'gostream1',
+                    tricaster_ip: meta.tricaster_ip || null,
+                    tricaster_id: meta.tricaster_id || 'tricaster1',
+                    tricaster_port: meta.tricaster_port || 5952,
                     _remote: true,
                     _relay: true,
                     _bridgeId: result.bridgeId,
@@ -2090,9 +2153,10 @@ function App() {
                 handleCommand('QUERY_DEVICE_STATUS', {}).then(resp => {
                     if (resp?.status === 'ok' && resp.devices) {
                         setDeviceStatus(prev => ({
-                            atem:     Object.keys(resp.devices.atem     || {}).length ? resp.devices.atem     : prev.atem,
-                            cameras:  Object.keys(resp.devices.cameras  || {}).length ? resp.devices.cameras  : prev.cameras,
-                            gostream: Object.keys(resp.devices.gostream || {}).length ? resp.devices.gostream : prev.gostream,
+                            atem:      Object.keys(resp.devices.atem      || {}).length ? resp.devices.atem      : prev.atem,
+                            cameras:   Object.keys(resp.devices.cameras   || {}).length ? resp.devices.cameras   : prev.cameras,
+                            gostream:  Object.keys(resp.devices.gostream  || {}).length ? resp.devices.gostream  : prev.gostream,
+                            tricaster: Object.keys(resp.devices.tricaster || {}).length ? resp.devices.tricaster : prev.tricaster,
                         }));
                     }
                 }).catch(() => {});
@@ -2501,6 +2565,23 @@ function App() {
                                         gsConnected={gsConn}
                                         gsStatus={gsDevStatus.status || 'disconnected'}
                                         onCommand={(cmd) => handleGoStreamCommand(gsId, cmd)}
+                                    />
+                                );
+                            })()}
+
+                            {/* TriCaster Card — only shown when tricaster_ip is configured */}
+                            {connectedChurch?.tricaster_ip && (() => {
+                                const tcId = connectedChurch?.tricaster_id || 'tricaster1';
+                                const tcDevStatus = deviceStatus.tricaster?.[tcId] || {};
+                                const tcConn = !!tcState?.connected || tcDevStatus.status === 'connected';
+                                return (
+                                    <V1TriCasterCard
+                                        tcId={tcId}
+                                        tcIp={connectedChurch?.tricaster_ip}
+                                        tcState={tcState}
+                                        tcConnected={tcConn}
+                                        tcStatus={tcDevStatus.status || 'disconnected'}
+                                        onCommand={(cmd) => handleTriCasterCommand(tcId, cmd)}
                                     />
                                 );
                             })()}

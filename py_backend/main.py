@@ -148,6 +148,11 @@ try:
         get_gostream_state, get_status as gostream_get_status,
         disconnect_gostream, set_gostream_notify_fn,
     )
+    from modules.tricaster_client import (
+        initialize_tricaster_connection, send_tricaster_command,
+        get_tricaster_state, get_status as tricaster_get_status,
+        disconnect_tricaster, set_tricaster_notify_fn,
+    )
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -370,10 +375,25 @@ def dispatch_command(cmd_type, data):
         else:
             print(f"  ⏭️  GoStream IP blank — skipping")
 
+        # TriCaster switcher (optional)
+        tricaster_ip = (data.get('tricaster_ip') or '').strip()
+        tricaster_id = data.get('tricaster_id', 'tricaster1')
+        tricaster_port = int(data.get('tricaster_port') or 5952)
+        tricaster_success = False
+        if _is_valid_ip(tricaster_ip):
+            try:
+                tricaster_success = initialize_tricaster_connection(tricaster_id, tricaster_ip, tricaster_port)
+                print(f"  TriCaster: Connecting {tricaster_id} at {tricaster_ip}:{tricaster_port}", flush=True)
+            except Exception as tc_err:
+                print(f"  ⚠️ TriCaster connection failed: {tc_err}", flush=True)
+        else:
+            print(f"  ⏭️  TriCaster IP blank — skipping")
+
         response["message"] = f"Connected to {church_name}"
         response["cameras"] = visca_successes
         response["atem_connected"] = atem_success
         response["gostream_connected"] = gostream_success
+        response["tricaster_connected"] = tricaster_success
 
         # Update API state cache
         update_state("connected", True)
@@ -432,6 +452,9 @@ def dispatch_command(cmd_type, data):
                 'atem_labels': atem_labels,
                 'gostream_ip': gostream_ip,
                 'gostream_id': gostream_id,
+                'tricaster_ip': tricaster_ip,
+                'tricaster_id': tricaster_id,
+                'tricaster_port': tricaster_port,
             }
             update_relay_metadata(relay_meta)
         except Exception:
@@ -448,6 +471,10 @@ def dispatch_command(cmd_type, data):
             "gostream_ip": gostream_ip,
             "gostream_id": gostream_id,
             "gostream_connected": gostream_success,
+            "tricaster_ip": tricaster_ip,
+            "tricaster_id": tricaster_id,
+            "tricaster_port": tricaster_port,
+            "tricaster_connected": tricaster_success,
         })
 
     elif cmd_type == 'ATEM_COMMAND':
@@ -495,12 +522,53 @@ def dispatch_command(cmd_type, data):
         response["gs_state"] = state
         response["message"] = f"GoStream state for {gs_id}"
 
+    # ── TriCaster video switcher ──────────────────────────────────────────────
+    elif cmd_type == 'TRICASTER_CONNECT':
+        tc_id = data.get('tc_id', 'tricaster1')
+        tc_ip = (data.get('ip') or '').strip()
+        tc_port = int(data.get('port') or 5952)
+        if not _is_valid_ip(tc_ip):
+            response = {"status": "error", "message": "Valid ip required"}
+        else:
+            try:
+                ok = initialize_tricaster_connection(tc_id, tc_ip, tc_port)
+                response["success"] = ok
+                response["message"] = f"TriCaster {tc_id} connecting to {tc_ip}:{tc_port}"
+            except Exception as e:
+                response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'TRICASTER_DISCONNECT':
+        tc_id = data.get('tc_id')
+        try:
+            disconnect_tricaster(tc_id)
+            response["message"] = f"TriCaster {'all' if tc_id is None else tc_id} disconnected"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'TRICASTER_COMMAND':
+        tc_id = data.get('tc_id', 'tricaster1')
+        command = data.get('command')
+        ok = send_tricaster_command(tc_id, command, data)
+        response["message"] = f"TriCaster {command} executed"
+        response["success"] = ok
+        publish_event("TRICASTER_COMMAND", {"tc_id": tc_id, "command": command})
+
+    elif cmd_type == 'QUERY_TRICASTER_STATE':
+        tc_id = data.get('tc_id', 'tricaster1')
+        state = get_tricaster_state(tc_id)
+        response["tc_state"] = state
+        response["message"] = f"TriCaster state for {tc_id}"
+
     elif cmd_type == 'DISCONNECT_CHURCH':
         print("🔌 Disconnecting from church...")
         disconnect_visca()
         disconnect_atem()
         try:
             disconnect_gostream()
+        except Exception:
+            pass
+        try:
+            disconnect_tricaster()
         except Exception:
             pass
         _active_atem_id = None
@@ -904,6 +972,7 @@ def dispatch_command(cmd_type, data):
         response["devices"] = {
             "atem": atem_get_status(),
             "gostream": gostream_get_status(),
+            "tricaster": tricaster_get_status(),
             "cameras": visca_get_status(),
         }
         response["message"] = "Device status"
@@ -1014,6 +1083,10 @@ def dispatch_command(cmd_type, data):
             except Exception:
                 pass
             try:
+                disconnect_tricaster()
+            except Exception:
+                pass
+            try:
                 disconnect_visca()
             except Exception:
                 pass
@@ -1087,6 +1160,9 @@ set_visca_notify_fn(publish_event)
 
 # Wire GoStream notifications into the same event bus
 set_gostream_notify_fn(publish_event)
+
+# Wire TriCaster notifications into the same event bus
+set_tricaster_notify_fn(publish_event)
 
 # Register dispatch function with the API server and start it
 set_dispatch_fn(dispatch_command)
