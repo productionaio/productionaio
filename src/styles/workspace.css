@@ -238,9 +238,9 @@
  * with nothing in it. */
 .ptz-stage:not(.has-preview) .ptz-preview { flex: 0 0 240px; }
 
-.cam-pills { display: flex; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.cam-pills { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .cam-pill {
-    flex: 1; height: 26px; padding: 0 6px;
+    flex: 1 0 56px; min-width: 56px; height: 26px; padding: 0 6px;
     background: var(--card-2); border: 1px solid var(--line); border-radius: 4px;
     font-family: var(--mono-v1); font-size: 10px; letter-spacing: 0.05em;
     color: var(--fg-muted); cursor: pointer;

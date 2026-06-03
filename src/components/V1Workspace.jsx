@@ -436,7 +436,7 @@ function V1PTZCard({
 
             {cameras.length > 1 && (
                 <div className="cam-pills">
-                    {cameras.slice(0, 4).map((c) => {
+                    {cameras.map((c) => {
                         const s = deviceStatus.cameras?.[c.id]?.status;
                         const dotCls = s === 'connected' ? '' : (s === 'reconnecting' || s === 'connecting') ? 'warn' : 'lost';
                         const ping = devicePings[c.id];
