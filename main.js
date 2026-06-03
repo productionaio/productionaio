@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, dialog, powerSaveBlocker, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, dialog, powerSaveBlocker, powerMonitor, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -198,9 +198,21 @@ const AUTH_SIGN_IN_URL = 'https://productionaio.com/app-auth';
 const AUTH_PORTAL_URL = 'https://app.productionaio.com/portal.html';
 const AUTH_SUBSCRIBE_ANNUAL_URL = 'https://buy.stripe.com/3cIbJ2gBjeu3d0t5MbfEk01';
 const AUTH_SUBSCRIBE_MONTHLY_URL = 'https://buy.stripe.com/bJefZibgZ1Hh4tXa2rfEk02';
-const DEVICE_TOKEN_OFFLINE_GRACE_DAYS = 7;
+// Active (paid) tokens get a longer offline grace — a touring engineer can be
+// disconnected for a week and still launch. Trialing tokens get a tighter 72h
+// window because a user without a card on file can drift a long way past a
+// silently-expired trial otherwise (see paywall-bypass-investigation.md §4).
+const DEVICE_TOKEN_OFFLINE_GRACE_DAYS_ACTIVE = 7;
+const DEVICE_TOKEN_OFFLINE_GRACE_DAYS_TRIALING = 3;
+// Backwards-compatible alias for any external code reading this constant.
+const DEVICE_TOKEN_OFFLINE_GRACE_DAYS = DEVICE_TOKEN_OFFLINE_GRACE_DAYS_ACTIVE;
+// Re-fetch a fresh device token every 6 hours while the workspace is open so
+// a cancelled/lapsed Stripe sub stops unlocking the app within a bounded
+// window (not the full 7-day token TTL).
+const DEVICE_TOKEN_RECHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 let authState = null; // { source, state, email?, status?, offline?, daysRemaining? }
 let authGateWindow = null;
+let authRecheckInterval = null;
 
 function getAuthCachePath() {
     return path.join(app.getPath('userData'), 'auth-cache.json');
@@ -266,12 +278,16 @@ function evaluateAuth() {
     if (cache && cache.token) {
         const decoded = validateDeviceToken(cache.token);
         if (decoded && decoded.userId) {
+            // Trust decoded.status, NOT cache.status. The token payload is
+            // HMAC-protected and tamper-evident; cache.status is plaintext
+            // and anyone editing auth-cache.json by hand can flip it.
+            const tokenStatus = decoded.status || 'unauthenticated';
             const expiresAt = new Date(decoded.expiresAt).getTime();
             const now = Date.now();
             if (expiresAt > now) {
                 authState = {
                     source: 'clerk',
-                    state: cache.status || decoded.status || 'unauthenticated',
+                    state: tokenStatus,
                     email: decoded.email || cache.email || null,
                     userId: decoded.userId,
                     expiresAt: decoded.expiresAt,
@@ -280,11 +296,16 @@ function evaluateAuth() {
             }
             // Expired — but still within the offline grace window? Honor it
             // so a network-down launch doesn't lock the user out.
-            const graceMs = DEVICE_TOKEN_OFFLINE_GRACE_DAYS * 86400 * 1000;
+            // Trialing tokens get a much shorter window so a silently-expired
+            // trial doesn't keep the door open for two weeks.
+            const graceDays = tokenStatus === 'trialing'
+                ? DEVICE_TOKEN_OFFLINE_GRACE_DAYS_TRIALING
+                : DEVICE_TOKEN_OFFLINE_GRACE_DAYS_ACTIVE;
+            const graceMs = graceDays * 86400 * 1000;
             if (now - expiresAt < graceMs) {
                 authState = {
                     source: 'clerk',
-                    state: cache.status || decoded.status || 'unauthenticated',
+                    state: tokenStatus,
                     email: decoded.email || cache.email || null,
                     userId: decoded.userId,
                     expiresAt: decoded.expiresAt,
@@ -351,15 +372,18 @@ function handleAuthCallback(rawUrl) {
         return;
     }
 
+    // Always trust decoded.status (HMAC-protected) — never the unsigned
+    // query-string `status` param, which a man-in-the-middle could rewrite.
+    const trustedStatus = decoded.status || 'unauthenticated';
     writeAuthCache({
         token,
         userId: decoded.userId,
         email: email || decoded.email || null,
-        status: status || decoded.status || 'unauthenticated',
+        status: trustedStatus,
         expiresAt: decoded.expiresAt,
         issuedAt: decoded.issuedAt,
     });
-    safeLog(`🔐 Auth callback received for ${email || decoded.userId} (status=${status})`);
+    safeLog(`🔐 Auth callback received for ${email || decoded.userId} (status=${trustedStatus})`);
 
     const state = evaluateAuth();
     if (authAllowsApp(state)) {
@@ -375,10 +399,137 @@ function handleAuthCallback(rawUrl) {
             mainWindow.focus();
             try { mainWindow.webContents.send('auth:status-changed', state); } catch (e) {}
         }
-    } else if (authGateWindow && !authGateWindow.isDestroyed()) {
-        // Token resolved but subscription is cancelled/expired — re-render
-        // the gate in the appropriate state.
-        try { authGateWindow.webContents.send('auth:status-changed', state); } catch (e) {}
+        startAuthRecheckTimer();
+    } else {
+        // Token signed by the server but status is unauthenticated/cancelled
+        // (e.g. user signed in but has no Stripe subscription). Make sure the
+        // workspace is NOT shown — bring the gate back so the user sees the
+        // subscribe prompt instead of a blank workspace.
+        if (!authGateWindow || authGateWindow.isDestroyed()) {
+            createAuthGateWindow();
+        } else {
+            authGateWindow.focus();
+            try { authGateWindow.webContents.send('auth:status-changed', state); } catch (e) {}
+        }
+    }
+}
+
+// ── Periodic entitlement re-check ────────────────────────────────────────────
+// Every ~6 hours the renderer is asked to mint a fresh device token using its
+// live Clerk session. If the new token reports a non-entitled status, lock
+// the workspace and re-show the gate.
+function stopAuthRecheckTimer() {
+    if (authRecheckInterval) {
+        clearInterval(authRecheckInterval);
+        authRecheckInterval = null;
+    }
+}
+function startAuthRecheckTimer() {
+    stopAuthRecheckTimer();
+    authRecheckInterval = setInterval(() => {
+        runEntitlementRecheck('interval').catch(e => safeLog(`auth recheck failed: ${e.message}`, true));
+    }, DEVICE_TOKEN_RECHECK_INTERVAL_MS);
+}
+
+// Calls /api/auth/device-token-refresh with the cached HMAC token as auth.
+// The server validates the token, re-queries Stripe, and returns a fresh
+// token reflecting the live subscription status. Doesn't require a Clerk
+// session, so it works from the workspace window (which doesn't load Clerk).
+const AUTH_REFRESH_URL = 'https://productionaio.com/api/auth/device-token-refresh';
+async function runEntitlementRecheck(reason) {
+    const cache = readAuthCache();
+    if (!cache || !cache.token) {
+        // No token to refresh — fall back to the gate.
+        const state = evaluateAuth();
+        if (!authAllowsApp(state) && (!authGateWindow || authGateWindow.isDestroyed())) {
+            createAuthGateWindow();
+        }
+        return;
+    }
+    safeLog(`🔐 entitlement recheck (${reason})`);
+    let resp;
+    try {
+        resp = await fetch(AUTH_REFRESH_URL, {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Bearer ' + cache.token,
+                'Content-Type': 'application/json',
+            },
+            body: '{}',
+        });
+    } catch (e) {
+        // Network failure — leave the existing token in place; cached state
+        // will be re-evaluated on the next launch / activate / resume.
+        safeLog(`⚠️  recheck network error (${e.message}) — keeping cached token`, true);
+        return;
+    }
+    if (resp.status === 401 || resp.status === 404) {
+        // Token rejected (sig stale after secret rotation, or user deleted).
+        // Force the user back through sign-in.
+        safeLog(`🔐 recheck: server rejected token (${resp.status}) — clearing cache`);
+        clearAuthCache();
+        applyLockOnResume();
+        return;
+    }
+    if (!resp.ok) {
+        safeLog(`⚠️  recheck failed (HTTP ${resp.status}) — keeping cached token`, true);
+        return;
+    }
+    let data;
+    try { data = await resp.json(); } catch { return; }
+    if (!data || !data.token) return;
+    const decoded = validateDeviceToken(data.token);
+    if (!decoded || !decoded.userId) {
+        safeLog('⚠️  recheck: server returned a token that failed HMAC validation', true);
+        return;
+    }
+    writeAuthCache({
+        token: data.token,
+        userId: decoded.userId,
+        email: data.email || decoded.email || cache.email || null,
+        status: decoded.status || 'unauthenticated',
+        expiresAt: decoded.expiresAt,
+        issuedAt: decoded.issuedAt,
+    });
+    safeLog(`🔐 recheck: refreshed token (status=${decoded.status})`);
+    const state = evaluateAuth();
+    if (!authAllowsApp(state)) {
+        // Subscription lapsed since the last token. Close the workspace and
+        // re-show the gate.
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            try { mainWindow.webContents.send('auth:status-changed', state); } catch (e) {}
+            try { mainWindow.close(); } catch (e) {}
+            mainWindow = null;
+        }
+        stopAuthRecheckTimer();
+        if (!authGateWindow || authGateWindow.isDestroyed()) {
+            createAuthGateWindow();
+        }
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+        try { mainWindow.webContents.send('auth:status-changed', state); } catch (e) {}
+    }
+}
+
+// Lock-on-resume: when the OS wakes from sleep, re-evaluate the cached
+// token. If the offline grace window expired during sleep, the workspace
+// stays open but no longer authorizes — we close it and show the gate.
+function applyLockOnResume() {
+    const state = evaluateAuth();
+    if (authAllowsApp(state)) {
+        // Still entitled by cache; just trigger a fresh recheck.
+        runEntitlementRecheck('resume').catch(() => {});
+        return;
+    }
+    safeLog('🔐 lock-on-resume: cached token no longer authorizes — locking');
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        try { mainWindow.close(); } catch (e) {}
+        mainWindow = null;
+    }
+    stopAuthRecheckTimer();
+    if (!authGateWindow || authGateWindow.isDestroyed()) {
+        createAuthGateWindow();
+    } else {
+        authGateWindow.focus();
     }
 }
 
@@ -2038,9 +2189,20 @@ app.whenReady().then(() => {
     if (authAllowsApp(auth)) {
         startPythonBackend();
         createWindow();
+        startAuthRecheckTimer();
     } else {
         createAuthGateWindow();
     }
+
+    // Lock on system resume — if the offline grace expired during sleep, or
+    // a Stripe sub was cancelled while the machine was off, the next wake
+    // should re-evaluate immediately rather than waiting on the 6h timer.
+    try {
+        powerMonitor.on('resume', () => {
+            safeLog('🔐 powerMonitor resume — re-evaluating entitlement');
+            applyLockOnResume();
+        });
+    } catch (e) { safeLog(`⚠️  powerMonitor.on(resume) failed: ${e.message}`, true); }
 
     // Windows/Linux deep-link cold start: when the OS launches the app via a
     // paio:// URL (e.g. after Stripe checkout redirects back), the URL arrives
@@ -2218,10 +2380,15 @@ app.whenReady().then(() => {
             const a = authState || evaluateAuth();
             if (authAllowsApp(a)) {
                 createWindow();
+                startAuthRecheckTimer();
             } else {
                 createAuthGateWindow();
             }
         }
+        // Whether or not a window was just (re)opened, kick off a fresh
+        // recheck — re-activating after the app sat in the background is a
+        // natural moment to pick up a subscription state change.
+        runEntitlementRecheck('activate').catch(() => {});
     });
 });
 
@@ -2280,6 +2447,7 @@ app.on('will-quit', () => {
     if (connectionHealthCheckInterval) {
         clearInterval(connectionHealthCheckInterval);
     }
+    stopAuthRecheckTimer();
 
     if (zmqSocket) {
         try { zmqSocket.close(); } catch (e) {}
