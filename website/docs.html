@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Docs — Production AIO</title>
+  <meta name="description" content="Production AIO documentation: install, first launch, device setup, scenes, PTZ animations, integrations, and remote operator access.">
+  <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="/assets/img/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="alternate icon" href="/assets/img/favicon-16.png" sizes="16x16" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/img/favicon-180.png">
+  <meta name="theme-color" content="#0a0c10">
+  <meta property="og:title" content="Docs — Production AIO">
+  <meta property="og:description" content="Production AIO documentation: install, first launch, device setup, scenes, integrations, and remote operator access.">
+  <meta property="og:image" content="/assets/img/og-image.png">
+  <meta property="og:type" content="website">
+  <link rel="stylesheet" href="/styles.css">
+  <script>
+    window.BELTMAR_USER_ID = 'cmovsexlz0008l404ezzinig6';
+    window.BELTMAR_API_URL = 'https://beltmar.com/api/tracking/event';
+  </script>
+  <script src="https://beltmar.com/beltmar-tracker.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" crossorigin="anonymous"></script>
+
+  <script type="text/babel" src="/shared.jsx"></script>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    // ── DOC SHELL ────────────────────────────────────────────────────────
+    const sections = [
+      {id: 'getting-started', label: '01 · Getting started', children: [
+        {id: 'install', label: 'Install the app'},
+        {id: 'first-launch', label: 'First launch'},
+        {id: 'license', label: 'Activate a license'}
+      ]},
+      {id: 'devices', label: '02 · Devices', children: [
+        {id: 'cameras', label: 'PTZ cameras'},
+        {id: 'switchers', label: 'Switchers (ATEM / OBS)'},
+        {id: 'audio', label: 'Audio consoles'}
+      ]},
+      {id: 'scenes', label: '03 · Scenes & animations', children: [
+        {id: 'scenes-basics', label: 'Saving and recalling scenes'},
+        {id: 'ptz-animations', label: 'Recording PTZ animations'}
+      ]},
+      {id: 'integrations', label: '04 · Integrations', children: [
+        {id: 'companion', label: 'Stream Deck / Companion'},
+        {id: 'propresenter', label: 'ProPresenter'},
+        {id: 'osc', label: 'OSC and webhooks'}
+      ]},
+      {id: 'remote-operator', label: '05 · Remote operator'},
+      {id: 'troubleshooting', label: '06 · Troubleshooting'},
+      {id: 'support', label: '07 · Support'}
+    ];
+
+    // ── SIDEBAR ──────────────────────────────────────────────────────────
+    const Sidebar = ({active}) => (
+      <aside style={{
+        position: 'sticky', top: 80, alignSelf: 'flex-start',
+        paddingTop: 8, fontSize: 13.5
+      }}>
+        <div className="label-dim" style={{marginBottom: 16}}>ON THIS PAGE</div>
+        <nav style={{display: 'flex', flexDirection: 'column', gap: 0}}>
+          {sections.map((s) => (
+            <div key={s.id} style={{marginBottom: 18}}>
+              <a href={`#${s.id}`} style={{
+                color: active === s.id ? 'var(--fg)' : 'var(--fg-muted)',
+                fontWeight: 500,
+                display: 'block', padding: '4px 0',
+                fontSize: 13.5,
+                borderLeft: active === s.id ? '2px solid var(--active)' : '2px solid transparent',
+                paddingLeft: 12, marginLeft: -12,
+                transition: 'color 0.15s'
+              }}>{s.label}</a>
+              {s.children && (
+                <div style={{display: 'flex', flexDirection: 'column', marginTop: 4}}>
+                  {s.children.map((c) => (
+                    <a key={c.id} href={`#${c.id}`} style={{
+                      color: 'var(--fg-dim)',
+                      padding: '3px 0 3px 24px',
+                      fontSize: 12.5,
+                      transition: 'color 0.15s'
+                    }} onMouseEnter={(e) => e.target.style.color = 'var(--fg-muted)'}
+                       onMouseLeave={(e) => e.target.style.color = 'var(--fg-dim)'}>
+                      {c.label}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </nav>
+      </aside>
+    );
+
+    // ── DOC SECTION HELPERS ──────────────────────────────────────────────
+    const H2 = ({id, eyebrow, children}) => (
+      <div id={id} style={{paddingTop: 56, marginBottom: 24, scrollMarginTop: 40}}>
+        {eyebrow && <div className="label" style={{marginBottom: 8, color: 'var(--fg-muted)'}}>{eyebrow}</div>}
+        <h2 style={{
+          fontSize: 30, fontWeight: 500, letterSpacing: '-0.025em',
+          margin: 0, lineHeight: 1.1
+        }}>{children}</h2>
+      </div>
+    );
+
+    const H3 = ({id, children}) => (
+      <h3 id={id} style={{
+        fontSize: 18, fontWeight: 500, letterSpacing: '-0.015em',
+        margin: '36px 0 12px', scrollMarginTop: 40
+      }}>{children}</h3>
+    );
+
+    const P = ({children}) => (
+      <p style={{
+        color: 'var(--fg-muted)', fontSize: 15, lineHeight: 1.7,
+        margin: '0 0 14px', textWrap: 'pretty'
+      }}>{children}</p>
+    );
+
+    const Ul = ({children}) => (
+      <ul style={{
+        listStyle: 'none', padding: 0, margin: '0 0 16px',
+        color: 'var(--fg-muted)', fontSize: 14.5, lineHeight: 1.65
+      }}>{children}</ul>
+    );
+
+    const Li = ({children}) => (
+      <li style={{
+        position: 'relative', paddingLeft: 18, marginBottom: 8
+      }}>
+        <span style={{
+          position: 'absolute', left: 4, top: 9,
+          width: 4, height: 4, borderRadius: '50%',
+          background: 'var(--fg-dim)'
+        }}/>
+        {children}
+      </li>
+    );
+
+    const Code = ({children}) => (
+      <code className="mono" style={{
+        background: 'var(--bg-2)', padding: '1px 6px',
+        borderRadius: 3, fontSize: 12.5,
+        color: 'var(--fg)', border: '1px solid var(--line)'
+      }}>{children}</code>
+    );
+
+    const Block = ({title, children}) => (
+      <div style={{
+        border: '1px solid var(--line)', borderRadius: 6,
+        background: 'var(--bg-1)', overflow: 'hidden',
+        margin: '20px 0'
+      }}>
+        {title && (
+          <div style={{
+            padding: '10px 14px', borderBottom: '1px solid var(--line)',
+            background: 'var(--bg-2)'
+          }}>
+            <span className="label">{title}</span>
+          </div>
+        )}
+        <div style={{padding: '20px 24px'}}>{children}</div>
+      </div>
+    );
+
+    const Note = ({children}) => (
+      <div style={{
+        border: '1px solid var(--line)', borderLeft: '2px solid var(--preview)',
+        borderRadius: 4, background: 'var(--bg-1)',
+        padding: '14px 18px', margin: '16px 0',
+        fontSize: 14, color: 'var(--fg-muted)', lineHeight: 1.6
+      }}>{children}</div>
+    );
+
+    // ── MAIN CONTENT ─────────────────────────────────────────────────────
+    const DocBody = () => (
+      <div style={{maxWidth: '70ch'}}>
+
+        <H2 id="getting-started" eyebrow="01">Getting started</H2>
+        <P>
+          Production AIO is a single application that controls cameras, switchers, audio, and graphics from one console. Install the app on the machine you run your booth from, connect your gear, and you're operating in under five minutes.
+        </P>
+
+        <H3 id="install">Install the app</H3>
+        <P>Grab the latest installer for your platform from the download page.</P>
+        <Ul>
+          <Li><strong style={{color: 'var(--fg)'}}>macOS</strong> — Apple Silicon (arm64), macOS 11 or newer</Li>
+          <Li><strong style={{color: 'var(--fg)'}}>Windows</strong> — x64, Windows 10 or newer</Li>
+          <Li><strong style={{color: 'var(--fg)'}}>Linux</strong> — coming soon</Li>
+        </Ul>
+        <a href="/download.html" className="btn btn-lg" style={{marginTop: 4}}>Open download page →</a>
+
+        <H3 id="first-launch">First launch</H3>
+        <P>
+          When you open Production AIO for the first time, the setup wizard walks you through detecting cameras on your network, pairing your switcher, and saving your first scene. Most users finish in 3–4 minutes.
+        </P>
+        <Note>
+          The app detects PTZ cameras and ATEM switchers via mDNS / network broadcast. Make sure your booth machine is on the same VLAN as your gear before launching.
+        </Note>
+
+        <H3 id="license">Activate a license</H3>
+        <P>
+          New installs start in a 30-day trial — no credit card required. To activate a paid license, open <Code>Settings → License</Code> and paste your license key. You can also manage your license at <a href="https://app.productionaio.com" style={{color: 'var(--fg)'}}>app.productionaio.com</a>.
+        </P>
+
+        <H2 id="devices" eyebrow="02">Devices</H2>
+        <P>Production AIO talks to your gear over your existing network. There's nothing to install on the cameras or switchers themselves.</P>
+
+        <H3 id="cameras">PTZ cameras</H3>
+        <P>
+          Add a camera in <Code>Devices → Cameras → Add</Code>. Production AIO scans for VISCA-over-IP devices automatically — pick yours from the list, or enter the IP and port manually.
+        </P>
+        <Ul>
+          <Li>Pan/tilt speed and zoom limits per camera</Li>
+          <Li>Up to 16 cameras on a single console</Li>
+          <Li>Per-camera preset library, preserved across scenes</Li>
+        </Ul>
+
+        <H3 id="switchers">Switchers (ATEM / OBS)</H3>
+        <P>
+          Production AIO supports Blackmagic ATEM (Mini, Mini Pro, Mini Extreme, Constellation) and OBS Studio. Add either in <Code>Devices → Switcher</Code>. ATEM is detected on the network automatically; OBS connects via the built-in WebSocket plugin (port <Code>4455</Code> by default).
+        </P>
+
+        <H3 id="audio">Audio consoles</H3>
+        <P>
+          Behringer X32 / M32 are supported via OSC. Add a console in <Code>Devices → Audio</Code> and Production AIO will mirror its mute/fader state into the console UI.
+        </P>
+
+        <H2 id="scenes" eyebrow="03">Scenes &amp; animations</H2>
+
+        <H3 id="scenes-basics">Saving and recalling scenes</H3>
+        <P>
+          A scene is a snapshot of every connected device — camera positions, switcher routing, audio levels, and OSC state. Save the current state with <Code>Cmd/Ctrl+S</Code>, or recall any saved scene from the scene rail.
+        </P>
+        <Block title="EXAMPLE — A SUNDAY SERVICE">
+          <Ul>
+            <Li><Code>Pre-Service</Code> — wide shot, ambient music levels, slide loop</Li>
+            <Li><Code>Worship Set</Code> — cam 2 mid-shot, music up, vocal mics live</Li>
+            <Li><Code>Speaker</Code> — cam 1 close-up, lectern mic up, music ducked</Li>
+            <Li><Code>Closing</Code> — wide shot, music up, slides black</Li>
+          </Ul>
+        </Block>
+
+        <H3 id="ptz-animations">Recording PTZ animations</H3>
+        <P>
+          PTZ animations are recorded camera moves you can replay on demand. Open <Code>Cameras → Animations → Record</Code>, drive the camera by hand, and stop when you have the move you want. Save it with a name and it's ready to fire.
+        </P>
+        <Ul>
+          <Li>Loop, ping-pong, or one-shot playback</Li>
+          <Li>Per-camera animation library</Li>
+          <Li>Sleep blocker keeps animations smooth on Macs running on battery</Li>
+        </Ul>
+
+        <H2 id="integrations" eyebrow="04">Integrations</H2>
+
+        <H3 id="companion">Stream Deck / Companion</H3>
+        <P>
+          Production AIO exposes its actions to Bitfocus Companion. Drop the connection module in Companion, point it at your console's IP, and bind buttons to scene recall, camera presets, audio mutes, or animation triggers.
+        </P>
+
+        <H3 id="propresenter">ProPresenter</H3>
+        <P>
+          Connect ProPresenter via its native network API in <Code>Devices → ProPresenter</Code>. Production AIO reads slide cues and current state, so you can fire scene transitions tied to slide changes.
+        </P>
+
+        <H3 id="osc">OSC and webhooks</H3>
+        <P>
+          Production AIO speaks OSC on port <Code>9000</Code> by default and accepts inbound webhooks. Use either to integrate with custom rundown software, MIDI controllers, or your own automation.
+        </P>
+
+        <H2 id="remote-operator" eyebrow="05">Remote operator</H2>
+        <P>
+          If you'd rather hand the booth to a pro, our remote operators connect to your console before service starts and run the show from their end. There's no extra software — they sign into your console with a session-scoped link, and disconnect when service ends.
+        </P>
+        <Ul>
+          <Li>Per-session permissions (read-only, full control, audio-only)</Li>
+          <Li>Same operator each week, by default</Li>
+          <Li>Falls back to local operation if internet drops</Li>
+        </Ul>
+        <a href="https://calendly.com/admin-maybeimdreaming/productionaio-discovery-call" className="btn btn-lg" style={{marginTop: 8}}>Book a discovery call →</a>
+
+        <H2 id="troubleshooting" eyebrow="06">Troubleshooting</H2>
+
+        <H3 id="camera-not-detected">Camera not detected</H3>
+        <Ul>
+          <Li>Confirm the camera is on the same VLAN as the booth machine</Li>
+          <Li>Check VISCA-over-IP is enabled in the camera's web interface</Li>
+          <Li>Add manually with <Code>Devices → Cameras → Add → Manual</Code></Li>
+        </Ul>
+
+        <H3 id="atem-disconnects">ATEM keeps disconnecting</H3>
+        <Ul>
+          <Li>Only one device can hold an exclusive ATEM connection at a time — close ATEM Software Control or other clients</Li>
+          <Li>Check the ATEM is on a wired network connection, not Wi-Fi</Li>
+        </Ul>
+
+        <H3 id="black-screen">App opens to a black screen</H3>
+        <P>
+          Quit, reopen, and check for updates from the menu. If the screen stays black, email <a href="mailto:admin@maybeimdreaming.com" style={{color: 'var(--fg)'}}>admin@maybeimdreaming.com</a> with the version number from <Code>About</Code>.
+        </P>
+
+        <H2 id="support" eyebrow="07">Support</H2>
+        <P>
+          Email <a href="mailto:admin@maybeimdreaming.com" style={{color: 'var(--fg)'}}>admin@maybeimdreaming.com</a> — we read every message and reply within one business day. For urgent service-day issues, use the same email and put <Code>URGENT</Code> in the subject.
+        </P>
+        <Block title="USEFUL LINKS">
+          <Ul>
+            <Li><a href="/download.html" style={{color: 'var(--fg)'}}>Download the latest build</a></Li>
+            <Li><a href="https://app.productionaio.com" style={{color: 'var(--fg)'}}>Manage your account</a></Li>
+            <Li><a href="/pricing.html" style={{color: 'var(--fg)'}}>Pricing</a></Li>
+            <Li><a href="/features.html" style={{color: 'var(--fg)'}}>Features overview</a></Li>
+          </Ul>
+        </Block>
+      </div>
+    );
+
+    // ── PAGE ─────────────────────────────────────────────────────────────
+    const App = () => {
+      const [active, setActive] = useState('getting-started');
+
+      useEffect(() => {
+        const onScroll = () => {
+          const ids = sections.map(s => s.id);
+          for (let i = ids.length - 1; i >= 0; i--) {
+            const el = document.getElementById(ids[i]);
+            if (el && el.getBoundingClientRect().top <= 120) {
+              setActive(ids[i]);
+              return;
+            }
+          }
+        };
+        window.addEventListener('scroll', onScroll, {passive: true});
+        return () => window.removeEventListener('scroll', onScroll);
+      }, []);
+
+      return (
+        <>
+          <Nav current="docs"/>
+          <PageHero
+            eyebrow="DOCUMENTATION"
+            title="Production AIO docs."
+            sub="Install, configure, and run Production AIO. Updated for v1.0."
+          />
+          <section className="section">
+            <div className="container" style={{
+              display: 'grid', gridTemplateColumns: '220px 1fr',
+              gap: 64, alignItems: 'flex-start'
+            }}>
+              <Sidebar active={active}/>
+              <DocBody/>
+            </div>
+          </section>
+          <Footer/>
+        </>
+      );
+    };
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>

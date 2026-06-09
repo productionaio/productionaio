@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Production AIO — Professional AV Production for Every Venue</title>
+  <meta name="description" content="Free app. Remote operators. Turnkey hardware. One console for your whole AV booth — or let us run it for you.">
+  <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="/assets/img/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="alternate icon" href="/assets/img/favicon-16.png" sizes="16x16" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/img/favicon-180.png">
+  <meta name="theme-color" content="#0a0c10">
+  <meta property="og:title" content="Production AIO — Professional AV Production for Every Venue">
+  <meta property="og:description" content="Free app. Remote operators. Turnkey hardware. One console for your whole AV booth — or let us run it for you.">
+  <meta property="og:image" content="/assets/img/og-image.png">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://productionaio.com/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="/styles.css">
+  <script>
+    window.BELTMAR_USER_ID = 'cmovsexlz0008l404ezzinig6';
+    window.BELTMAR_API_URL = 'https://beltmar.com/api/tracking/event';
+  </script>
+  <script src="https://beltmar.com/beltmar-tracker.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" crossorigin="anonymous"></script>
+
+  <script type="text/babel" src="/shared.jsx"></script>
+  <script type="text/babel" src="/console.jsx"></script>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    // Fetch latest version from update server
+    function useLatestVersion() {
+      const [version, setVersion] = useState('');
+      useEffect(() => {
+        fetch('https://updates.productionaio.com/latest-mac.yml')
+          .then(r => r.text())
+          .then(yml => {
+            const v = yml.match(/^version:\s*(.+)$/m)?.[1]?.trim();
+            if (v) setVersion(`v${v}`);
+          })
+          .catch(() => {});
+      }, []);
+      return version;
+    }
+
+    // ── HERO ──────────────────────────────────────────────────────────────────
+    const Hero = () => {
+      const version = useLatestVersion();
+      return (
+      <section className="hero">
+        <div className="container">
+          <div className="hero-meta">
+            <span className="pill"><span className="pill-dot"/>{version || 'public beta'}</span>
+            <span className="label-dim">REMOTE PRODUCTION · AV CONTROL</span>
+          </div>
+
+          <h1>
+            Pro production<br/>
+            for <span className="accent-g">every</span> service.
+          </h1>
+
+          <p className="hero-sub">
+            Download the app free and run your own booth — or hire one of our remote operators to handle cameras, switching, and audio while you focus on everything else. No full-time AV hire required.
+          </p>
+
+          <div className="hero-ctas">
+            <a href="/download.html" className="btn btn-primary btn-lg">
+              Download free
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M6 1v8m0 0L3 6m3 3l3-3M2 11h8"/>
+              </svg>
+            </a>
+            <a href="https://calendly.com/admin-maybeimdreaming/productionaio-discovery-call" className="btn btn-lg">
+              Book an operator
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M2 5h6m0 0L5 2m3 3L5 8"/>
+              </svg>
+            </a>
+          </div>
+        </div>
+
+        <div className="container" style={{marginTop: 56}}>
+          <div className="hero-reel">
+            <video
+              className="hero-reel-video"
+              src="/assets/video/hero-reel.mp4"
+              autoPlay muted loop playsInline preload="metadata"
+              poster="/assets/img/og-image.png"
+            />
+            <div className="hero-reel-glow" aria-hidden="true"/>
+          </div>
+          <div style={{
+            display: 'flex', justifyContent: 'space-between',
+            marginTop: 14, padding: '0 4px',
+            fontFamily: 'var(--mono)', fontSize: 11,
+            color: 'var(--fg-dim)', letterSpacing: '0.06em', textTransform: 'uppercase'
+          }}>
+            <span>Production AIO running on Studio Display</span>
+            <span>FIG. 01 — REEL</span>
+          </div>
+        </div>
+
+        <div className="container" style={{marginTop: 28}}>
+          <details style={{
+            border: '1px solid var(--line)', borderRadius: 6,
+            background: 'var(--bg-1)'
+          }}>
+            <summary style={{
+              padding: '10px 14px', cursor: 'pointer',
+              fontFamily: 'var(--mono)', fontSize: 11.5,
+              color: 'var(--fg-muted)', letterSpacing: '0.06em',
+              textTransform: 'uppercase'
+            }}>
+              ↳ Or click around an interactive console
+            </summary>
+            <div style={{padding: 16}}>
+              <ProductionConsole/>
+              <div style={{
+                marginTop: 12, padding: '0 4px',
+                fontFamily: 'var(--mono)', fontSize: 11,
+                color: 'var(--fg-dim)', letterSpacing: '0.06em', textTransform: 'uppercase'
+              }}>
+                ↑ This is live. Click the buttons.
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div className="container">
+          <div className="hero-stats">
+            <div className="hero-stat">
+              <div className="hero-stat-num">$199</div>
+              <div className="hero-stat-label">Per year to license</div>
+            </div>
+            <div className="hero-stat">
+              <div className="hero-stat-num">12+</div>
+              <div className="hero-stat-label">Integrations</div>
+            </div>
+            <div className="hero-stat">
+              <div className="hero-stat-num">&lt;50ms</div>
+              <div className="hero-stat-label">Control latency</div>
+            </div>
+            <div className="hero-stat">
+              <div className="hero-stat-num">Remote</div>
+              <div className="hero-stat-label">Operators available</div>
+            </div>
+          </div>
+        </div>
+      </section>
+      );
+    };
+
+    // ── THREE PATHS ───────────────────────────────────────────────────────────
+    const ThreePaths = () => {
+      const paths = [
+        {
+          n: '01',
+          tag: 'LICENSE',
+          accent: 'var(--fg-muted)',
+          title: 'License the app.',
+          sub: '$199 / year.',
+          desc: 'Download Production AIO and run your own booth. Control PTZ cameras, your ATEM switcher, scenes, and more — all from one console. macOS and Windows.',
+          cta: 'Download and try free',
+          href: '/download.html',
+          primary: false,
+          meta: 'macOS · Windows · $199/year to license'
+        },
+        {
+          n: '02',
+          tag: 'OPERATOR',
+          accent: 'var(--preview)',
+          title: 'Hire a remote operator.',
+          sub: 'Per event or monthly.',
+          desc: 'One of our trained operators connects to your booth remotely before the service starts. They run cameras, switching, and audio while you focus on what\'s on stage.',
+          cta: 'Book a call',
+          href: 'https://calendly.com/admin-maybeimdreaming/productionaio-discovery-call',
+          primary: true,
+          meta: 'Event pricing · monthly packages available'
+        },
+        {
+          n: '03',
+          tag: 'TURNKEY',
+          accent: 'var(--active)',
+          title: 'Get the hardware kit.',
+          sub: 'We install. You walk away.',
+          desc: 'A Mac Mini with a Decklink capture card, pre-configured and installed on-site. We wire up your devices, save your scenes, and hand you back a working booth.',
+          cta: 'Contact us',
+          href: 'mailto:admin@maybeimdreaming.com',
+          primary: false,
+          meta: 'Includes on-site setup & onboarding · contact for pricing'
+        }
+      ];
+      return (
+        <section className="section section-divider">
+          <div className="container">
+            <div className="section-head">
+              <div className="section-eyebrow"><span className="label">01 — HOW YOU USE IT</span></div>
+              <h2>Three ways in.<br/>One console.</h2>
+              <p className="section-sub">
+                License the app and run your own booth, hire an operator to run it for you, or get everything pre-configured and installed on-site. Start anywhere — upgrade when you're ready.
+              </p>
+            </div>
+
+            <div style={{display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16}}>
+              {paths.map((p, i) => (
+                <div key={i} style={{
+                  border: p.primary ? '1px solid var(--line-strong)' : '1px solid var(--line)',
+                  borderRadius: 8, background: 'var(--bg-1)',
+                  padding: 32, display: 'flex', flexDirection: 'column',
+                  position: 'relative'
+                }}>
+                  {p.primary && (
+                    <div style={{
+                      position: 'absolute', top: -10, left: 24,
+                      padding: '2px 10px',
+                      background: 'var(--preview)', color: '#fff',
+                      borderRadius: 10, fontFamily: 'var(--mono)',
+                      fontSize: 10, letterSpacing: '0.12em',
+                      textTransform: 'uppercase', fontWeight: 500
+                    }}>Most popular</div>
+                  )}
+                  <div style={{display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20}}>
+                    <span className="mono" style={{fontSize: 20, fontWeight: 500, color: 'var(--fg-dim)', letterSpacing: '-0.02em'}}>{p.n}</span>
+                    <span style={{flex: 1, height: 1, background: 'var(--line)'}}/>
+                    <span className="label" style={{color: p.accent, fontSize: 10}}>{p.tag}</span>
+                  </div>
+                  <h3 style={{fontSize: 24, fontWeight: 500, letterSpacing: '-0.02em', margin: '0 0 4px', lineHeight: 1.1}}>{p.title}</h3>
+                  <div className="mono" style={{fontSize: 12, color: 'var(--fg-muted)', marginBottom: 20}}>{p.sub}</div>
+                  <p style={{color: 'var(--fg-muted)', fontSize: 14, lineHeight: 1.65, margin: '0 0 28px', textWrap: 'pretty', flex: 1}}>{p.desc}</p>
+                  <a href={p.href}
+                     className={p.primary ? 'btn btn-primary btn-lg' : 'btn btn-lg'}
+                     style={{justifyContent: 'center', marginBottom: 14}}>
+                    {p.cta}
+                  </a>
+                  <div className="label-dim" style={{textAlign: 'center', fontSize: 10}}>{p.meta}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      );
+    };
+
+    // ── HOW REMOTE OPERATES ──────────────────────────────────────────────────
+    const RemoteOperator = () => (
+      <section className="section section-divider">
+        <div className="container">
+          <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 64, alignItems: 'center'}}>
+            <div>
+              <div className="section-eyebrow"><span className="label">02 — REMOTE OPERATIONS</span></div>
+              <h2 style={{margin: '8px 0 20px'}}>Your booth, run by a pro. Remotely.</h2>
+              <p style={{color: 'var(--fg-muted)', fontSize: 16, lineHeight: 1.7, margin: '0 0 28px', textWrap: 'pretty'}}>
+                We connect to your booth before the service starts. Our operator sees every camera, every input, every audio channel — and runs the show from their own console while you focus on everything else.
+              </p>
+              <p style={{color: 'var(--fg-muted)', fontSize: 16, lineHeight: 1.7, margin: '0 0 36px', textWrap: 'pretty'}}>
+                No travel. No day-of setup surprises. The same operator learns your gear, your preferences, and your rundowns over time.
+              </p>
+              <div style={{display: 'flex', gap: 12}}>
+                <a href="https://calendly.com/admin-maybeimdreaming/productionaio-discovery-call" className="btn btn-primary btn-lg">Book a discovery call</a>
+                <a href="mailto:admin@maybeimdreaming.com" className="btn btn-lg">Email us</a>
+              </div>
+            </div>
+
+            <div style={{border: '1px solid var(--line)', borderRadius: 6, background: 'var(--bg-1)', overflow: 'hidden'}}>
+              <div style={{
+                padding: '10px 14px', borderBottom: '1px solid var(--line)',
+                background: 'var(--bg-2)', display: 'flex', alignItems: 'center', justifyContent: 'space-between'
+              }}>
+                <span className="label">OPERATOR SESSION</span>
+                <span className="status-dot ok" style={{fontSize: 10}}>LIVE</span>
+              </div>
+              <div style={{padding: 24}}>
+                {[
+                  {time: '08:47', event: 'Operator connected to relay', ok: true},
+                  {time: '08:49', event: 'ATEM online · 8 inputs detected', ok: true},
+                  {time: '08:51', event: 'PTZ cameras 1–3 homed', ok: true},
+                  {time: '08:53', event: 'ProPresenter linked · slides ready', ok: true},
+                  {time: '09:00', event: 'Service started · PROGRAM: cam 1', ok: true},
+                  {time: '09:04', event: 'Scene recalled: Worship Set', ok: true},
+                ].map((e, i) => (
+                  <div key={i} style={{
+                    display: 'flex', gap: 14, marginBottom: 14,
+                    opacity: i === 5 ? 1 : 0.65 + i * 0.05
+                  }}>
+                    <span className="mono" style={{fontSize: 11.5, color: 'var(--fg-dim)', minWidth: 40}}>{e.time}</span>
+                    <span style={{
+                      width: 6, height: 6, borderRadius: '50%', marginTop: 5, flexShrink: 0,
+                      background: e.ok ? 'var(--preview)' : 'var(--warn)',
+                      boxShadow: i === 5 ? '0 0 8px var(--preview)' : 'none'
+                    }}/>
+                    <span style={{fontSize: 13.5, color: i === 5 ? 'var(--fg)' : 'var(--fg-muted)'}}>{e.event}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+
+    // ── HARDWARE KIT ──────────────────────────────────────────────────────────
+    const HardwareKit = () => (
+      <section className="section section-divider">
+        <div className="container">
+          <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 64, alignItems: 'center'}}>
+            <div style={{
+              border: '1px solid var(--line)', borderRadius: 6,
+              background: 'var(--bg-1)', overflow: 'hidden'
+            }}>
+              <div style={{padding: '10px 14px', borderBottom: '1px solid var(--line)', background: 'var(--bg-2)'}}>
+                <span className="label">HARDWARE KIT — CONTENTS</span>
+              </div>
+              <div style={{padding: 24}}>
+                {[
+                  ['Mac Mini (M-series)', 'relay host · console host'],
+                  ['Thunderbolt PCIe enclosure', 'Decklink carrier'],
+                  ['Blackmagic Decklink Duo', '4-channel SDI capture / playback'],
+                  ['Production AIO relay', 'pre-installed · auto-start'],
+                  ['Remote setup session', 'we wire your devices & save scenes'],
+                  ['1 year email support', 'direct line, not a ticket queue'],
+                ].map(([item, desc], i, arr) => (
+                  <div key={i} style={{
+                    display: 'flex', alignItems: 'center', gap: 14,
+                    paddingBottom: i < arr.length - 1 ? 16 : 0,
+                    marginBottom: i < arr.length - 1 ? 16 : 0,
+                    borderBottom: i < arr.length - 1 ? '1px solid var(--line)' : 'none'
+                  }}>
+                    <span style={{
+                      width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
+                      background: 'var(--active)'
+                    }}/>
+                    <div style={{flex: 1}}>
+                      <div style={{fontSize: 14, fontWeight: 500, color: 'var(--fg)'}}>{item}</div>
+                      <div className="label-dim" style={{fontSize: 10, marginTop: 3}}>{desc}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="section-eyebrow"><span className="label">03 — HARDWARE KIT</span></div>
+              <h2 style={{margin: '8px 0 20px'}}>Rack it. Plug it in. Walk away.</h2>
+              <p style={{color: 'var(--fg-muted)', fontSize: 16, lineHeight: 1.7, margin: '0 0 28px', textWrap: 'pretty'}}>
+                A Mac Mini with a Decklink capture card, a Thunderbolt enclosure, and everything pre-installed. Your relay is running, your devices are wired up, and your first scenes are saved before we hand it over.
+              </p>
+              <p style={{color: 'var(--fg-muted)', fontSize: 16, lineHeight: 1.7, margin: '0 0 36px', textWrap: 'pretty'}}>
+                Works with the free app or with a remote operator on top. You can run it yourself, or hand it to us.
+              </p>
+              <a href="mailto:admin@maybeimdreaming.com" className="btn btn-primary btn-lg">Contact us for pricing</a>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+
+    // ── APP FEATURES ─────────────────────────────────────────────────────────
+    const AppFeatures = () => {
+      const features = [
+        {
+          tag: 'PTZ CONTROL',
+          title: 'Full camera control.',
+          desc: 'Drive any VISCA-compatible PTZ camera from your console. Recall presets instantly, adjust speed and zoom, and have every camera position saved and ready before service starts.',
+        },
+        {
+          tag: 'PTZ ANIMATIONS',
+          title: 'Cinematic camera moves.',
+          desc: 'Record smooth, repeatable pan-tilt-zoom animations and play them back on any camera with one click. Set a slow push-in for worship, a wide reveal for announcements — save it once, use it every week.',
+        },
+        {
+          tag: 'SWITCHER CONTROL',
+          title: 'Cut and mix from one place.',
+          desc: 'Full Blackmagic ATEM integration — program cuts, preview routing, transitions, and audio follow. No extra control surface required.',
+        },
+        {
+          tag: 'SCENE MANAGEMENT',
+          title: 'Save your whole setup.',
+          desc: 'Scenes store your camera positions, switcher routing, and device states together. Recall "Worship Set" or "Speaker" in one tap and everything moves at once.',
+        },
+        {
+          tag: 'REMOTE OPERATOR READY',
+          title: 'Hand it to a pro instantly.',
+          desc: 'The same app your volunteer uses is the one our remote operators connect to. No extra software, no reconfiguration — just share access and they\'re live.',
+        },
+        {
+          tag: 'INTEGRATIONS',
+          title: 'Talks to your gear.',
+          desc: 'ATEM, OBS, PTZOptics, NDI, ProPresenter, Companion, Stream Deck, OSC, X32 — if it speaks a protocol, it\'s either in or on the list.',
+        },
+      ];
+      return (
+        <section className="section section-divider">
+          <div className="container">
+            <div className="section-head">
+              <div className="section-eyebrow"><span className="label">04 — FEATURES</span></div>
+              <h2>Everything in one console.</h2>
+              <p className="section-sub">
+                One app replaces five vendor tools. Run cameras, switching, audio, and graphics without leaving your FOH position.
+              </p>
+            </div>
+
+            <div className="showcase-video" style={{marginBottom: 32}}>
+              <video src="/assets/video/feature-reel.mp4"
+                     autoPlay muted loop playsInline preload="metadata"/>
+            </div>
+            <div style={{
+              display: 'flex', justifyContent: 'space-between',
+              margin: '-20px 4px 32px',
+              fontFamily: 'var(--mono)', fontSize: 11,
+              color: 'var(--fg-dim)', letterSpacing: '0.06em', textTransform: 'uppercase'
+            }}>
+              <span>Cinematic camera moves — recorded once, replayed every service</span>
+              <span>FIG. 02 — IN ACTION</span>
+            </div>
+
+            <div style={{display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1, border: '1px solid var(--line)', borderRadius: 8, overflow: 'hidden', background: 'var(--line)'}}>
+              {features.map((f, i) => (
+                <div key={i} style={{
+                  background: 'var(--bg-1)',
+                  padding: 28,
+                  display: 'flex', flexDirection: 'column', gap: 10
+                }}>
+                  <span className="label" style={{color: 'var(--fg-muted)', fontSize: 10}}>{f.tag}</span>
+                  <h3 style={{fontSize: 17, fontWeight: 500, letterSpacing: '-0.015em', margin: 0, lineHeight: 1.2}}>{f.title}</h3>
+                  <p style={{color: 'var(--fg-muted)', fontSize: 13.5, lineHeight: 1.65, margin: 0}}>{f.desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      );
+    };
+
+    // ── WHO IT'S FOR ─────────────────────────────────────────────────────────
+    const BuiltFor = () => {
+      const cards = [
+        {
+          tag: 'CHURCHES',
+          q: 'Great production for every service.',
+          a: 'Your volunteers focus on hospitality. Our remote operator handles cameras, switching, and the stream. Or train your own person on one app instead of five.'
+        },
+        {
+          tag: 'SCHOOLS & THEATERS',
+          q: 'New tech director every semester.',
+          a: 'One console, not five vendor apps. Students learn the tool in one rehearsal. Remote operator backup available when the regular person is out.'
+        },
+        {
+          tag: 'VENUES & EVENTS',
+          q: 'Different show, same operator.',
+          a: 'The relay remembers your gear. Recall last event\'s scenes, update the rundown, and go. Remote operator knows your booth before load-in day.'
+        }
+      ];
+      return (
+        <section className="section section-divider">
+          <div className="container">
+            <div className="section-head">
+              <div className="section-eyebrow"><span className="label">05 — WHO IT'S FOR</span></div>
+              <h2>Built for the people<br/>without a full-time AV team.</h2>
+            </div>
+            <div style={{display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16}}>
+              {cards.map((c, i) => (
+                <div key={i} style={{
+                  border: '1px solid var(--line)', borderRadius: 6,
+                  background: 'var(--bg-1)', padding: 32,
+                  display: 'flex', flexDirection: 'column'
+                }}>
+                  <span className="label" style={{color: 'var(--fg-muted)', marginBottom: 24}}>{c.tag}</span>
+                  <h3 style={{fontSize: 20, fontWeight: 500, letterSpacing: '-0.015em', margin: '0 0 16px', lineHeight: 1.2, textWrap: 'balance'}}>{c.q}</h3>
+                  <p style={{color: 'var(--fg-muted)', fontSize: 14, lineHeight: 1.6, margin: 0, textWrap: 'pretty'}}>{c.a}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      );
+    };
+
+    // ── BRAND SHOWCASE ────────────────────────────────────────────────────────
+    const Showcase = () => (
+      <section className="section section-divider">
+        <div className="container">
+          <div className="section-head" style={{textAlign: 'center', margin: '0 auto 40px'}}>
+            <div className="section-eyebrow" style={{justifyContent: 'center'}}><span className="label">06 — IDENTITY</span></div>
+            <h2>Built like the gear<br/>you trust on stage.</h2>
+          </div>
+          <div className="showcase-video">
+            <video src="/assets/video/showcase-render.mp4"
+                   autoPlay muted loop playsInline preload="metadata"/>
+          </div>
+          <div style={{
+            display: 'flex', justifyContent: 'space-between',
+            marginTop: 14, padding: '0 4px',
+            fontFamily: 'var(--mono)', fontSize: 11,
+            color: 'var(--fg-dim)', letterSpacing: '0.06em', textTransform: 'uppercase'
+          }}>
+            <span>Engineered for the booth — looks the part too</span>
+            <span>FIG. 03 — RENDER</span>
+          </div>
+        </div>
+      </section>
+    );
+
+    // ── CTA ───────────────────────────────────────────────────────────────────
+    const FinalCTA = () => (
+      <section className="section section-divider">
+        <div className="container">
+          <div style={{
+            border: '1px solid var(--line)', borderRadius: 8,
+            background: 'var(--bg-1)', padding: '64px 48px',
+          }}>
+            <div style={{maxWidth: 600, marginBottom: 40}}>
+              <span className="label-dim" style={{display: 'block', marginBottom: 16}}>GET STARTED</span>
+              <h2 style={{margin: '0 0 16px', fontSize: 40, fontWeight: 500, letterSpacing: '-0.025em', lineHeight: 1.05}}>
+                Pick your starting point.
+              </h2>
+              <p style={{margin: 0, color: 'var(--fg-muted)', fontSize: 16, lineHeight: 1.65}}>
+                Try the app free. License it for $199/year when you're ready. Add an operator or hardware kit when you want to scale.
+              </p>
+            </div>
+            <div style={{
+              display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12
+            }}>
+              {[
+                {
+                  label: 'App license — $199/yr',
+                  desc: 'Download, try it free, and license when you\'re ready. macOS and Windows.',
+                  cta: 'Download and try free',
+                  href: '/download.html',
+                  primary: false
+                },
+                {
+                  label: 'Remote operator',
+                  desc: 'Book a call and we\'ll talk through pricing for your event schedule.',
+                  cta: 'Book a discovery call',
+                  href: 'https://calendly.com/admin-maybeimdreaming/productionaio-discovery-call',
+                  primary: true
+                },
+                {
+                  label: 'Hardware kit',
+                  desc: 'Mac Mini + Decklink, pre-configured and installed on-site by us.',
+                  cta: 'Email us',
+                  href: 'mailto:admin@maybeimdreaming.com',
+                  primary: false
+                }
+              ].map((item, i) => (
+                <div key={i} style={{
+                  padding: 24, border: item.primary ? '1px solid var(--line-strong)' : '1px solid var(--line)',
+                  borderRadius: 6, background: item.primary ? '#0f1216' : 'var(--bg-2)',
+                  display: 'flex', flexDirection: 'column'
+                }}>
+                  <div className="label" style={{marginBottom: 12, color: item.primary ? 'var(--preview)' : 'var(--fg-muted)'}}>{item.label}</div>
+                  <p style={{color: 'var(--fg-muted)', fontSize: 13.5, lineHeight: 1.6, margin: '0 0 20px', flex: 1}}>{item.desc}</p>
+                  <a href={item.href}
+                     className={item.primary ? 'btn btn-primary' : 'btn'}
+                     style={{justifyContent: 'center'}}>{item.cta}</a>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+
+    // ── PAGE ──────────────────────────────────────────────────────────────────
+    const App = () => (
+      <>
+        <Nav current="home"/>
+        <Hero/>
+        <ThreePaths/>
+        <RemoteOperator/>
+        <HardwareKit/>
+        <AppFeatures/>
+        <BuiltFor/>
+        <Showcase/>
+        <FinalCTA/>
+        <Footer/>
+      </>
+    );
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>

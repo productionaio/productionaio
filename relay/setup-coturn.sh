@@ -2,20 +2,16 @@
 # ──────────────────────────────────────────────────────────────────────
 # ProductionAIO — coturn TURN server setup
 #
-# Run on VPS (bridge.productionaio.com):
+# Run on VPS (bridge.productionaio.com / 178.156.243.186):
 #   bash setup-coturn.sh
 #
 # This installs and configures coturn for WebRTC NAT traversal.
-# Used by go2rtc (bridge) for video relay when direct P2P / STUN fails.
+# Used by go2rtc (bridge) and web-operator (remote) for video relay
+# when direct P2P / STUN fails.
 # ──────────────────────────────────────────────────────────────────────
 set -e
 
-VPS_IP="${VPS_IP:-}"   # Public IPv4 of this VPS (required by coturn external-ip; see private ops repo)
-if [[ -z "$VPS_IP" ]]; then
-    echo "  ✗ VPS_IP not set. Export the public IPv4 of this host before running, e.g.:"
-    echo "      VPS_IP=\$(curl -s https://api.ipify.org) bash setup-coturn.sh"
-    exit 1
-fi
+VPS_IP="178.156.243.186"
 TURN_USER="paio"
 TURN_PASS="productionaio-turn"
 REALM="bridge.productionaio.com"
@@ -54,7 +50,7 @@ external-ip=$VPS_IP
 # Realm
 realm=$REALM
 
-# Static credentials (matching go2rtc config)
+# Static credentials (matching go2rtc config + web-operator)
 user=$TURN_USER:$TURN_PASS
 lt-cred-mech
 

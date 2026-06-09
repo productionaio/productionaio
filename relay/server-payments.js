@@ -17,10 +17,6 @@
  *                                                    offboarding email + log
  *   POST /billing-portal/create-portal-session — open Stripe billing portal
  *                                                (auth-gated, currently stubbed)
- *   POST /api/generate-device-token            — exchange a Clerk session JWT
- *                                                for a 7-day HMAC device token
- *                                                that the Electron app caches
- *                                                in userData/auth-cache.json
  *
  * Secrets are read from the environment, never committed:
  *   STRIPE_SECRET_KEY        sk_test_… or sk_live_…
@@ -32,10 +28,7 @@
  *                                       Resend reports the domain isn't verified
  *                                       (verify productionaio.com at
  *                                       https://resend.com/domains).
- *   CLERK_SECRET_KEY         sk_…     — required for Clerk subscription sync
- *                                       and /api/generate-device-token
- *   DEVICE_TOKEN_SECRET      hex      — HMAC key for device tokens. MUST match
- *                                       the constant hardcoded in main.js
+ *   CLERK_SECRET_KEY         sk_…     — optional, gates /create-portal-session
  *   ISSUED_DIR               path     — defaults to /var/lib/paio-payments/issued
  *   PORT                     defaults to 3101
  *
@@ -62,11 +55,6 @@ const RESEND_API_KEY = process.env.RESEND_API_KEY || null;
 const EMAIL_FROM = process.env.EMAIL_FROM || 'noreply@productionaio.com';
 const EMAIL_FROM_FALLBACK = 'onboarding@resend.dev';
 const ISSUED_DIR = process.env.ISSUED_DIR || '/var/lib/paio-payments/issued';
-const CLERK_SECRET_KEY = process.env.CLERK_SECRET_KEY || null;
-// MUST match the DEVICE_TOKEN_SECRET hardcoded in main.js. Sourced from the
-// systemd EnvironmentFile so the secret never lives in the repo.
-const DEVICE_TOKEN_SECRET = process.env.DEVICE_TOKEN_SECRET || null;
-const DEVICE_TOKEN_TTL_DAYS = 7;
 
 if (!STRIPE_SECRET_KEY) {
     console.error('FATAL: STRIPE_SECRET_KEY not set in environment. Refusing to start.');
@@ -98,18 +86,11 @@ for (const dir of [ISSUED_DIR, RENEWAL_DIR, CANCELLED_DIR]) {
 
 // ── License key generation ──────────────────────────────────────────────────
 //
-// LICENSE_SECRET is the HMAC key for license signatures. Sourced from the
-// systemd EnvironmentFile at /etc/productionaio-relay/payments.env so the
-// secret never lives in the repo.
-//
-// MUST stay in lock-step with the Electron app's validator and any CLI
-// generator — same secret, same algorithm. Rotating it invalidates every
-// previously-issued key, so coordinate the rotation across all consumers.
-const LICENSE_SECRET = process.env.LICENSE_SECRET;
-if (!LICENSE_SECRET) {
-    console.error('FATAL: LICENSE_SECRET env var is not set. Add it to /etc/productionaio-relay/payments.env and restart paio-payments.');
-    process.exit(1);
-}
+// MUST stay in lock-step with main.js (Electron app validator) and
+// scripts/gen-license.js (CLI generator). Same secret, same algorithm.
+// Rotating LICENSE_SECRET invalidates every previously issued key, so all three
+// copies must update together if you ever change it.
+const LICENSE_SECRET = 'paio-LK-2f9a4d7c1b8e5630aabd9e5f3104872e';
 const LICENSE_APP_ID = 'com.productionaio.app';
 
 function generateLicenseKey() {
@@ -277,7 +258,7 @@ async function sendEmail(toEmail, { subject, html, text }) {
 // Renewal email — confirms an annual cycle billed and reminds the customer of
 // their key in case they lost the original delivery.
 function renderRenewalEmail(key, nextRenewalDate) {
-    const supportEmail = 'admin@maybeimdreaming.com';
+    const supportEmail = 'support@productionaio.com';
     const downloadUrl = 'https://productionaio.com/download.html';
     const dateStr = nextRenewalDate
         ? nextRenewalDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
@@ -343,7 +324,7 @@ function renderRenewalEmail(key, nextRenewalDate) {
 // enforce that. This matches the pricing.html FAQ ("you keep using the version
 // you had on the day your license expired").
 function renderCancellationEmail(periodEndDate) {
-    const supportEmail = 'admin@maybeimdreaming.com';
+    const supportEmail = 'support@productionaio.com';
     const dateStr = periodEndDate
         ? periodEndDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
         : null;
@@ -385,177 +366,6 @@ function renderCancellationEmail(periodEndDate) {
 </body></html>`;
 
     return { html, text, subject: 'Your Production AIO subscription has been cancelled' };
-}
-
-// ── Clerk sync ──────────────────────────────────────────────────────────────
-//
-// Mirror Stripe subscription lifecycle into Clerk's user.publicMetadata so the
-// app can read auth state by exchanging a Clerk JWT for a device token (see
-// /api/generate-device-token below). The status values we write are the same
-// ones the app branches on: 'trialing' | 'active' | 'cancelled' | 'expired'.
-//
-// Best-effort by design: license-key emails are still the primary fulfillment
-// path, so we never throw out of the webhook handler if Clerk is offline.
-async function clerkApi(method, pathname, body) {
-    if (!CLERK_SECRET_KEY) {
-        throw new Error('CLERK_SECRET_KEY not set');
-    }
-    const res = await fetch('https://api.clerk.com/v1' + pathname, {
-        method,
-        headers: {
-            'Authorization': `Bearer ${CLERK_SECRET_KEY}`,
-            'Content-Type': 'application/json',
-        },
-        body: body ? JSON.stringify(body) : undefined,
-    });
-    const text = await res.text();
-    let parsed = null;
-    try { parsed = text ? JSON.parse(text) : null; } catch (e) { /* leave null */ }
-    if (!res.ok) {
-        const err = new Error(`Clerk ${method} ${pathname} → ${res.status}: ${text.slice(0, 200)}`);
-        err.status = res.status;
-        err.body = parsed;
-        throw err;
-    }
-    return parsed;
-}
-
-async function syncClerkSubscriptionStatus(email, status) {
-    if (!CLERK_SECRET_KEY) {
-        console.log(`[clerk] skipped sync for ${email} (status=${status}) — CLERK_SECRET_KEY not set`);
-        return { ok: false, skipped: true };
-    }
-    if (!email) {
-        console.log(`[clerk] skipped sync (status=${status}) — no email`);
-        return { ok: false, skipped: true };
-    }
-
-    try {
-        const list = await clerkApi('GET', `/users?email_address=${encodeURIComponent(email)}&limit=1`);
-        const existing = Array.isArray(list) && list.length ? list[0] : null;
-
-        if (existing) {
-            await clerkApi('PATCH', `/users/${existing.id}`, {
-                public_metadata: {
-                    ...(existing.public_metadata || {}),
-                    subscriptionStatus: status,
-                    subscriptionUpdatedAt: new Date().toISOString(),
-                },
-            });
-            console.log(`[clerk] updated user ${existing.id} (${email}) → ${status}`);
-            return { ok: true, userId: existing.id, created: false };
-        }
-
-        // No Clerk user yet — pre-create one so when the customer signs up later
-        // their subscription status is already attached. They'll get an account
-        // with no password set; Clerk treats that as email-link / OAuth only.
-        const created = await clerkApi('POST', '/users', {
-            email_address: [email],
-            public_metadata: {
-                subscriptionStatus: status,
-                subscriptionUpdatedAt: new Date().toISOString(),
-            },
-            skip_password_requirement: true,
-        });
-        console.log(`[clerk] pre-created user ${created && created.id} (${email}) → ${status}`);
-        return { ok: true, userId: created && created.id, created: true };
-    } catch (err) {
-        // Non-fatal: license-email path still runs. Loud log so it's findable.
-        console.error(`[clerk] sync failed for ${email} (status=${status}): ${err.message}`);
-        return { ok: false, error: err.message };
-    }
-}
-
-// ── Device tokens (HMAC-signed) ─────────────────────────────────────────────
-//
-// The Electron app caches the token in userData/auth-cache.json and validates
-// it offline before contacting the relay. DEVICE_TOKEN_SECRET MUST match the
-// constant hardcoded in main.js.
-function signDeviceToken(payload) {
-    if (!DEVICE_TOKEN_SECRET) {
-        throw new Error('DEVICE_TOKEN_SECRET not set');
-    }
-    const json = JSON.stringify(payload);
-    const sig = crypto.createHmac('sha256', DEVICE_TOKEN_SECRET)
-        .update(json)
-        .digest('base64url');
-    const body = Buffer.from(json, 'utf8').toString('base64url');
-    return `${body}.${sig}`;
-}
-
-// Decode the middle segment of a Clerk session JWT without verifying the
-// signature — we re-verify by calling the Clerk API with our secret key, which
-// is strictly stronger than verifying the JWT locally (the API check confirms
-// the user still exists and isn't banned).
-function decodeJwtPayload(jwt) {
-    if (!jwt || typeof jwt !== 'string') return null;
-    const parts = jwt.split('.');
-    if (parts.length !== 3) return null;
-    try {
-        const json = Buffer.from(parts[1], 'base64url').toString('utf8');
-        return JSON.parse(json);
-    } catch (e) {
-        return null;
-    }
-}
-
-async function handleGenerateDeviceToken(req, res) {
-    const auth = req.get('authorization') || '';
-    const match = auth.match(/^Bearer\s+(.+)$/i);
-    if (!match) {
-        return res.status(401).json({ error: 'missing bearer token' });
-    }
-    if (!CLERK_SECRET_KEY) {
-        return res.status(503).json({ error: 'auth not configured', detail: 'CLERK_SECRET_KEY not set' });
-    }
-    if (!DEVICE_TOKEN_SECRET) {
-        return res.status(503).json({ error: 'auth not configured', detail: 'DEVICE_TOKEN_SECRET not set' });
-    }
-
-    const jwt = match[1].trim();
-    const payload = decodeJwtPayload(jwt);
-    const userId = payload && payload.sub;
-    if (!userId) {
-        return res.status(401).json({ error: 'invalid token' });
-    }
-
-    let user;
-    try {
-        user = await clerkApi('GET', `/users/${userId}`);
-    } catch (err) {
-        if (err.status === 404 || err.status === 401) {
-            return res.status(401).json({ error: 'user not found' });
-        }
-        console.error(`[device-token] clerk lookup failed for ${userId}: ${err.message}`);
-        return res.status(502).json({ error: 'clerk lookup failed', detail: err.message });
-    }
-
-    const email = (user.email_addresses || [])
-        .find(e => e.id === user.primary_email_address_id)?.email_address
-        || (user.email_addresses && user.email_addresses[0] && user.email_addresses[0].email_address)
-        || null;
-    const status = (user.public_metadata && user.public_metadata.subscriptionStatus) || 'unauthenticated';
-
-    const issuedAt = new Date();
-    const expiresAt = new Date(issuedAt.getTime() + DEVICE_TOKEN_TTL_DAYS * 86400 * 1000);
-    const tokenPayload = {
-        userId,
-        email,
-        status,
-        issuedAt: issuedAt.toISOString(),
-        expiresAt: expiresAt.toISOString(),
-    };
-    const token = signDeviceToken(tokenPayload);
-
-    console.log(`[device-token] issued to ${email || userId} (status=${status})`);
-    return res.status(200).json({
-        token,
-        userId,
-        email,
-        status,
-        issuedAt: tokenPayload.issuedAt,
-        expiresAt: tokenPayload.expiresAt,
-    });
 }
 
 // ── Webhook dispatcher ──────────────────────────────────────────────────────
@@ -600,25 +410,6 @@ async function handleCheckoutCompleted(event, res) {
         console.error(`[checkout] ${sessionId}: no customer_details.email; cannot deliver license`);
         return res.status(200).json({ received: true, error: 'no customer email' });
     }
-
-    // Mirror the subscription state into Clerk. If the checkout produced a
-    // subscription with a trial, the customer is 'trialing' until the first
-    // invoice — which fires invoice.paid and bumps them to 'active'. Sessions
-    // without a subscription (one-time payments, edge cases) fall through as
-    // 'active' so the app at least lets them in.
-    let clerkStatus = 'active';
-    if (session.subscription) {
-        try {
-            const sub = await stripe.subscriptions.retrieve(session.subscription);
-            if (sub.status === 'trialing') clerkStatus = 'trialing';
-            else if (sub.status === 'active') clerkStatus = 'active';
-            else if (sub.status === 'canceled' || sub.status === 'incomplete_expired') clerkStatus = 'cancelled';
-            else clerkStatus = sub.status;
-        } catch (err) {
-            console.error(`[checkout] ${sessionId}: subscription lookup failed: ${err.message}`);
-        }
-    }
-    syncClerkSubscriptionStatus(customerEmail, clerkStatus).catch(() => {});
 
     // Idempotency: reuse the previously-issued key on retries.
     let record = readRecord(ISSUED_DIR, sessionId, 'cs_');
@@ -697,10 +488,6 @@ async function handleInvoicePaid(event, res) {
         console.error(`[renewal] ${eventId}: no email on invoice or customer; cannot send renewal email`);
         return res.status(200).json({ received: true, error: 'no customer email' });
     }
-
-    // Renewal moves a 'trialing' user to 'active' (first paid invoice) and
-    // re-affirms 'active' on annual cycles.
-    syncClerkSubscriptionStatus(customerEmail, 'active').catch(() => {});
 
     // Find the original key for this customer; generate a fresh one only as a
     // last resort. Match by customerId first (stable), customerEmail second.
@@ -816,10 +603,6 @@ async function handleSubscriptionDeleted(event, res) {
     // Loud journald line so it's discoverable via `journalctl -u paio-payments | grep CANCELLED`.
     console.log(`[cancel] SUBSCRIPTION CANCELLED: ${customerEmail || '<unknown>'} ${subscriptionId}`);
 
-    // Flip the Clerk status so cached device tokens get marked 'cancelled' on
-    // their next refresh (within DEVICE_TOKEN_TTL_DAYS).
-    syncClerkSubscriptionStatus(customerEmail, 'cancelled').catch(() => {});
-
     if (!customerEmail) {
         console.error(`[cancel] ${eventId}: no email on customer; offboarding email skipped`);
         return res.status(200).json({ received: true, error: 'no customer email' });
@@ -846,62 +629,21 @@ async function handleSubscriptionDeleted(event, res) {
     }
 }
 
-// ── Auth middleware ─────────────────────────────────────────────────────────
-//
-// Verifies the Clerk JWT from the Authorization header, looks up the user's
-// Stripe customer by email, and attaches req.stripeCustomerId for downstream
-// handlers. Uses the same decodeJwtPayload + clerkApi pattern as
-// handleGenerateDeviceToken — no full JWT signature check, but the Clerk API
-// call confirms the session is live and the user exists.
-async function requireAuthenticatedUser(req, res, next) {
+// ── Auth middleware (existing) ──────────────────────────────────────────────
+function requireAuthenticatedUser(req, res, next) {
     const auth = req.get('authorization') || '';
     const match = auth.match(/^Bearer\s+(.+)$/i);
     if (!match) return res.status(401).json({ error: 'missing bearer token' });
-    if (!CLERK_SECRET_KEY) {
+    if (!process.env.CLERK_SECRET_KEY) {
         return res.status(503).json({
             error: 'auth not configured',
-            detail: 'CLERK_SECRET_KEY is not set on this server.',
+            detail: 'CLERK_SECRET_KEY is not set on this server. The /billing-portal endpoint cannot resolve the caller\'s Stripe customer ID without it.'
         });
     }
-
-    const jwt = match[1].trim();
-    const payload = decodeJwtPayload(jwt);
-    const userId = payload && payload.sub;
-    if (!userId) return res.status(401).json({ error: 'invalid token' });
-
-    // Verify the user still exists in Clerk (catches revoked sessions)
-    let user;
-    try {
-        user = await clerkApi('GET', `/users/${userId}`);
-    } catch (err) {
-        if (err.status === 404 || err.status === 401) {
-            return res.status(401).json({ error: 'user not found' });
-        }
-        console.error(`[billing-portal] clerk lookup failed for ${userId}: ${err.message}`);
-        return res.status(502).json({ error: 'clerk lookup failed', detail: err.message });
-    }
-
-    const email = (user.email_addresses || [])
-        .find(e => e.id === user.primary_email_address_id)?.email_address
-        || user.email_addresses?.[0]?.email_address
-        || null;
-
-    if (!email) return res.status(401).json({ error: 'no email on user' });
-
-    // Find the Stripe customer linked to this email
-    try {
-        const customers = await stripe.customers.list({ email, limit: 1 });
-        const customer = customers.data && customers.data[0];
-        if (!customer) {
-            return res.status(404).json({ error: 'no stripe customer found for this account' });
-        }
-        req.stripeCustomerId = customer.id;
-        req.clerkUserId = userId;
-        return next();
-    } catch (err) {
-        console.error(`[billing-portal] stripe customer lookup failed for ${email}: ${err.message}`);
-        return res.status(502).json({ error: 'stripe lookup failed', detail: err.message });
-    }
+    return res.status(501).json({
+        error: 'not implemented',
+        detail: 'Clerk session verification not yet wired up.'
+    });
 }
 
 // ── App + routes ────────────────────────────────────────────────────────────
@@ -911,32 +653,6 @@ const app = express();
 // apply body parsers per-route rather than globally.
 app.post('/billing-portal/webhook', express.raw({ type: 'application/json', limit: '256kb' }), handleStripeWebhook);
 
-// CORS for /api/* — the device-token endpoint is called from the
-// productionaio.com sign-in page in the user's browser.
-const ALLOWED_ORIGINS = new Set([
-    'https://productionaio.com',
-    'https://www.productionaio.com',
-]);
-app.use('/api', (req, res, next) => {
-    const origin = req.get('origin');
-    if (origin && ALLOWED_ORIGINS.has(origin)) {
-        res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Vary', 'Origin');
-        res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-        res.setHeader('Access-Control-Max-Age', '600');
-    }
-    if (req.method === 'OPTIONS') {
-        return res.status(204).end();
-    }
-    next();
-});
-
-app.post('/api/generate-device-token',
-    express.json({ limit: '8kb' }),
-    handleGenerateDeviceToken
-);
-
 app.get('/billing-portal/health', (req, res) => {
     res.json({
         ok: true,
@@ -944,8 +660,6 @@ app.get('/billing-portal/health', (req, res) => {
         stripeMode: STRIPE_SECRET_KEY.startsWith('sk_live_') ? 'live' : 'test',
         webhookConfigured: !!STRIPE_WEBHOOK_SECRET,
         emailConfigured: !!RESEND_API_KEY,
-        clerkConfigured: !!CLERK_SECRET_KEY,
-        deviceTokenConfigured: !!DEVICE_TOKEN_SECRET,
     });
 });
 

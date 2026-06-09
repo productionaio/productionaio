@@ -85,7 +85,7 @@ This installs Node.js, creates the app directory, generates the RELAY_SECRET, cr
 
 | Item | Value |
 |------|-------|
-| Host | `productionaio.com` (IP managed in private ops repo) |
+| Host | `productionaio.com` (178.156.243.186) |
 | Provider | Hetzner CPX11 (2 vCPU, 2GB RAM) |
 | SSH | `ssh root@productionaio.com` |
 | App dir | `/opt/productionaio-relay` |

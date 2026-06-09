@@ -18,18 +18,18 @@
    without per-file rewrites. New code should reach for the primary tokens.
 */
 
-@import url('https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 :root {
   /* ── Primary tokens — aligned with workspace.css so legacy and workspace
         screens render identical surfaces, borders, and text colors. ── */
   --bg: #0a0c0f;
-  --bg-1: #0f1216;
-  --bg-2: #161a20;
-  --bg-3: #1d2128;
-  --line: #232830;
-  --line-strong: #2e343d;
-  --fg: #e6e8eb;
+  --bg-1: #14171c;
+  --bg-2: #1a1e24;
+  --bg-3: #20252c;
+  --line: #262b33;
+  --line-strong: #323843;
+  --fg: #e8eaed;
   --fg-muted: #8a929c;
   --fg-dim: #5b626c;
 
@@ -139,10 +139,9 @@ body {
   font-family: var(--font-sans);
   background: var(--bg);
   color: var(--fg);
-  font-size: 15px;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: 'ss01', 'cv11';
+  font-feature-settings: 'cv11', 'ss03';
 }
 
 /* Monospace utility — uppercase mono labels (matches website .label class). */
@@ -203,6 +202,7 @@ body {
   color: var(--glow);
   font-weight: 600;
   font-size: 11px;
+  text-shadow: 0 0 8px rgba(0, 170, 255, 0.3);
 }
 
 .church-name { color: var(--text-muted); font-size: 11px; }
@@ -246,7 +246,7 @@ body {
 
 .ping-value {
   font-size: 9px;
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   margin-left: 2px;
   opacity: 0.7;
 }
@@ -268,7 +268,7 @@ body {
   border-radius: var(--radius);
   font-size: 10px;
   color: var(--text-muted);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
 }
 
 /* ────────────────────── Buttons ────────────────────── */
@@ -521,7 +521,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .mv-source:hover .mv-feed { border-color: var(--water-mid); }
 .mv-source.selected .mv-feed {
   border-color: var(--water);
-  box-shadow: 0 0 8px rgba(37, 99, 235, 0.1);
+  box-shadow: 0 0 8px rgba(0, 170, 255, 0.1);
 }
 .mv-source.selected .mv-label.src {
   background: var(--water-faint);
@@ -607,7 +607,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   border-color: var(--water);
   background: var(--water-faint);
   color: var(--glow);
-  box-shadow: 0 0 6px rgba(37, 99, 235, 0.1);
+  box-shadow: 0 0 6px rgba(0, 170, 255, 0.1);
 }
 
 .ptz-active-control {
@@ -650,13 +650,13 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   background: var(--hover);
   border-color: var(--water-mid);
   color: var(--glow);
-  box-shadow: 0 0 6px rgba(37, 99, 235, 0.1);
+  box-shadow: 0 0 6px rgba(0, 170, 255, 0.1);
 }
 .preset-btn.stored {
   border-color: var(--water);
   color: var(--glow);
   background: var(--water-faint);
-  box-shadow: 0 0 6px rgba(37, 99, 235, 0.15);
+  box-shadow: 0 0 6px rgba(0, 170, 255, 0.15);
 }
 .preset-store-dot {
   background: none; border: none; cursor: pointer;
@@ -673,7 +673,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 }
 .ptz-speed-control label { font-size: 9px; color: var(--text-dim); font-weight: 700; }
 .ptz-speed-slider { width: 60px; accent-color: var(--water); }
-.ptz-speed-value { font-size: 9px; color: var(--text-muted); font-family: var(--font-mono); min-width: 24px; }
+.ptz-speed-value { font-size: 9px; color: var(--text-muted); font-family: 'SF Mono', 'Fira Code', monospace; min-width: 24px; }
 
 /* ── PTZ Animation Presets ───────────────────────────────────────── */
 .ptz-animation-presets {
@@ -927,7 +927,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   height: 26px;
   background: var(--water);
   border-radius: 999px;
-  box-shadow: 0 0 12px rgba(37, 99, 235, 0.35), 0 2px 8px rgba(0,0,0,0.4);
+  box-shadow: 0 0 12px rgba(0, 170, 255, 0.35), 0 2px 8px rgba(0,0,0,0.4);
 }
 
 /* ────────────────────── Modals ────────────────────── */
@@ -1021,7 +1021,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .interface-name { font-weight: 600; color: var(--text); font-size: 12px; display: flex; align-items: center; gap: 8px; }
 .internal-badge { font-size: 9px; color: var(--text-dim); background: var(--raised); padding: 2px 5px; border-radius: var(--radius); font-weight: 600; }
 .interface-details { display: flex; gap: 14px; margin-top: 3px; }
-.interface-ip, .interface-mac { font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); }
+.interface-ip, .interface-mac { font-size: 11px; color: var(--text-muted); font-family: 'SF Mono', 'Fira Code', monospace; }
 .selected-indicator { color: var(--glow); font-size: 14px; font-weight: 700; }
 .selected-interface-info {
   margin-top: 10px; padding: 8px 10px;
@@ -1146,7 +1146,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .ws-section-icon { display: flex; align-items: center; opacity: 0.6; }
 .ws-section-chevron { margin-left: auto; font-size: 10px; opacity: 0.4; }
 .ws-section-badge {
-  font-size: 10px; font-family: var(--font-mono);
+  font-size: 10px; font-family: 'JetBrains Mono', monospace;
   background: var(--water-dim); color: var(--water-mid);
   padding: 1px 6px; border-radius: 3px; letter-spacing: 0.05em;
 }
@@ -1157,7 +1157,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 }
 .ws-label { color: var(--text-dim); }
 .ws-value { color: var(--text-main); }
-.ws-mono { font-family: var(--font-mono); letter-spacing: 0.08em; }
+.ws-mono { font-family: 'JetBrains Mono', monospace; letter-spacing: 0.08em; }
 .ws-status-on { color: var(--green, var(--preview)); }
 .ws-status-off { color: var(--text-dim); }
 .ws-actions-row { gap: 8px; justify-content: flex-start; padding-top: 8px; }
@@ -1402,26 +1402,6 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 }
 
 .camera-rtsp-input:focus { outline: none; border-color: var(--active); background: var(--card-3); }
-
-.camera-rtsp-auth-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  margin-top: 4px;
-}
-
-.camera-rtsp-auth-input {
-  width: 100%;
-  padding: 6px 8px; border: 1px solid var(--line);
-  border-radius: 3px; color: var(--fg);
-  background: var(--card-2);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  -webkit-appearance: none;
-  appearance: none;
-}
-
-.camera-rtsp-auth-input:focus { outline: none; border-color: var(--active); background: var(--card-3); }
 
 /* ────────────────────── Device Cards ────────────────────── */
 
@@ -1713,7 +1693,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 }
 .decklink-input-idx {
   font-size: 10px; font-weight: 700; color: var(--text-dim);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
 }
 .decklink-input-row input,
 .decklink-input-row select {
@@ -1904,7 +1884,7 @@ select option { background: var(--card-2); color: var(--fg); }
   border: 1px solid var(--metal-border);
   border-radius: var(--radius);
   color: var(--text); font-size: 11px;
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   text-align: center;
 }
 
@@ -1944,7 +1924,7 @@ select option { background: var(--card-2); color: var(--fg); }
 
 .atem-tbar.active::-webkit-slider-thumb {
   background: var(--water);
-  box-shadow: 0 0 8px rgba(37, 99, 235, 0.3);
+  box-shadow: 0 0 8px rgba(0, 170, 255, 0.3);
 }
 
 .atem-tbar::-moz-range-thumb {
@@ -1956,7 +1936,7 @@ select option { background: var(--card-2); color: var(--fg); }
 
 .atem-tbar.active::-moz-range-thumb {
   background: var(--water);
-  box-shadow: 0 0 8px rgba(37, 99, 235, 0.3);
+  box-shadow: 0 0 8px rgba(0, 170, 255, 0.3);
 }
 
 /* ATEM header controls */
@@ -2013,7 +1993,7 @@ select option { background: var(--card-2); color: var(--fg); }
   border-color: var(--water);
   background: var(--water-faint);
   color: var(--glow);
-  box-shadow: 0 0 6px rgba(37, 99, 235, 0.08);
+  box-shadow: 0 0 6px rgba(0, 170, 255, 0.08);
 }
 .scene-recall-btn.empty { opacity: 0.35; cursor: not-allowed; }
 
@@ -2222,7 +2202,7 @@ select option { background: var(--card-2); color: var(--fg); }
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: var(--shadow), 0 0 40px rgba(37, 99, 235, 0.03);
+  box-shadow: var(--shadow), 0 0 40px rgba(0, 170, 255, 0.03);
   background-image: var(--metal);
 }
 
@@ -2668,7 +2648,7 @@ select option { background: var(--card-2); color: var(--fg); }
 
 .wizard-device-ip {
   color: var(--glow);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   font-size: 11px;
 }
 
@@ -3086,7 +3066,7 @@ select option { background: var(--card-2); color: var(--fg); }
 }
 
 .join-code-display {
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   font-size: 2.5rem;
   font-weight: 700;
   color: var(--glow);
@@ -3097,6 +3077,7 @@ select option { background: var(--card-2); color: var(--fg); }
   margin: 20px 0;
   border: 1px solid var(--metal-border);
   user-select: all;
+  text-shadow: 0 0 12px rgba(0, 170, 255, 0.3);
 }
 
 .remote-help-hint {
@@ -3119,42 +3100,6 @@ select option { background: var(--card-2); color: var(--fg); }
 }
 
 /* ════════════════════════════════════════════════════════════════════
-   TRIAL BANNER
-   ════════════════════════════════════════════════════════════════════ */
-
-.trial-banner {
-  display: flex; align-items: center; justify-content: center; gap: 10px;
-  padding: 5px 16px;
-  background: rgba(109, 209, 127, 0.08);
-  border-bottom: 1px solid rgba(109, 209, 127, 0.2);
-  font-size: 11px; color: var(--preview);
-  flex-shrink: 0;
-  position: relative;
-  z-index: 10;
-  -webkit-app-region: no-drag;
-}
-
-.trial-banner-text {
-  color: rgba(109, 209, 127, 0.8);
-  font-size: 11px;
-}
-
-.trial-banner-action {
-  background: none;
-  border: 1px solid rgba(109, 209, 127, 0.3);
-  border-radius: var(--radius);
-  color: var(--preview);
-  font-size: 10px; font-weight: 600; cursor: pointer;
-  padding: 2px 8px;
-  transition: all 0.12s;
-  font-family: inherit;
-}
-.trial-banner-action:hover {
-  background: rgba(109, 209, 127, 0.12);
-  border-color: rgba(109, 209, 127, 0.5);
-}
-
-/* ════════════════════════════════════════════════════════════════════
    UPDATE BANNER
    ════════════════════════════════════════════════════════════════════ */
 
@@ -3162,7 +3107,7 @@ select option { background: var(--card-2); color: var(--fg); }
   display: flex; align-items: center; justify-content: center; gap: 10px;
   padding: 5px 16px;
   background: #0d2a42;
-  border-bottom: 1px solid rgba(37, 99, 235, 0.35);
+  border-bottom: 1px solid rgba(0, 150, 255, 0.35);
   font-size: 11px; color: var(--glow);
   flex-shrink: 0;
   position: relative;
@@ -3174,15 +3119,88 @@ select option { background: var(--card-2); color: var(--fg); }
 }
 
 .update-banner button {
-  background: none; border: 1px solid rgba(37, 99, 235, 0.3); border-radius: var(--radius);
+  background: none; border: 1px solid rgba(0, 150, 255, 0.3); border-radius: var(--radius);
   color: var(--glow); font-size: 10px; font-weight: 600; cursor: pointer;
   padding: 2px 8px; transition: all 0.12s;
 }
-.update-banner button:hover { background: rgba(37, 99, 235, 0.15); }
+.update-banner button:hover { background: rgba(0, 150, 255, 0.15); }
 .update-banner .update-dismiss {
   border: none; color: var(--text-dim); font-size: 14px; padding: 0 4px; line-height: 1;
 }
 .update-banner .update-dismiss:hover { color: var(--text-muted); background: none; }
+
+/* ════════════════════════════════════════════════════════════════════
+   TRIAL BANNER
+   ════════════════════════════════════════════════════════════════════ */
+
+.trial-banner {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 5px 16px;
+  background: #2a1f0d;
+  border-bottom: 1px solid rgba(251, 191, 36, 0.35);
+  font-size: 11px; color: var(--warning);
+  flex-shrink: 0;
+  position: relative;
+  z-index: 10;
+  flex-wrap: wrap;
+}
+
+.trial-banner-text { font-weight: 600; letter-spacing: 0.3px; }
+
+.trial-banner-action {
+  background: none; border: 1px solid rgba(251, 191, 36, 0.3); border-radius: var(--radius);
+  color: var(--warning); font-size: 10px; font-weight: 600; cursor: pointer;
+  padding: 2px 8px; transition: all 0.12s;
+}
+.trial-banner-action:hover { background: rgba(251, 191, 36, 0.12); }
+.trial-banner-action-secondary {
+  border-color: rgba(251, 191, 36, 0.18);
+  color: var(--text-muted);
+}
+.trial-banner-action-secondary:hover {
+  color: var(--warning);
+  border-color: rgba(251, 191, 36, 0.3);
+  background: rgba(251, 191, 36, 0.08);
+}
+
+.trial-banner-form {
+  display: flex; align-items: center; gap: 6px; flex: 1; max-width: 500px;
+}
+.trial-banner-form input {
+  flex: 1; min-width: 200px;
+  padding: 3px 8px;
+  background: var(--raised);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  outline: none;
+}
+.trial-banner-form input:focus {
+  border-color: var(--warning);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.4);
+}
+.trial-banner-form button {
+  background: rgba(251, 191, 36, 0.18); border: 1px solid rgba(251, 191, 36, 0.4);
+  border-radius: var(--radius);
+  color: var(--warning); font-size: 10px; font-weight: 600; cursor: pointer;
+  padding: 2px 10px; transition: all 0.12s;
+}
+.trial-banner-form button:hover:not(:disabled) { background: rgba(251, 191, 36, 0.3); }
+.trial-banner-form button:disabled { opacity: 0.5; cursor: not-allowed; }
+.trial-banner-cancel {
+  background: none !important; border: none !important;
+  color: var(--text-dim) !important; font-size: 14px !important;
+  padding: 0 4px !important; line-height: 1 !important;
+}
+.trial-banner-cancel:hover:not(:disabled) {
+  color: var(--text-muted) !important; background: none !important;
+}
+.trial-banner-error {
+  flex-basis: 100%; color: var(--error); font-size: 10px;
+  margin-top: 2px;
+}
 
 /* ════════════════════════════════════════════════════════════════════
    BACKEND ERROR BANNER
@@ -4123,7 +4141,7 @@ select option { background: var(--card-2); color: var(--fg); }
 .project-row-date {
   font-size: 9px;
   color: var(--text-dim);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   white-space: nowrap;
 }
 .project-row-actions {
@@ -4218,7 +4236,7 @@ select option { background: var(--card-2); color: var(--fg); }
   align-items: center;
 }
 .operator-join-input {
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   font-size: 1.8rem;
   font-weight: 700;
   letter-spacing: 4px;
@@ -4396,7 +4414,7 @@ select option { background: var(--card-2); color: var(--fg); }
   color: var(--text-dim);
 }
 .saved-bridge-code {
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   font-size: 10px;
   font-weight: 600;
   color: var(--glow);
@@ -4435,7 +4453,7 @@ select option { background: var(--card-2); color: var(--fg); }
 }
 .bridge-status-code strong {
   color: var(--glow);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   letter-spacing: 1px;
 }
 
@@ -4541,7 +4559,7 @@ select option { background: var(--card-2); color: var(--fg); }
   background: var(--water-faint);
   border: 1px solid var(--water-mid);
   border-radius: var(--radius);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   font-size: 10px;
   font-weight: 600;
   color: var(--glow);
@@ -5165,7 +5183,7 @@ select option { background: var(--card-2); color: var(--fg); }
   background: var(--card);
   font-size: 10px;
   font-weight: 600;
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   letter-spacing: 0.02em;
   cursor: default;
   white-space: nowrap;
@@ -5313,7 +5331,7 @@ select option { background: var(--card-2); color: var(--fg); }
 }
 .telemetry-ping {
   font-size: 10px;
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   font-weight: 600;
 }
 .telemetry-ping.ping-ok { color: var(--success); }
@@ -5322,7 +5340,7 @@ select option { background: var(--card-2); color: var(--fg); }
 .telemetry-ip {
   font-size: 9px;
   color: var(--text-dim);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   margin-top: 3px;
 }
 .telemetry-footer {
@@ -5333,7 +5351,7 @@ select option { background: var(--card-2); color: var(--fg); }
 .telemetry-status-text {
   font-size: 10px;
   color: var(--text-muted);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
 }
 
 /* ── Persistent Status Bar (bottom of workspace) ── */
@@ -5380,7 +5398,7 @@ select option { background: var(--card-2); color: var(--fg); }
 }
 .sb-ping {
   font-size: 9px;
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   font-weight: 600;
 }
 .sb-ping.ping-ok { color: var(--success); }
@@ -5390,7 +5408,7 @@ select option { background: var(--card-2); color: var(--fg); }
 .sb-status-text {
   font-size: 9px;
   color: var(--text-dim);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   white-space: nowrap;
 }
 
@@ -5571,7 +5589,7 @@ select option { background: var(--card-2); color: var(--fg); }
 .scenes-menu-shortcut {
   font-size: 9px;
   color: var(--text-dim);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   flex-shrink: 0;
 }
 .scenes-menu-item.busy .scenes-menu-slot {
@@ -5612,7 +5630,7 @@ select option { background: var(--card-2); color: var(--fg); }
   font-size: 9px;
   font-weight: 700;
   color: var(--text-dim);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   width: 36px;
   flex-shrink: 0;
 }
@@ -5837,7 +5855,7 @@ select option { background: var(--card-2); color: var(--fg); }
   border-color: var(--water);
   background: var(--water-faint);
   color: var(--glow);
-  box-shadow: 0 0 6px rgba(37, 99, 235, 0.1);
+  box-shadow: 0 0 6px rgba(0, 170, 255, 0.1);
 }
 
 /* Fader strip container */
@@ -5897,7 +5915,7 @@ select option { background: var(--card-2); color: var(--fg); }
   bottom: 0;
   left: 0;
   right: 0;
-  background: linear-gradient(180deg, var(--glow) 0%, rgba(37, 99, 235, 0.35) 100%);
+  background: linear-gradient(180deg, var(--glow) 0%, rgba(0, 170, 255, 0.35) 100%);
   border-radius: 0 0 2px 2px;
   transition: height 0.05s ease-out;
   pointer-events: none;
@@ -5969,7 +5987,7 @@ select option { background: var(--card-2); color: var(--fg); }
   font-size: 8px;
   font-weight: 600;
   color: var(--text-dim);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   text-align: center;
   min-height: 10px;
   line-height: 1;
@@ -6013,7 +6031,7 @@ select option { background: var(--card-2); color: var(--fg); }
 .mixer-pan-label {
   font-size: 7px;
   color: var(--text-dim);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   width: 18px;
   text-align: center;
 }
@@ -6160,7 +6178,7 @@ select option { background: var(--card-2); color: var(--fg); }
 .mixer-knob-val {
   font-size: 8px;
   color: var(--text-dim);
-  font-family: var(--font-mono);
+  font-family: 'SF Mono', 'Fira Code', monospace;
   width: 36px;
   text-align: right;
   flex-shrink: 0;
@@ -6498,7 +6516,7 @@ select option { background: var(--card-2); color: var(--fg); }
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: var(--shadow), 0 0 60px rgba(37, 99, 235, 0.04);
+  box-shadow: var(--shadow), 0 0 60px rgba(0, 170, 255, 0.04);
   background-image: var(--metal);
 }
 

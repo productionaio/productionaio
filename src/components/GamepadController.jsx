@@ -7,10 +7,11 @@
  * ║                                                           ║
  * ║   D↑ Trans Style+        Y  FTB                          ║
  * ║  D←→ Cycle Preview      X  Scene Recall                  ║
- * ║   D↓ Trans Style-        A  Cycle PTZ Cam                ║
+ * ║   D↓ Trans Style-        B  Audio Focus                  ║
+ * ║                          A  Cycle PTZ Cam                ║
  * ║                                                           ║
- * ║  R-Stick  PTZ Pan/Tilt (inv Y)                           ║
- * ║  R3       PTZ Home                                       ║
+ * ║  L-Stick  Audio Fader    R-Stick  PTZ Pan/Tilt (inv Y)   ║
+ * ║  L3       Mute Toggle    R3       PTZ Home               ║
  * ║  Select   Prev M/E       Start    Next M/E               ║
  * ╚════════════════════════════════════════════════════════════╝
  */
@@ -31,6 +32,9 @@ function GamepadController({
     onPTZZoom,
     onPTZHome,
     onCyclePTZCamera,
+    // Audio
+    onMixerFader,
+    onMixerMute,
     // Scenes
     onRecallScene,
     // State (read-only)
@@ -42,6 +46,7 @@ function GamepadController({
     currentTransitionStyle = 'mix',
     cameras = [],
     selectedCamera,
+    mixerChannelCount = 0,
     enabled = true,
 }) {
     const rafRef = React.useRef(null);
@@ -53,6 +58,7 @@ function GamepadController({
     // Debounce refs for repeating actions (D-pad, stick-based selection)
     const dpadRepeatRef = React.useRef({});
     const stickRepeatRef = React.useRef({});
+    const audioChannelRef = React.useRef(0); // Currently focused mixer channel
 
     // Analog state tracking for PTZ (to know when to send stop)
     const ptzActiveRef = React.useRef(false);
@@ -256,6 +262,36 @@ function GamepadController({
             onPTZHome?.();
         }
 
+        // ═══ AUDIO ═══════════════════════════════════════════════
+
+        if (mixerChannelCount > 0) {
+            // Left stick X → Select audio channel (with repeat)
+            const lx = axes[AXIS.LX];
+            const now = Date.now();
+            if (Math.abs(lx) > 0.7) {
+                if (now - (stickRepeatRef.current.lx || 0) > STICK_SELECT_MS) {
+                    audioChannelRef.current = Math.max(0, Math.min(
+                        mixerChannelCount - 1,
+                        audioChannelRef.current + (lx > 0 ? 1 : -1)
+                    ));
+                    stickRepeatRef.current.lx = now;
+                }
+            }
+
+            // Left stick Y → Adjust fader (continuous, proportional)
+            const ly = axes[AXIS.LY];
+            if (Math.abs(ly) > STICK_DEADZONE) {
+                // Stick up (negative Y) = fader up, stick down = fader down
+                const delta = -ly * 0.03; // ~3% per frame at full deflection
+                onMixerFader?.(audioChannelRef.current, delta);
+            }
+
+            // L3 → Mute/unmute selected channel
+            if (justPressed(btns, prev, BTN.L3)) {
+                onMixerMute?.(audioChannelRef.current);
+            }
+        }
+
         // ═══ SCENES ══════════════════════════════════════════════
 
         // X → Quick scene recall (last stored, or cycle 1-8)
@@ -276,10 +312,10 @@ function GamepadController({
         enabled, onCut, onAuto, onSetPreview, onSetProgram,
         onSetTransitionStyle, onFTB, onSetME,
         onPTZMove, onPTZStop, onPTZZoom, onPTZHome, onCyclePTZCamera,
-        onRecallScene,
+        onMixerFader, onMixerMute, onRecallScene,
         currentPreview, currentME, maxME, atemInputCount,
         transitionStyles, currentTransitionStyle,
-        cameras, selectedCamera,
+        cameras, selectedCamera, mixerChannelCount,
     ]);
 
     // Start/stop poll loop

@@ -4,13 +4,13 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Geist:wght@300;400;500;600;700&display=swap');
 
 :root {
-    --desk:        #0a0c0f;
-    --card:        #0f1216;
-    --card-2:      #161a20;
-    --card-3:      #1d2128;
-    --line:        #232830;
-    --line-strong: #2e343d;
-    --fg:          #e6e8eb;
+    --desk:        #0b0d10;
+    --card:        #14171c;
+    --card-2:      #1a1e24;
+    --card-3:      #20252c;
+    --line:        #262b33;
+    --line-strong: #323843;
+    --fg:          #e8eaed;
     --fg-muted:    #8a929c;
     --fg-dim:      #5b626c;
     --program:     #c0392b;
@@ -111,13 +111,13 @@
 .v1-workspace {
     flex: 1;
     background:
-        radial-gradient(circle at 1px 1px, rgba(255,255,255,0.018) 1px, transparent 1px),
-        #0a0c0f;
-    background-size: 24px 24px;
+        radial-gradient(circle at 1px 1px, rgba(255,255,255,0.025) 1px, transparent 1px),
+        #07090c;
+    background-size: 22px 22px;
     padding: 16px;
     display: grid;
-    grid-template-columns: minmax(0, 1.45fr) minmax(420px, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-columns: 320px minmax(0, 1fr) 400px;
+    grid-template-rows: minmax(0, 1fr) minmax(240px, 1fr);
     gap: 14px;
     overflow: hidden;
     min-height: 0;
@@ -130,14 +130,9 @@
     border-radius: 6px;
     display: flex; flex-direction: column;
     overflow: hidden;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.02);
+    box-shadow: 0 2px 0 rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.02);
     min-height: 0;
 }
-/* Offline cards: dim the body so it's visually obvious the device isn't
- * reachable. The header (title + dot + subtitle) stays full-strength so the
- * "OFFLINE" status remains legible. */
-.v1-card.offline > *:not(.v1-card-head) { opacity: 0.45; }
-.v1-card.offline { border-color: rgba(181,61,61,0.35); }
 .v1-card-head {
     display: flex; align-items: center; justify-content: space-between;
     height: 32px; padding: 0 12px;
@@ -168,57 +163,8 @@
 .v1-label-dim { font-family: var(--mono-v1); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-dim); }
 .v1-mono { font-family: var(--mono-v1); }
 
-/* PTZ Card — left column, top row. Bottom row is the scenes rail. */
-.ptz-card { grid-column: 1; grid-row: 1; }
-
-/* Stage holds the optional preview alongside the controls column. With a
- * preview the layout is row (preview left, controls right). Without one the
- * placeholder fills the same slot so card height stays consistent and the
- * card never has dead horizontal space. The preset list lives below. */
-.ptz-stage {
-    display: flex;
-    flex-direction: row;
-    flex: 0 0 auto;
-    border-bottom: 1px solid var(--line);
-    min-height: 0;
-}
-.ptz-stage .ptz-preview {
-    flex: 1;
-    min-width: 0;
-    border-bottom: none;
-    border-right: 1px solid var(--line);
-    /* Enforce 16:9 so the live camera feed displays at the correct aspect
-     * ratio. The video uses object-fit: contain to letterbox rather than
-     * crop when the camera stream doesn't exactly match. */
-    aspect-ratio: 16 / 9;
-    align-self: flex-start;
-    min-height: 0;
-}
-.ptz-stage .ptz-preview-video { object-fit: contain; background: #000; }
-.ptz-stage .ptz-preview-placeholder { aspect-ratio: auto; }
-.ptz-preview-placeholder {
-    background: repeating-linear-gradient(45deg, #0a0d12 0 6px, #0d1118 6px 12px);
-}
-.ptz-preview-placeholder .ptz-preview-overlay {
-    flex-direction: column; gap: 4px;
-    background: transparent;
-}
-.ptz-preview-hint {
-    text-transform: none;
-    letter-spacing: 0.02em;
-    font-size: 9.5px;
-    color: var(--fg-dim);
-}
-.ptz-controls {
-    flex: 0 0 280px;
-    display: flex; flex-direction: column;
-    min-height: 0;
-}
-/* When no stream URL is set we still want the controls column to dominate —
- * shrink the placeholder so the card doesn't waste a 60/40 split on a tile
- * with nothing in it. */
-.ptz-stage:not(.has-preview) .ptz-preview { flex: 0 0 240px; }
-
+/* PTZ Card */
+.ptz-card { grid-column: 1; grid-row: 1 / 3; }
 .cam-pills { display: flex; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .cam-pill {
     flex: 1; height: 26px; padding: 0 6px;
@@ -230,36 +176,6 @@
 .cam-pill:hover { background: var(--card-3); color: var(--fg); }
 .cam-pill.active { background: var(--active-bg); border-color: #2a4276; color: #8aaaff; }
 .cam-pill .v1-tdot { width: 5px; height: 5px; }
-
-/* PTZ live preview (optional HLS / HTTP MP4 stream) */
-.ptz-preview {
-    position: relative;
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    background: #000;
-    border-bottom: 1px solid var(--line);
-    overflow: hidden;
-}
-.ptz-preview-video {
-    width: 100%;
-    height: 100%;
-    display: block;
-    object-fit: cover;
-    background: #000;
-}
-.ptz-preview-overlay {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(0, 0, 0, 0.55);
-    color: var(--fg-muted);
-    font-family: var(--mono-v1);
-    font-size: 11px;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-}
 
 .joystick-zone { padding: 12px 14px 8px; display: flex; flex-direction: column; align-items: center; border-bottom: 1px solid var(--line); }
 .joystick {
@@ -354,23 +270,52 @@
 .anim-mode-pick button:hover { color: var(--fg); background: var(--card-3); }
 .anim-mode-pick button.active { color: #8aaaff; background: var(--active-bg); border-color: #2a4276; }
 
-/* ATEM Card — right column, top row alongside the PTZ card. With the mixer
- * and video-card removed, ATEM gets a full-height column to itself so the
- * input bus rows have room to breathe. */
-.atem-card { grid-column: 2; grid-row: 1; }
+/* Mixer Card — spans center + right bottom (columns 2–3, row 2) so it fills
+ * the full bottom width now that ATEM only occupies the top-right cell. */
+.mixer-card { grid-column: 2 / 4; grid-row: 2; }
+.mixer-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid var(--line); background: #11141a; gap: 8px; flex: 0 0 auto; }
+.mixer-pages { display: flex; gap: 3px; flex-wrap: wrap; }
+.mixer-page-tab { height: 20px; padding: 0 7px; background: transparent; border: 1px solid transparent; border-radius: 3px; color: var(--fg-dim); cursor: pointer; font-family: var(--mono-v1); font-size: 9.5px; letter-spacing: 0.08em; font-weight: 600; }
+.mixer-page-tab:hover { color: var(--fg-muted); }
+.mixer-page-tab.active { background: var(--card-3); border-color: var(--line-strong); color: var(--fg); }
+.mixer-strips { flex: 1; display: flex; gap: 0; padding: 5px 6px 4px; overflow-x: auto; overflow-y: hidden; min-height: 0; }
+.strip { flex: 1 0 28px; min-width: 28px; display: flex; flex-direction: column; align-items: stretch; padding: 0 1.5px; border-right: 1px solid var(--line); min-height: 0; }
+.strip:last-of-type { border-right: none; }
+.strip-num { font-family: var(--mono-v1); font-size: 9px; letter-spacing: 0.06em; color: var(--fg-dim); text-align: center; margin-bottom: 2px; }
+.strip-fader-zone { flex: 1; display: flex; gap: 2px; min-height: 0; align-items: stretch; }
+/* Gradient lives on the meter container; .meter-fill is a dark mask anchored
+ * to the TOP whose height is the unlit portion. Reveals the gradient
+ * bottom→top as level rises, so 10% level shows green only — never red-tipped. */
+.meter { width: 4px; flex-shrink: 0; background: linear-gradient(to top, #2a8c40 0%, #2a8c40 60%, #d49a3a 60%, #d49a3a 80%, #c0392b 80%, #c0392b 100%); border-radius: 2px; position: relative; overflow: hidden; border: 1px solid var(--line); }
+.meter-fill { position: absolute; top: 0; left: 0; right: 0; background: #06080a; transition: height .12s linear; }
+.fader-track { flex: 1; position: relative; background: linear-gradient(to right, rgba(0,0,0,0.4), rgba(0,0,0,0.6)); border-radius: 3px; border: 1px solid var(--line); min-height: 0; touch-action: none; }
+.fader-track::before { content: ''; position: absolute; left: 50%; top: 8px; bottom: 8px; width: 1px; background: var(--line); transform: translateX(-50%); }
+.fader-cap { position: absolute; left: 1px; right: 1px; height: 14px; background: linear-gradient(to bottom, #2a3038, #1a1e24); border: 1px solid var(--line-strong); border-radius: 2px; box-shadow: 0 1px 0 rgba(255,255,255,0.04), 0 2px 4px rgba(0,0,0,0.4); cursor: ns-resize; z-index: 2; }
+.fader-cap::after { content: ''; position: absolute; left: 4px; right: 4px; top: 50%; height: 1px; background: #5a626c; transform: translateY(-50%); }
+.strip-foot { display: flex; flex-direction: column; align-items: center; padding: 3px 0 2px; }
+.mute-btn { width: 100%; height: 14px; background: var(--card-2); border: 1px solid var(--line); border-radius: 2px; color: var(--fg-dim); font-family: var(--mono-v1); font-size: 8px; font-weight: 500; letter-spacing: 0.08em; cursor: pointer; margin-bottom: 2px; padding: 0; }
+.mute-btn:hover { color: var(--fg); }
+.mute-btn.muted { background: var(--program-bg); border-color: #6b2520; color: #e8867d; }
+.strip-name { font-family: var(--mono-v1); font-size: 8.5px; color: var(--fg); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.strip-db { font-family: var(--mono-v1); font-size: 8px; color: var(--fg-dim); text-align: center; margin-top: 1px; }
+.strip.master { background: var(--card-2); border-left: 1px solid var(--line-strong); border-right: none; margin-left: 4px; padding: 0 5px; }
+
+/* ATEM Card — top-right cell only (column 3, row 1). Mixer now occupies the
+ * full bottom row so ATEM no longer needs to span both rows. */
+.atem-card { grid-column: 3; grid-row: 1; }
 .atem-fade-row { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .atem-fade-row .fade-readout { font-family: var(--mono-v1); font-size: 10px; color: var(--fg-muted); min-width: 78px; text-align: right; letter-spacing: 0.04em; }
 .atem-fade-row input[type="range"] { flex: 1; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: var(--card-3); outline: none; }
 .atem-fade-row input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--fg); border: 2px solid var(--card); cursor: pointer; }
-.atem-body { padding: 14px 18px; display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; overflow: hidden; }
-.atem-section { display: flex; flex-direction: column; gap: 8px; }
-.atem-section-label { font-family: var(--mono-v1); font-size: 10.5px; letter-spacing: 0.14em; color: var(--fg-muted); margin-bottom: 2px; }
-.input-row { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
-.input-btn { height: 56px; background: var(--card-2); border: 1px solid var(--line); border-radius: 3px; font-family: var(--mono-v1); font-size: 13px; font-weight: 500; color: var(--fg-muted); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px 2px; }
+.atem-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow: hidden; }
+.atem-section { display: flex; flex-direction: column; gap: 6px; }
+.atem-section-label { font-family: var(--mono-v1); font-size: 9.5px; letter-spacing: 0.12em; color: var(--fg-muted); margin-bottom: 2px; }
+.input-row { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; }
+.input-btn { height: 44px; background: var(--card-2); border: 1px solid var(--line); border-radius: 3px; font-family: var(--mono-v1); font-size: 12px; font-weight: 500; color: var(--fg-muted); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px 2px; }
 .input-btn:hover { background: var(--card-3); color: var(--fg); }
 .input-btn.pgm { background: var(--program-bg); border-color: #8b2e26; color: #f3a299; box-shadow: inset 0 0 8px rgba(192,57,43,0.25); }
 .input-btn.pvw { background: var(--preview-bg); border-color: #2a6f37; color: #8de69e; box-shadow: inset 0 0 8px rgba(46,139,61,0.25); }
-.input-btn-num { font-size: 14px; font-weight: 600; line-height: 1; }
+.input-btn-num { font-size: 12px; font-weight: 600; line-height: 1; }
 .input-btn-label { font-size: 8px; letter-spacing: 0.04em; opacity: 0.85; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .transition-row { display: flex; align-items: center; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); flex-wrap: nowrap; }
 .atem-action-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
@@ -385,68 +330,84 @@
 .atem-trans-pick button { height: 24px; padding: 0 8px; background: transparent; border: none; border-radius: 2px; color: var(--fg-dim); font-family: var(--mono-v1); font-size: 9.5px; letter-spacing: 0.08em; cursor: pointer; }
 .atem-trans-pick button.active { background: var(--card-3); color: var(--fg); }
 
-/* Scenes Rail — full-width row across the bottom of the workspace, sits
- * inside the grid as a first-class member alongside the cards. Replaces the
- * old toolbar popover so scenes are always visible. */
-.scenes-rail {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 10px 14px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.02);
+/* Video Card */
+.video-card { grid-column: 2; grid-row: 1; }
+.video-tabs { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--line); gap: 12px; flex: 0 0 auto; }
+.video-tab-group { display: flex; gap: 4px; }
+.video-tab { height: 24px; padding: 0 12px; background: transparent; border: 1px solid transparent; border-radius: 3px; font-family: var(--mono-v1); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-muted); cursor: pointer; display: flex; align-items: center; gap: 6px; }
+.video-tab:hover { color: var(--fg); background: var(--card-2); }
+.video-tab.active { background: var(--card-2); border-color: var(--line); color: var(--fg); }
+.video-tab .v1-tdot { width: 5px; height: 5px; }
+.video-mode { display: flex; background: var(--card-2); border: 1px solid var(--line); border-radius: 3px; padding: 2px; }
+.video-mode button { height: 18px; padding: 0 8px; background: transparent; border: none; border-radius: 2px; font-family: var(--mono-v1); font-size: 9.5px; letter-spacing: 0.1em; color: var(--fg-dim); cursor: pointer; }
+.video-mode button:hover { color: var(--fg); }
+.video-mode button.active { background: var(--card-3); color: var(--fg); }
+.video-stage { flex: 1; min-height: 0; background: #06070a; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+.video-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 4px; padding: 4px; background: #04050a; }
+.video-tile { position: relative; background: #0d1118; border: 1px solid transparent; border-radius: 2px; overflow: hidden; cursor: pointer; }
+.video-tile.pgm { border-color: var(--program); box-shadow: inset 0 0 0 1px var(--program); }
+.video-tile.pvw { border-color: var(--preview); box-shadow: inset 0 0 0 1px var(--preview); }
+.video-tile-meta { position: absolute; left: 6px; bottom: 6px; display: flex; align-items: center; gap: 6px; font-family: var(--mono-v1); font-size: 10px; color: var(--fg-muted); background: rgba(0,0,0,0.55); padding: 3px 6px; border-radius: 2px; }
+.video-tile-tally { position: absolute; top: 6px; right: 6px; font-family: var(--mono-v1); font-size: 9px; letter-spacing: 0.12em; padding: 2px 6px; border-radius: 2px; background: rgba(0,0,0,0.55); color: var(--fg-dim); }
+.video-tile.pgm .video-tile-tally { background: var(--program); color: #fff; }
+.video-tile.pvw .video-tile-tally { background: var(--preview); color: #fff; }
+.video-tile-lost { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: repeating-linear-gradient(45deg, #0a0d12 0 4px, #11141a 4px 8px); font-family: var(--mono-v1); font-size: 11px; letter-spacing: 0.16em; color: var(--lost); }
+
+/* Embedded VideoPlayer inside V1 video tiles — strip its own chrome and fill the tile */
+.video-tile .video-player,
+.video-strip-tile .video-player,
+.video-single-stage .video-player {
+    position: absolute; inset: 0;
+    background: transparent; border: 0; border-radius: 0;
+    width: 100%; height: 100%;
 }
-.scenes-rail-head {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 10px;
+.video-tile .video-container,
+.video-strip-tile .video-container,
+.video-single-stage .video-container {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    background: transparent;
 }
-.scenes-rail-grid {
-    display: grid;
-    grid-template-columns: repeat(8, 1fr);
-    gap: 8px;
+.video-tile .video-element,
+.video-strip-tile .video-element,
+.video-single-stage .video-element {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: contain;
+    background: #000;
 }
-.scene-slot {
-    height: 56px;
-    background: var(--card-2);
-    border: 1px dashed var(--line);
-    border-radius: 4px;
-    color: var(--fg-dim);
-    font-family: var(--mono-v1);
-    cursor: default;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 3px; padding: 4px;
-    overflow: hidden;
-    transition: background 0.12s, color 0.12s, border-color 0.12s;
+.video-tile .video-label,
+.video-tile .video-status,
+.video-strip-tile .video-label,
+.video-strip-tile .video-status,
+.video-single-stage .video-label,
+.video-single-stage .video-status { display: none; }
+.video-tile .video-placeholder,
+.video-strip-tile .video-placeholder,
+.video-single-stage .video-placeholder {
+    position: absolute; inset: 0;
+    background: transparent;
 }
-.scene-slot:hover:not(.loading) { background: var(--card-3); }
-.scene-slot.stored {
-    border-style: solid;
-    border-color: var(--line-strong);
-    background: var(--card-3);
-    color: var(--fg);
-    cursor: pointer;
-}
-.scene-slot.stored:hover { border-color: var(--active); color: #8aaaff; background: var(--active-bg); }
-.scene-slot.loading { opacity: 0.55; cursor: wait; }
-.scene-slot-n { font-size: 14px; font-weight: 600; line-height: 1; }
-.scene-slot-name {
-    font-size: 9.5px; letter-spacing: 0.04em;
-    color: var(--fg-muted);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    max-width: 100%;
-}
-.scene-slot.stored .scene-slot-name { color: var(--fg-muted); }
-.scene-slot:not(.stored) .scene-slot-name { color: var(--fg-dim); font-style: italic; }
-.scene-slot-rename {
-    width: 100%;
-    background: var(--card); border: 1px solid var(--active);
-    border-radius: 2px; color: var(--fg); font-family: var(--mono-v1);
-    font-size: 10px; padding: 2px 4px; text-align: center; outline: none;
-}
+.video-single { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.video-single-stage { flex: 1; min-height: 0; background: #060810; position: relative; overflow: hidden; }
+.video-single-strip { display: flex; gap: 4px; padding: 6px; background: #0a0c10; border-top: 1px solid var(--line); overflow-x: auto; }
+.video-strip-tile { flex: 0 0 96px; aspect-ratio: 16/9; background: #0d1118; border: 1px solid transparent; border-radius: 2px; cursor: pointer; position: relative; overflow: hidden; }
+.video-strip-tile.active { border-color: var(--active); box-shadow: 0 0 0 1px var(--active); }
+.video-strip-tile.pgm { border-color: var(--program); }
+.video-strip-tile.pvw { border-color: var(--preview); }
+.video-strip-label { position: absolute; left: 4px; bottom: 3px; font-family: var(--mono-v1); font-size: 9px; color: var(--fg-muted); background: rgba(0,0,0,0.55); padding: 1px 4px; border-radius: 2px; }
+
+/* Feed scenes (pure CSS placeholders) */
+.feed-scene { position: absolute; inset: 0; overflow: hidden; }
+.feed-info { position: absolute; top: 6px; left: 6px; font-family: var(--mono-v1); font-size: 9px; letter-spacing: 0.08em; color: rgba(255,255,255,0.55); }
+.feed-tc { position: absolute; bottom: 6px; right: 6px; font-family: var(--mono-v1); font-size: 10px; color: rgba(255,255,255,0.7); }
+.scene-wide { background: linear-gradient(to bottom, #1a1f2a 0%, #1a1f2a 55%, #2b1f15 55%, #2b1f15 100%); }
+.scene-wide::before { content: ''; position: absolute; left: 20%; right: 20%; bottom: 38%; height: 32%; background: linear-gradient(180deg, #4a3520 0%, #2a1d10 100%); clip-path: polygon(15% 0, 85% 0, 100% 100%, 0% 100%); }
+.scene-pulpit { background: radial-gradient(ellipse at 50% 65%, #5a4530 0%, #2a1d12 40%, #100a06 80%); }
+.scene-choir { background: linear-gradient(180deg, #221a14 0%, #2e2418 50%, #3a2c1a 100%); }
+.scene-prop { background: linear-gradient(180deg, #0a1d3a 0%, #061227 100%); display: flex; align-items: center; justify-content: center; }
+.scene-media { background: linear-gradient(135deg, #2a1838 0%, #1a0d2e 50%, #0a0518 100%); }
+.scene-black { background: #000; }
 
 /* Status bar */
 .v1-statusbar { display: flex; align-items: center; justify-content: space-between; height: 26px; padding: 0 14px; background: #08090c; border-top: 1px solid var(--line); font-family: var(--mono-v1); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-dim); flex: 0 0 26px; }
@@ -566,6 +527,41 @@
 }
 .preset-anim-rec:hover { background: var(--card-3); color: var(--program); border-color: rgba(192,57,43,0.4); }
 .preset-anim-rec.active { color: var(--program); background: var(--program-bg); border-color: #6b2520; }
+
+/* Device picker overlay (inside .video-stage which is position:relative) */
+.device-picker-overlay {
+    position: absolute; inset: 0;
+    background: rgba(7,9,12,0.85);
+    display: flex; align-items: center; justify-content: center; z-index: 10;
+}
+.device-picker {
+    background: var(--card); border: 1px solid var(--line-strong);
+    border-radius: 6px; padding: 12px; min-width: 240px; max-width: 320px;
+    display: flex; flex-direction: column; gap: 8px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.6);
+}
+.device-picker-head {
+    font-family: var(--mono-v1); font-size: 10px; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--fg-muted);
+    padding-bottom: 6px; border-bottom: 1px solid var(--line);
+}
+.device-picker-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; }
+.device-picker-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 8px; background: var(--card-2); border: 1px solid var(--line);
+    border-radius: 3px; font-family: var(--mono-v1); font-size: 10.5px; color: var(--fg);
+    cursor: pointer; gap: 8px;
+}
+.device-picker-item:hover:not(.added) { background: var(--card-3); border-color: var(--line-strong); }
+.device-picker-item.added { opacity: 0.5; cursor: default; }
+.device-picker-badge { font-size: 9.5px; color: var(--active); white-space: nowrap; flex-shrink: 0; }
+.device-picker-footer { display: flex; justify-content: flex-end; gap: 6px; padding-top: 4px; border-top: 1px solid var(--line); }
+.device-picker-footer button {
+    height: 24px; padding: 0 10px; background: var(--card-2); border: 1px solid var(--line);
+    border-radius: 3px; color: var(--fg-muted); font-family: var(--mono-v1); font-size: 10px;
+    cursor: pointer; letter-spacing: 0.06em;
+}
+.device-picker-footer button:hover { background: var(--card-3); color: var(--fg); }
 
 /* Workspace banner — rendered above the grid inside .v1-workspace-wrap.
  * Flush with the workspace padding (16px) so it aligns with the card edges. */

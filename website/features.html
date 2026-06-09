@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Features — Production AIO</title>
+  <meta name="description" content="One console for cameras, switching, audio, scenes, and integrations. PTZ control, ATEM, OBS, NDI, ProPresenter, Companion — all in one app.">
+  <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="/assets/img/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="alternate icon" href="/assets/img/favicon-16.png" sizes="16x16" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/img/favicon-180.png">
+  <meta name="theme-color" content="#0a0c10">
+  <meta property="og:title" content="Features — Production AIO">
+  <meta property="og:description" content="One console for cameras, switching, audio, scenes, and integrations.">
+  <meta property="og:image" content="/assets/img/og-image.png">
+  <meta property="og:type" content="website">
+  <link rel="stylesheet" href="/styles.css">
+  <script>
+    window.BELTMAR_USER_ID = 'cmovsexlz0008l404ezzinig6';
+    window.BELTMAR_API_URL = 'https://beltmar.com/api/tracking/event';
+  </script>
+  <script src="https://beltmar.com/beltmar-tracker.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" crossorigin="anonymous"></script>
+
+  <script type="text/babel" src="/shared.jsx"></script>
+
+  <script type="text/babel">
+
+    // ── PILLARS ──────────────────────────────────────────────────────────
+    const Pillars = () => {
+      const pillars = [
+        {
+          n: '01',
+          tag: 'PTZ CONTROL',
+          title: 'Drive every camera from one console.',
+          desc: 'Full VISCA-over-IP support for any compatible PTZ camera. Recall presets instantly, adjust pan/tilt/zoom speed in real-time, and store every camera position next to the rest of your setup.',
+          bullets: [
+            'VISCA over IP — works with PTZOptics, Sony, Lumens, BirdDog',
+            'Up to 16 cameras per console, no licensing per camera',
+            'Per-camera speed curves and zoom limits',
+            'Hot-swap cameras mid-service without re-pairing'
+          ]
+        },
+        {
+          n: '02',
+          tag: 'PTZ ANIMATIONS',
+          title: 'Cinematic camera moves, on a timer.',
+          desc: 'Record smooth, repeatable pan-tilt-zoom animations and play them back on any camera with one click. Set a slow push-in for worship, a wide reveal for announcements — save it once, use it every week.',
+          bullets: [
+            'Record live, save as a named animation',
+            'Loop, ping-pong, or one-shot playback modes',
+            'Per-camera animation library — hand-tuned per shot',
+            'Sleep blocker keeps animations smooth on battery-saving Macs'
+          ]
+        },
+        {
+          n: '03',
+          tag: 'SWITCHER CONTROL',
+          title: 'Cut, mix, and route from the same screen.',
+          desc: 'Full Blackmagic ATEM integration. Program cuts and previews, transition rates, audio follow, fade-to-black — all from the console with no extra control surface required.',
+          bullets: [
+            'ATEM Mini, Mini Pro, Mini Extreme, Constellation 8K',
+            'Macro recall and triggering',
+            'Audio follow video — automatic gain on PGM source',
+            'OBS Studio control alongside or instead of ATEM'
+          ]
+        },
+        {
+          n: '04',
+          tag: 'SCENE MANAGEMENT',
+          title: 'Save your whole booth in one button.',
+          desc: 'Scenes store camera positions, switcher routing, audio levels, and device state together. Recall "Worship Set" or "Speaker" in one tap and everything moves at once.',
+          bullets: [
+            'Snapshot every connected device into one scene',
+            'Per-service scene libraries (Sunday, Wednesday, special events)',
+            'Cross-fade scene transitions for live switches',
+            'Versioned — roll back to last week\'s scene if you change something'
+          ]
+        },
+        {
+          n: '05',
+          tag: 'INTEGRATIONS',
+          title: 'Talks to the gear you already own.',
+          desc: 'No proprietary protocols. If your hardware speaks a standard, Production AIO is probably already on the list — and we\'re shipping new integrations every release.',
+          bullets: [
+            'Blackmagic ATEM · OBS Studio · NDI sources',
+            'PTZOptics · VISCA-over-IP cameras',
+            'ProPresenter (slide cues + status)',
+            'Stream Deck · Companion · OSC · Behringer X32 / M32'
+          ]
+        },
+        {
+          n: '06',
+          tag: 'REMOTE-OPERATOR READY',
+          title: 'Hand the booth to a pro instantly.',
+          desc: 'The same app your volunteer uses is the one our remote operators connect to. No second software, no reconfiguration — share access and they\'re live.',
+          bullets: [
+            'Built-in low-latency relay — operator sees every input',
+            'Per-session permissions: read-only, full control, or audio-only',
+            'Same scenes, same gear, same operator each week',
+            'Falls back to local operation if internet drops'
+          ]
+        }
+      ];
+      return (
+        <section className="section">
+          <div className="container">
+            {pillars.map((p, i) => (
+              <div key={i} style={{
+                display: 'grid',
+                gridTemplateColumns: i % 2 === 0 ? '1fr 1fr' : '1fr 1fr',
+                gap: 56, alignItems: 'flex-start',
+                paddingTop: i === 0 ? 0 : 56,
+                paddingBottom: i === pillars.length - 1 ? 0 : 56,
+                borderTop: i === 0 ? 'none' : '1px solid var(--line)'
+              }}>
+                <div style={{order: i % 2 === 0 ? 1 : 2}}>
+                  <div style={{display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20}}>
+                    <span className="mono" style={{
+                      fontSize: 20, fontWeight: 500,
+                      color: 'var(--fg-dim)', letterSpacing: '-0.02em'
+                    }}>{p.n}</span>
+                    <span style={{flex: 1, height: 1, background: 'var(--line)'}}/>
+                    <span className="label">{p.tag}</span>
+                  </div>
+                  <h2 style={{
+                    fontSize: 32, fontWeight: 500, letterSpacing: '-0.025em',
+                    margin: '0 0 16px', lineHeight: 1.1, textWrap: 'balance'
+                  }}>{p.title}</h2>
+                  <p style={{
+                    color: 'var(--fg-muted)', fontSize: 16, lineHeight: 1.7,
+                    margin: 0, textWrap: 'pretty'
+                  }}>{p.desc}</p>
+                </div>
+
+                <div style={{order: i % 2 === 0 ? 2 : 1}}>
+                  <div style={{
+                    border: '1px solid var(--line)', borderRadius: 6,
+                    background: 'var(--bg-1)', overflow: 'hidden'
+                  }}>
+                    <div style={{
+                      padding: '10px 14px', borderBottom: '1px solid var(--line)',
+                      background: 'var(--bg-2)'
+                    }}>
+                      <span className="label">FIG. {String(i + 1).padStart(2, '0')} — {p.tag}</span>
+                    </div>
+                    <div style={{padding: 24}}>
+                      {p.bullets.map((b, j, arr) => (
+                        <div key={j} style={{
+                          display: 'flex', alignItems: 'flex-start', gap: 12,
+                          paddingBottom: j < arr.length - 1 ? 14 : 0,
+                          marginBottom: j < arr.length - 1 ? 14 : 0,
+                          borderBottom: j < arr.length - 1 ? '1px solid var(--line)' : 'none'
+                        }}>
+                          <span style={{
+                            width: 6, height: 6, borderRadius: '50%',
+                            background: 'var(--preview)', marginTop: 7, flexShrink: 0
+                          }}/>
+                          <span style={{
+                            fontSize: 13.5, color: 'var(--fg)', lineHeight: 1.55
+                          }}>{b}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      );
+    };
+
+    // ── INTEGRATIONS GRID ────────────────────────────────────────────────
+    const IntegrationsGrid = () => {
+      const integrations = [
+        {name: 'Blackmagic ATEM', cat: 'Switcher', status: 'Stable'},
+        {name: 'OBS Studio', cat: 'Switcher', status: 'Stable'},
+        {name: 'PTZOptics', cat: 'Camera', status: 'Stable'},
+        {name: 'VISCA over IP', cat: 'Camera', status: 'Stable'},
+        {name: 'NDI', cat: 'Source', status: 'Stable'},
+        {name: 'ProPresenter', cat: 'Graphics', status: 'Stable'},
+        {name: 'Companion', cat: 'Control', status: 'Stable'},
+        {name: 'Stream Deck', cat: 'Control', status: 'Stable'},
+        {name: 'OSC', cat: 'Control', status: 'Stable'},
+        {name: 'Behringer X32 / M32', cat: 'Audio', status: 'Stable'},
+        {name: 'Allen & Heath SQ', cat: 'Audio', status: 'Beta'},
+        {name: 'vMix', cat: 'Switcher', status: 'Roadmap'}
+      ];
+      const statusColor = {
+        'Stable': 'var(--preview)',
+        'Beta': 'var(--warn)',
+        'Roadmap': 'var(--fg-dim)'
+      };
+      return (
+        <section className="section section-divider">
+          <div className="container">
+            <div className="section-head">
+              <div className="section-eyebrow"><span className="label">07 — INTEGRATIONS</span></div>
+              <h2>Twelve and counting.</h2>
+              <p className="section-sub">
+                We add integrations as users ask for them. If your gear isn't listed and speaks a standard protocol, email us — most things are a one-week ticket.
+              </p>
+            </div>
+
+            <div style={{
+              display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1,
+              border: '1px solid var(--line)', borderRadius: 8,
+              overflow: 'hidden', background: 'var(--line)'
+            }}>
+              {integrations.map((it, i) => (
+                <div key={i} style={{
+                  background: 'var(--bg-1)', padding: '20px 24px',
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between'
+                }}>
+                  <div>
+                    <div style={{fontSize: 14, fontWeight: 500, color: 'var(--fg)', marginBottom: 4}}>{it.name}</div>
+                    <div className="label-dim" style={{fontSize: 10}}>{it.cat}</div>
+                  </div>
+                  <span style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 6,
+                    fontFamily: 'var(--mono)', fontSize: 10, fontWeight: 500,
+                    letterSpacing: '0.1em', textTransform: 'uppercase',
+                    color: statusColor[it.status]
+                  }}>
+                    <span style={{
+                      width: 6, height: 6, borderRadius: '50%',
+                      background: statusColor[it.status]
+                    }}/>
+                    {it.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      );
+    };
+
+    // ── PLATFORMS ────────────────────────────────────────────────────────
+    const Platforms = () => (
+      <section className="section section-divider">
+        <div className="container">
+          <div className="section-head">
+            <div className="section-eyebrow"><span className="label">08 — PLATFORMS</span></div>
+            <h2>Runs where you run.</h2>
+          </div>
+          <div style={{
+            display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16
+          }}>
+            {[
+              {os: 'macOS', detail: 'Apple Silicon (arm64)', status: 'available'},
+              {os: 'Windows', detail: '10 / 11 (x64)', status: 'available'},
+              {os: 'Linux', detail: 'x86_64 — coming soon', status: 'soon'}
+            ].map((p, i) => (
+              <div key={i} style={{
+                border: '1px solid var(--line)', borderRadius: 6,
+                background: 'var(--bg-1)', padding: 28,
+                opacity: p.status === 'soon' ? 0.65 : 1
+              }}>
+                <div style={{
+                  fontSize: 22, fontWeight: 500, letterSpacing: '-0.02em',
+                  marginBottom: 6
+                }}>{p.os}</div>
+                <div className="mono" style={{
+                  color: 'var(--fg-muted)', fontSize: 12, marginBottom: 0
+                }}>{p.detail}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+    );
+
+    // ── FINAL CTA ────────────────────────────────────────────────────────
+    const FinalCTA = () => (
+      <section className="section section-divider">
+        <div className="container">
+          <div style={{
+            border: '1px solid var(--line)', borderRadius: 8,
+            background: 'var(--bg-1)', padding: '56px 48px',
+            textAlign: 'center'
+          }}>
+            <span className="label-dim" style={{display: 'block', marginBottom: 14}}>SEE IT YOURSELF</span>
+            <h2 style={{
+              margin: '0 0 12px', fontSize: 36, fontWeight: 500,
+              letterSpacing: '-0.025em', lineHeight: 1.1
+            }}>
+              Download free. Run a service.
+            </h2>
+            <p style={{
+              margin: '0 auto 28px', color: 'var(--fg-muted)', fontSize: 15,
+              lineHeight: 1.6, maxWidth: '52ch'
+            }}>
+              Try Production AIO for 30 days on your own hardware. No card required.
+            </p>
+            <div style={{display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap'}}>
+              <a href="/download.html" className="btn btn-primary btn-lg">Download free for 30 days</a>
+              <a href="/pricing.html" className="btn btn-lg">See pricing</a>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+
+    const App = () => (
+      <>
+        <Nav current="features"/>
+        <PageHero
+          eyebrow="FEATURES"
+          title="Everything in one console."
+          sub="Cameras, switching, audio, graphics, and remote operator support — all in a single app, on macOS or Windows. Replace five vendor tools with one."
+        />
+        <Pillars/>
+        <IntegrationsGrid/>
+        <Platforms/>
+        <FinalCTA/>
+        <Footer/>
+      </>
+    );
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>

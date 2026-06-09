@@ -5,15 +5,15 @@
 # Run this ONCE on the VPS to set up the update mirror service.
 #
 # Usage (from your dev machine):
-#   ssh root@updates.productionaio.com 'bash -s' < relay/setup-update-mirror.sh
+#   ssh root@178.156.243.186 'bash -s' < relay/setup-update-mirror.sh
 #
 # Or copy to VPS and run:
-#   scp relay/setup-update-mirror.sh root@updates.productionaio.com:/tmp/
-#   ssh root@updates.productionaio.com 'bash /tmp/setup-update-mirror.sh'
+#   scp relay/setup-update-mirror.sh root@178.156.243.186:/tmp/
+#   ssh root@178.156.243.186 'bash /tmp/setup-update-mirror.sh'
 #
 # Prerequisites:
 #   - Nginx already installed (from relay setup)
-#   - DNS: updates.productionaio.com points at the VPS public IP (private ops repo)
+#   - DNS: updates.productionaio.com → 178.156.243.186
 #   - GitHub personal access token with `repo` scope
 # ──────────────────────────────────────────────────────────────────────
 set -e
@@ -61,7 +61,7 @@ echo "  [3/6] Installing mirror script..."
 # via deploy. Otherwise, create a placeholder.
 if [[ ! -f /opt/productionaio-updates/update-mirror.js ]]; then
     echo "  NOTE: update-mirror.js not found. Deploy it with:"
-    echo "    scp relay/update-mirror.js root@updates.productionaio.com:/opt/productionaio-updates/"
+    echo "    scp relay/update-mirror.js root@178.156.243.186:/opt/productionaio-updates/"
 fi
 
 # 5. Install Node.js if not present
@@ -151,15 +151,15 @@ echo "  ✅ Update mirror setup complete!"
 echo ""
 echo "  Next steps:"
 echo "    1. Deploy the mirror script:"
-echo "       scp relay/update-mirror.js root@updates.productionaio.com:/opt/productionaio-updates/"
+echo "       scp relay/update-mirror.js root@178.156.243.186:/opt/productionaio-updates/"
 echo ""
-echo "    2. Point DNS: updates.productionaio.com → VPS public IP (private ops repo)"
+echo "    2. Point DNS: updates.productionaio.com → 178.156.243.186"
 echo ""
 echo "    3. Get SSL certificate:"
-echo "       ssh root@updates.productionaio.com 'certbot --nginx -d updates.productionaio.com'"
+echo "       ssh root@178.156.243.186 'certbot --nginx -d updates.productionaio.com'"
 echo ""
 echo "    4. Run initial sync:"
-echo "       ssh root@updates.productionaio.com 'systemctl start paio-update-mirror.service'"
+echo "       ssh root@178.156.243.186 'systemctl start paio-update-mirror.service'"
 echo ""
 echo "    5. Verify:"
 echo "       curl https://updates.productionaio.com/latest.yml"

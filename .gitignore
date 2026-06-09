@@ -37,6 +37,3 @@ Thumbs.db
 
 # Temporary files
 .tmp.driveupload/
-
-# Build-time injected secrets (loaded by src/constants.js)
-src/secrets.js

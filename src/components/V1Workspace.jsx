@@ -1,10 +1,5 @@
-// Production AIO — Workspace
-// Two-card control surface (PTZ + ATEM) over a full-width Scenes rail.
-// PTZ card embeds the optional HLS / HTTP MP4 stream preview alongside the
-// joystick when a camera has stream_url set; otherwise the controls take
-// the full card width.
-
-const { ipcRenderer } = require('electron');
+// Production AIO — v1.0 Workspace
+// 4-card control surface: PTZ, Video, ATEM, Mixer
 
 // ────────────────────────────────────────────────────────────────────────────
 // V1Joystick — visual joystick that emits the same move commands as PTZJoystick.
@@ -45,9 +40,9 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
             panDir = x > 0 ? 'right' : 'left';
             panSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(x) * 24 * speedScale)));
         }
-        if (Math.abs(y) > threshold) {
-            // VISCA convention: joystick up sends 'down' so the camera physically tilts up.
-            tiltDir = y > 0 ? 'up' : 'down';
+        if (Math.abs(-y) > threshold) {
+            // Screen y grows downward; flip so up = +
+            tiltDir = -y > 0 ? 'up' : 'down';
             tiltSpeed = Math.max(1, Math.min(24, Math.floor(Math.abs(y) * 24 * speedScale)));
         }
 
@@ -141,149 +136,6 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// PtzStreamPreview — HTML5 video element for HLS / HTTP MP4 / RTSP URLs.
-// HTTP(S) URLs are passed through; RTSP / RTMP get resolved through the
-// Registers an RTSP stream with the bundled go2rtc subprocess and plays it
-// back via WebRTC — the only reliable path in Electron/Chromium (HLS m3u8
-// via <video src> is not supported in Chromium without a JS decoder library).
-// Renders nothing when streamUrl is empty.
-// ────────────────────────────────────────────────────────────────────────────
-function PtzStreamPreview({ streamUrl, cameraId, rtspUser, rtspPassword }) {
-    const videoRef = React.useRef(null);
-    const pcRef = React.useRef(null);
-    const retryRef = React.useRef(null);
-    const mountedRef = React.useRef(true);
-    const [status, setStatus] = React.useState('idle'); // idle | registering | connecting | connected | error
-    const [errMsg, setErrMsg] = React.useState('');
-
-    const doCleanup = () => {
-        if (retryRef.current) { clearTimeout(retryRef.current); retryRef.current = null; }
-        if (pcRef.current) { try { pcRef.current.close(); } catch (_) {} pcRef.current = null; }
-        const v = videoRef.current;
-        if (v && v.srcObject) { v.srcObject.getTracks().forEach(t => t.stop()); v.srcObject = null; }
-    };
-
-    const connect = React.useCallback(async () => {
-        if (!streamUrl || !cameraId || !mountedRef.current) return;
-        doCleanup();
-        setStatus('registering');
-        setErrMsg('');
-
-        // Step 1 — register RTSP stream in go2rtc via the Python backend.
-        // The IPC handler injects credentials into the URL and calls go2rtc's
-        // PUT /api/streams endpoint. We only need confirmation it worked.
-        let registered = false;
-        try {
-            const lower = streamUrl.toLowerCase();
-            if (lower.startsWith('rtsp://') || lower.startsWith('rtmp://')) {
-                const res = await ipcRenderer.invoke('get-ptz-hls-url', {
-                    stream_name: cameraId,
-                    rtsp_url: streamUrl,
-                    rtsp_user: rtspUser || '',
-                    rtsp_password: rtspPassword || '',
-                });
-                registered = !!(res && res.hls_url);
-            } else {
-                // HTTP(S) direct — go2rtc not needed; treat as already registered
-                // so we fall through to the WebRTC path using the URL as-is.
-                registered = true;
-            }
-        } catch (_) {}
-
-        if (!registered) {
-            if (!mountedRef.current) return;
-            setStatus('error');
-            setErrMsg('go2rtc unavailable');
-            retryRef.current = setTimeout(() => { if (mountedRef.current) connect(); }, 6000);
-            return;
-        }
-
-        // Step 2 — WebRTC signaling with go2rtc's /api/webrtc endpoint.
-        // Chromium supports WebRTC natively; HLS m3u8 via <video src> does not
-        // work in Chromium without an external JS decoder library.
-        if (!mountedRef.current) return;
-        setStatus('connecting');
-        try {
-            const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-            pcRef.current = pc;
-            pc.addTransceiver('video', { direction: 'recvonly' });
-            pc.addTransceiver('audio', { direction: 'recvonly' });
-
-            pc.ontrack = (e) => {
-                if (!mountedRef.current) return;
-                const v = videoRef.current;
-                if (v && e.streams[0]) { v.srcObject = e.streams[0]; setStatus('connected'); }
-            };
-
-            pc.oniceconnectionstatechange = () => {
-                if (!mountedRef.current) return;
-                const s = pc.iceConnectionState;
-                if (s === 'failed' || s === 'disconnected') {
-                    setStatus('error');
-                    setErrMsg('Connection lost');
-                    retryRef.current = setTimeout(() => { if (mountedRef.current) connect(); }, 4000);
-                }
-            };
-
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-
-            // Wait for ICE gathering (go2rtc /api/webrtc is a one-shot exchange, no trickle)
-            await new Promise(resolve => {
-                if (pc.iceGatheringState === 'complete') { resolve(); return; }
-                const t = setTimeout(resolve, 5000);
-                pc.onicegatheringstatechange = () => {
-                    if (pc.iceGatheringState === 'complete') { clearTimeout(t); resolve(); }
-                };
-            });
-
-            const resp = await fetch(
-                `http://localhost:1984/api/webrtc?src=${encodeURIComponent(cameraId)}`,
-                { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp }
-            );
-            if (!resp.ok) throw new Error(`go2rtc ${resp.status}`);
-            const answerSdp = await resp.text();
-            await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
-        } catch (e) {
-            if (!mountedRef.current) return;
-            setStatus('error');
-            setErrMsg(e.message || 'WebRTC failed');
-            retryRef.current = setTimeout(() => { if (mountedRef.current) connect(); }, 6000);
-        }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [streamUrl, cameraId, rtspUser, rtspPassword]);
-
-    React.useEffect(() => {
-        mountedRef.current = true;
-        if (streamUrl) connect();
-        return () => { mountedRef.current = false; doCleanup(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [connect]);
-
-    if (!streamUrl) return null;
-    return (
-        <div className="ptz-preview" data-camera-id={cameraId}>
-            <video
-                ref={videoRef}
-                className="ptz-preview-video"
-                autoPlay
-                muted
-                playsInline
-                style={{ display: status === 'connected' ? 'block' : 'none' }}
-            />
-            {status !== 'connected' && (
-                <div className="ptz-preview-overlay">
-                    {(status === 'registering' || status === 'connecting') ? 'Connecting…' : 'No signal'}
-                    {errMsg && status === 'error' && (
-                        <div style={{ fontSize: '10px', opacity: 0.7, marginTop: 4 }}>{errMsg}</div>
-                    )}
-                </div>
-            )}
-        </div>
-    );
-}
-
-// ────────────────────────────────────────────────────────────────────────────
 // V1PTZCard
 // ────────────────────────────────────────────────────────────────────────────
 function V1PTZCard({
@@ -320,12 +172,8 @@ function V1PTZCard({
 
     const cam = cameras.find(c => c.id === selectedCamera) || cameras[0];
     const camStatus = cam ? deviceStatus.cameras?.[cam.id]?.status : null;
-    const camConnected = camStatus === 'connected';
-    const camDotClass = camConnected ? '' : (camStatus === 'reconnecting' || camStatus === 'connecting') ? 'warn' : 'lost';
+    const camDotClass = camStatus === 'connected' ? '' : (camStatus === 'reconnecting' || camStatus === 'connecting') ? 'warn' : 'lost';
     const camIp = cam?.ip || '';
-    const camStatusLabel = camConnected
-        ? camIp
-        : camStatus === 'reconnecting' || camStatus === 'connecting' ? 'CONNECTING' : 'OFFLINE';
 
     const selectAfMode = (mode) => {
         if (!cam) return;
@@ -355,21 +203,21 @@ function V1PTZCard({
         onSendCommand('PTZ_TRACKING', { camera_id: cam.id, enabled: next });
     };
 
-    const presetSlots = Array.from({ length: 6 }, (_, i) => i + 1);
+    const presetSlots = Array.from({ length: 10 }, (_, i) => i + 1);
     const camAnimPresets = (cam && animationPresets[cam.id]) || {};
     const recState = (cam && animRecording[cam.id]) || null;
     const playState = (cam && animPlaying[cam.id]) || null;
     const lastRecalled = cam ? lastRecalledPreset[cam.id] : null;
 
     return (
-        <div className={`v1-card ptz-card${camConnected ? '' : ' offline'}`}>
+        <div className="v1-card ptz-card">
             <div className="v1-card-head">
                 <div className="v1-card-title">
                     <span className={`v1-conn-dot${camDotClass ? ' ' + camDotClass : ''}`} />
                     <span>PTZ</span>
                     {cam && (
                         <span className="v1-label-dim" style={{ marginLeft: 6 }}>
-                            {cam.id.toUpperCase()}{camStatusLabel ? ` · ${camStatusLabel}` : ''}
+                            {cam.id.toUpperCase()}{camIp ? ` · ${camIp}` : ''}
                         </span>
                     )}
                 </div>
@@ -398,129 +246,85 @@ function V1PTZCard({
                 </div>
             )}
 
-            <div className={`ptz-stage${cam && cam.stream_url ? ' has-preview' : ''}`}>
-                {cam && cam.stream_url ? (
-                    <PtzStreamPreview
-                        streamUrl={cam.stream_url}
-                        cameraId={cam.id}
-                        rtspUser={cam.rtsp_user}
-                        rtspPassword={cam.rtsp_password}
-                    />
-                ) : (
-                    <div className="ptz-preview ptz-preview-placeholder">
-                        <div className="ptz-preview-overlay">
-                            <span>No preview configured</span>
-                            <span className="ptz-preview-hint">Set Stream URL in Settings → Cameras</span>
-                        </div>
+            <V1Joystick
+                onMove={(d) => cam && onPTZMove(cam.id, d)}
+                onStop={() => cam && onPTZStop(cam.id)}
+                speedMultiplier={ptzSpeed}
+            />
+
+            <div className="slider-row">
+                <div className="slider-head">
+                    <span className="v1-label">Zoom Speed</span>
+                    <span className="slider-val">{zoomSpeed}</span>
+                </div>
+                <input
+                    type="range" min="1" max="7" step="1"
+                    value={zoomSpeed}
+                    onChange={(e) => onZoomSpeedChange(parseInt(e.target.value, 10))}
+                    className="v1-slider"
+                />
+            </div>
+            <div className="slider-row">
+                <div className="slider-head">
+                    <span className="v1-label">Pan/Tilt Speed</span>
+                    <span className="slider-val">{ptzSpeed.toFixed(1)}x</span>
+                </div>
+                <input
+                    type="range" min="0.2" max="2" step="0.1"
+                    value={ptzSpeed}
+                    onChange={(e) => onPtzSpeedChange(parseFloat(e.target.value))}
+                    className="v1-slider"
+                />
+            </div>
+
+            <div className="focus-row">
+                <div className="af-mode-pick">
+                    {[['auto', 'AF'], ['one_push', 'One-Push'], ['manual', 'Manual']].map(([m, label]) => (
+                        <button
+                            key={m}
+                            className={`focus-btn${afMode === m ? ' active' : ''}`}
+                            onClick={() => selectAfMode(m)}
+                            type="button"
+                        >{label}</button>
+                    ))}
+                </div>
+                {afMode === 'manual' && (
+                    <div className="focus-drive-row">
+                        <button
+                            className="focus-btn"
+                            onMouseDown={() => sendFocusDir('near', false)}
+                            onMouseUp={() => sendFocusDir('near', true)}
+                            onMouseLeave={() => sendFocusDir('near', true)}
+                            type="button"
+                        >NEAR</button>
+                        <button
+                            className="focus-btn"
+                            onMouseDown={() => sendFocusDir('far', false)}
+                            onMouseUp={() => sendFocusDir('far', true)}
+                            onMouseLeave={() => sendFocusDir('far', true)}
+                            type="button"
+                        >FAR</button>
                     </div>
                 )}
-
-                <div className="ptz-controls">
-                    <V1Joystick
-                        onMove={(d) => cam && onPTZMove(cam.id, d)}
-                        onStop={() => cam && onPTZStop(cam.id)}
-                        speedMultiplier={ptzSpeed}
-                    />
-
-                    <div className="ptz-zoom-controls" style={{ justifyContent: 'center', marginTop: 4, marginBottom: 4 }}>
-                        <span className="ptz-zoom-label">Zoom</span>
-                        <button
-                            type="button"
-                            className="ptz-zoom-btn"
-                            title="Zoom out (wide)"
-                            onMouseDown={() => cam && onPTZMove(cam.id, { direction: 'zoom_out', speed: zoomSpeed })}
-                            onMouseUp={() => cam && onPTZStop(cam.id)}
-                            onMouseLeave={(e) => { if (e.buttons) cam && onPTZStop(cam.id); }}
-                            onTouchStart={(e) => { e.preventDefault(); cam && onPTZMove(cam.id, { direction: 'zoom_out', speed: zoomSpeed }); }}
-                            onTouchEnd={(e) => { e.preventDefault(); cam && onPTZStop(cam.id); }}
-                        >−</button>
-                        <button
-                            type="button"
-                            className="ptz-zoom-btn"
-                            title="Zoom in (tele)"
-                            onMouseDown={() => cam && onPTZMove(cam.id, { direction: 'zoom_in', speed: zoomSpeed })}
-                            onMouseUp={() => cam && onPTZStop(cam.id)}
-                            onMouseLeave={(e) => { if (e.buttons) cam && onPTZStop(cam.id); }}
-                            onTouchStart={(e) => { e.preventDefault(); cam && onPTZMove(cam.id, { direction: 'zoom_in', speed: zoomSpeed }); }}
-                            onTouchEnd={(e) => { e.preventDefault(); cam && onPTZStop(cam.id); }}
-                        >+</button>
-                    </div>
-
-                    <div className="slider-row">
-                        <div className="slider-head">
-                            <span className="v1-label">Zoom Speed</span>
-                            <span className="slider-val">{zoomSpeed}</span>
-                        </div>
-                        <input
-                            type="range" min="1" max="7" step="1"
-                            value={zoomSpeed}
-                            onChange={(e) => onZoomSpeedChange(parseInt(e.target.value, 10))}
-                            className="v1-slider"
-                        />
-                    </div>
-                    <div className="slider-row">
-                        <div className="slider-head">
-                            <span className="v1-label">Pan/Tilt Speed</span>
-                            <span className="slider-val">{ptzSpeed.toFixed(1)}x</span>
-                        </div>
-                        <input
-                            type="range" min="0.2" max="2" step="0.1"
-                            value={ptzSpeed}
-                            onChange={(e) => onPtzSpeedChange(parseFloat(e.target.value))}
-                            className="v1-slider"
-                        />
-                    </div>
-
-                    <div className="focus-row">
-                        <div className="af-mode-pick">
-                            {[['auto', 'AF'], ['one_push', 'One-Push'], ['manual', 'Manual']].map(([m, label]) => (
-                                <button
-                                    key={m}
-                                    className={`focus-btn${afMode === m ? ' active' : ''}`}
-                                    onClick={() => selectAfMode(m)}
-                                    type="button"
-                                >{label}</button>
-                            ))}
-                        </div>
-                        {afMode === 'manual' && (
-                            <div className="focus-drive-row">
-                                <button
-                                    className="focus-btn"
-                                    onMouseDown={() => sendFocusDir('near', false)}
-                                    onMouseUp={() => sendFocusDir('near', true)}
-                                    onMouseLeave={() => sendFocusDir('near', true)}
-                                    type="button"
-                                >NEAR</button>
-                                <button
-                                    className="focus-btn"
-                                    onMouseDown={() => sendFocusDir('far', false)}
-                                    onMouseUp={() => sendFocusDir('far', true)}
-                                    onMouseLeave={() => sendFocusDir('far', true)}
-                                    type="button"
-                                >FAR</button>
-                            </div>
-                        )}
-                    </div>
-                    <div className="tracking-row" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                        <button
-                            className={`focus-btn${trackingEnabled ? ' active' : ''}`}
-                            onClick={toggleTracking}
-                            type="button"
-                            title="Toggle onboard auto-tracking (PTZOptics / BirdDog / Lumens)"
-                            style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
-                        >
-                            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                                <circle cx="6" cy="6" r="2" />
-                                <circle cx="6" cy="6" r="4.5" />
-                                <line x1="6" y1="1" x2="6" y2="0" />
-                                <line x1="6" y1="11" x2="6" y2="12" />
-                                <line x1="1" y1="6" x2="0" y2="6" />
-                                <line x1="11" y1="6" x2="12" y2="6" />
-                            </svg>
-                            <span>Auto-track</span>
-                        </button>
-                    </div>
-                </div>
+            </div>
+            <div className="tracking-row" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                <button
+                    className={`focus-btn${trackingEnabled ? ' active' : ''}`}
+                    onClick={toggleTracking}
+                    type="button"
+                    title="Toggle onboard auto-tracking (PTZOptics / BirdDog / Lumens)"
+                    style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
+                >
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="6" cy="6" r="2" />
+                        <circle cx="6" cy="6" r="4.5" />
+                        <line x1="6" y1="1" x2="6" y2="0" />
+                        <line x1="6" y1="11" x2="6" y2="12" />
+                        <line x1="1" y1="6" x2="0" y2="6" />
+                        <line x1="11" y1="6" x2="12" y2="6" />
+                    </svg>
+                    <span>Auto-track</span>
+                </button>
             </div>
 
             <div className="preset-area">
@@ -542,15 +346,8 @@ function V1PTZCard({
                                 <div
                                     key={n}
                                     className={`preset-anim-row${isActive ? ' active' : ''}${isFlashing ? ' recording' : ''}${!label ? ' empty' : ''}`}
-                                    onClick={() => {
-                                        if (!cam) return;
-                                        // A still preset must override any animation in flight —
-                                        // otherwise the loop's next keyframe immediately drives the
-                                        // camera off the preset position the user just selected.
-                                        if (playState && onAnimStopPlayback) onAnimStopPlayback(cam.id);
-                                        onPTZRecallPreset(cam.id, n);
-                                    }}
-                                    title={label ? `${label} — click recall · double-click name to rename` : `Empty — click ⏺ to store`}
+                                    onClick={() => { if (!cam) return; onPTZRecallPreset(cam.id, n); }}
+                                    title={label ? `${label} — click recall · click name to rename` : `Empty — click ⏺ to store`}
                                 >
                                     <span className={`preset-anim-dot${isActive ? ' active' : ''}`} />
                                     <span className="preset-anim-n">{n}</span>
@@ -577,8 +374,8 @@ function V1PTZCard({
                                     ) : (
                                         <span
                                             className="preset-anim-name"
-                                            onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ type: 'still', slot: n, value: label || '' }); }}
-                                            title="Double-click to rename"
+                                            onClick={(e) => { e.stopPropagation(); setRenaming({ type: 'still', slot: n, value: label || '' }); }}
+                                            title="Click to rename"
                                         >{label || `P${n}`}</span>
                                     )}
                                     <button
@@ -622,7 +419,7 @@ function V1PTZCard({
                                         else if (!playState) onAnimStartRecording(slot, cam.id);
                                     }}
                                     title={preset
-                                        ? `Click play · right-click re-record · double-click name to rename`
+                                        ? `Click play · right-click re-record · click name to rename`
                                         : 'Right-click to record'}
                                 >
                                     <span className={`preset-anim-dot${isPlay ? ' active' : ''}`} />
@@ -670,8 +467,8 @@ function V1PTZCard({
                                     ) : (
                                         <span
                                             className="preset-anim-name"
-                                            onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ type: 'anim', slot, value: preset?.label || '' }); }}
-                                            title="Double-click to rename"
+                                            onClick={(e) => { e.stopPropagation(); setRenaming({ type: 'anim', slot, value: preset?.label || '' }); }}
+                                            title="Click to rename"
                                         >{name}</span>
                                     )}
                                     <button
@@ -699,7 +496,7 @@ function V1PTZCard({
 // ────────────────────────────────────────────────────────────────────────────
 // V1ATEMCard
 // ────────────────────────────────────────────────────────────────────────────
-function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected, inputCount }) {
+function V1ATEMCard({ atemId, atemIp, atemState, sourceLabels, onCommand, atemConnected }) {
     const me = atemState?.mes?.['0'] || {};
     const program = me.program;
     const preview = me.preview;
@@ -709,18 +506,12 @@ function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected,
     const [fadeFrames, setFadeFrames] = React.useState(30);
 
     const sourceLabelFor = (n) => sourceLabels[n] || `IN ${n}`;
-    // Render the actual number of inputs the connected ATEM exposes
-    // (Mini=4, Television Studio=8, 2 M/E=20, Constellation=40). Falls
-    // back to 8 until the backend reports a count.
-    const resolvedCount = Math.max(1, Math.min(40, inputCount || atemState?.input_count || 8));
-    const inputs = Array.from({ length: resolvedCount }, (_, i) => i + 1);
-    const subtitle = atemConnected
-        ? (atemIp ? `ME1 · ${atemIp}` : 'ME1')
-        : (atemIp ? `OFFLINE · ${atemIp}` : 'OFFLINE');
+    const inputs = [1, 2, 3, 4, 5, 6, 7, 8];
+    const subtitle = atemIp ? `ME1 · ${atemIp}` : 'ME1';
     const fadeSeconds = (fadeFrames / 29.97).toFixed(1);
 
     return (
-        <div className={`v1-card atem-card${atemConnected ? '' : ' offline'}`}>
+        <div className="v1-card atem-card">
             <div className="v1-card-head">
                 <div className="v1-card-title">
                     <span className={`v1-conn-dot${atemConnected ? '' : ' lost'}`} />
@@ -736,44 +527,34 @@ function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected,
                         <span>PROGRAM</span>
                         <span style={{ color: 'var(--fg-dim)' }}>{`PGM ${program ?? '–'} · PVW ${preview ?? '–'}`}</span>
                     </div>
-                    <div className="input-row" style={{ gridTemplateColumns: `repeat(${Math.min(resolvedCount, 10)}, 1fr)` }}>
-                        {inputs.map((n) => {
-                            const label = sourceLabelFor(n);
-                            const showLabel = label !== `IN ${n}` && label !== `Input ${n}`;
-                            return (
-                                <button
-                                    key={n}
-                                    className={`input-btn${program === n ? ' pgm' : ''}`}
-                                    onClick={() => onCommand({ command: 'program', input: n, me: 0 })}
-                                    title={label}
-                                    type="button"
-                                >
-                                    <span className="input-btn-num">{n}</span>
-                                    {showLabel && <span className="input-btn-label">{label}</span>}
-                                </button>
-                            );
-                        })}
+                    <div className="input-row">
+                        {inputs.map((n) => (
+                            <button
+                                key={n}
+                                className={`input-btn${program === n ? ' pgm' : ''}`}
+                                onClick={() => onCommand({ command: 'program', input: n, me: 0 })}
+                                title={sourceLabelFor(n)}
+                                type="button"
+                            >
+                                <span className="input-btn-num">{n}</span>
+                            </button>
+                        ))}
                     </div>
                 </div>
                 <div className="atem-section">
                     <div className="atem-section-label">PREVIEW</div>
-                    <div className="input-row" style={{ gridTemplateColumns: `repeat(${Math.min(resolvedCount, 10)}, 1fr)` }}>
-                        {inputs.map((n) => {
-                            const label = sourceLabelFor(n);
-                            const showLabel = label !== `IN ${n}` && label !== `Input ${n}`;
-                            return (
-                                <button
-                                    key={n}
-                                    className={`input-btn${preview === n ? ' pvw' : ''}`}
-                                    onClick={() => onCommand({ command: 'preview', input: n, me: 0 })}
-                                    title={label}
-                                    type="button"
-                                >
-                                    <span className="input-btn-num">{n}</span>
-                                    {showLabel && <span className="input-btn-label">{label}</span>}
-                                </button>
-                            );
-                        })}
+                    <div className="input-row">
+                        {inputs.map((n) => (
+                            <button
+                                key={n}
+                                className={`input-btn${preview === n ? ' pvw' : ''}`}
+                                onClick={() => onCommand({ command: 'preview', input: n, me: 0 })}
+                                title={sourceLabelFor(n)}
+                                type="button"
+                            >
+                                <span className="input-btn-num">{n}</span>
+                            </button>
+                        ))}
                     </div>
                 </div>
                 <div className="transition-row">
@@ -815,13 +596,416 @@ function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected,
 }
 
 // ────────────────────────────────────────────────────────────────────────────
+// V1VideoCard
+// ────────────────────────────────────────────────────────────────────────────
+const SCENE_PRESETS = ['scene-wide', 'scene-pulpit', 'scene-choir', 'scene-prop', 'scene-media', 'scene-black'];
+
+function V1VideoCard({ atemState, sourceLabels, onCommand, decklink, isRemote, videoSources }) {
+    // NDI and PTZ-RTSP tabs were removed — capture is the only in-workspace
+    // source. NDI/PTZ are configured via project settings, not the live card.
+    const source = 'capture';
+    const [mode, setMode] = React.useState('grid');
+    const [focused, setFocused] = React.useState(0);
+    const [captureDevices, setCaptureDevices] = React.useState([]);
+    const [captureLoading, setCaptureLoading] = React.useState(false);
+    const [captureError, setCaptureError] = React.useState(null);
+
+    const me = atemState?.mes?.['0'] || {};
+    const program = me.program;
+    const preview = me.preview;
+
+    // Fetch the list of available capture devices from the backend. Each
+    // device is auto-registered as `capture_{index}` in go2rtc so we can
+    // subscribe immediately without per-device config.
+    const refreshCaptureDevices = React.useCallback(async () => {
+        if (isRemote) {
+            // Remote operators don't enumerate the bridge host's hardware here;
+            // they rely on the bridge's reported capture list (future work).
+            setCaptureDevices([]);
+            return;
+        }
+        setCaptureLoading(true);
+        setCaptureError(null);
+        try {
+            const { ipcRenderer } = require('electron');
+            const resp = await ipcRenderer.invoke('send-command', { type: 'LIST_CAPTURE_DEVICES', data: {} });
+            if (resp && resp.status === 'ok' && Array.isArray(resp.devices)) {
+                setCaptureDevices(resp.devices);
+            } else {
+                setCaptureDevices([]);
+                setCaptureError(resp?.message || 'Failed to list capture devices');
+            }
+        } catch (err) {
+            setCaptureDevices([]);
+            setCaptureError(err?.message || String(err));
+        } finally {
+            setCaptureLoading(false);
+        }
+    }, [isRemote]);
+
+    React.useEffect(() => {
+        // Only auto-scan when there are no project-configured sources (legacy / unconfigured profiles).
+        // When videoSources is defined (even empty array), the user explicitly manages sources.
+        if (source === 'capture' && videoSources == null) refreshCaptureDevices();
+    }, [source, refreshCaptureDevices, videoSources]);
+
+    // Build feed list. A `streamId` on a feed means we'll render a real
+    // VideoPlayer; absence falls back to the CSS scene placeholder.
+    // videoSources defined → only show project-configured sources.
+    // videoSources undefined → legacy auto-discover from captureDevices scan.
+    const srcList = videoSources != null ? videoSources : captureDevices;
+    const feeds = srcList.map((dev, i) => ({
+        key: `cap-${dev.index ?? i}`,
+        label: dev.name || `Capture ${dev.index ?? i}`,
+        subtitle: dev.subtitle || '',
+        input: i + 1, // map capture slot to ATEM input number
+        scene: SCENE_PRESETS[i % SCENE_PRESETS.length],
+        streamId: dev.streamId || `capture_${dev.index ?? i}`,
+        streamUrl: `go2rtc://${dev.streamId || `capture_${dev.index ?? i}`}`,
+    }));
+
+    // In grid mode, slice to the first 4 tiles; otherwise show all detected.
+    const gridTiles = feeds.slice(0, 4);
+
+    const tcText = () => {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    };
+    const [tc, setTc] = React.useState(tcText());
+    React.useEffect(() => {
+        const t = setInterval(() => setTc(tcText()), 1000);
+        return () => clearInterval(t);
+    }, []);
+
+    const renderTile = (feed, isStrip) => {
+        if (!feed) return null;
+        const tally = program === feed.input ? 'pgm' : preview === feed.input ? 'pvw' : '';
+        const cls = isStrip
+            ? `video-strip-tile${tally ? ' ' + tally : ''}${focused === feed.input ? ' active' : ''}`
+            : `video-tile${tally ? ' ' + tally : ''}`;
+        return (
+            <div
+                key={feed.key}
+                className={cls}
+                onClick={() => {
+                    if (mode === 'grid') {
+                        onCommand({ command: 'preview', input: feed.input, me: 0 });
+                    } else {
+                        setFocused(feed.input);
+                    }
+                }}
+                title={feed.label}
+            >
+                {/* Scene placeholder always present — shows behind / before the live feed lights up */}
+                <div className={`feed-scene ${feed.scene || 'scene-black'}`}>
+                    <span className="feed-info">{feed.label}</span>
+                    {!isStrip && <span className="feed-tc">{tc}</span>}
+                </div>
+                {feed.streamId && (
+                    <VideoPlayer
+                        key={feed.streamId}
+                        streamUrl={feed.streamUrl || `go2rtc://${feed.streamId}`}
+                        cameraId={feed.streamId}
+                        label={feed.label}
+                        isRemote={isRemote}
+                    />
+                )}
+                {!isStrip && (
+                    <>
+                        <div className="video-tile-meta">
+                            <span>{feed.label}</span>
+                        </div>
+                        {tally && <div className="video-tile-tally">{tally === 'pgm' ? 'PGM' : 'PVW'}</div>}
+                    </>
+                )}
+                {isStrip && <span className="video-strip-label">{feed.label}</span>}
+            </div>
+        );
+    };
+
+    const focusedFeed = feeds.find(f => f.input === focused) || feeds[0] || gridTiles[0];
+
+    // Capture is the only in-workspace source now (NDI/PTZ live in project settings).
+    const captureCount = videoSources != null ? videoSources.length : captureDevices.length;
+    const headSubtitle = `CAPTURE · ${captureCount}`;
+
+    return (
+        <div className="v1-card video-card">
+            <div className="v1-card-head">
+                <div className="v1-card-title">
+                    <span className="v1-conn-dot" />
+                    <span>VIDEO</span>
+                </div>
+                <div className="v1-card-actions">
+                    <span className="v1-label-dim">{headSubtitle}</span>
+                    <div className="video-mode" style={{ display: 'inline-flex', gap: 4, marginLeft: 8 }}>
+                        <button className={mode === 'grid' ? 'active' : ''} onClick={() => setMode('grid')}>GRID</button>
+                        <button className={mode === 'focus' ? 'active' : ''} onClick={() => setMode('focus')}>FOCUS</button>
+                    </div>
+                </div>
+            </div>
+            <div className="video-stage">
+                {feeds.length === 0 ? (
+                    <div className="v1-empty">
+                        {videoSources != null ? (
+                            <>
+                                <strong>No video sources configured</strong>
+                                <span>Add capture devices in Project Settings.</span>
+                            </>
+                        ) : (
+                            <>
+                                <strong>{captureLoading ? 'Scanning for capture devices…' : 'No capture devices found'}</strong>
+                                <span>{captureError || 'Plug in a USB webcam, HDMI capture, or DeckLink and re-scan from Project Settings.'}</span>
+                            </>
+                        )}
+                    </div>
+                ) : (
+                    // Both views are always mounted — toggled with display:none instead of
+                    // conditional rendering so VideoPlayer streams never unmount on view switch.
+                    <>
+                        <div className="video-grid" style={{ display: mode === 'grid' ? '' : 'none' }}>
+                            {gridTiles.map(t => renderTile(t, false))}
+                        </div>
+                        <div className="video-single" style={{ display: mode === 'focus' ? '' : 'none' }}>
+                            <div className="video-single-stage">
+                                {focusedFeed && (
+                                    <div className={`feed-scene ${focusedFeed.scene || 'scene-black'}`}>
+                                        <span className="feed-info">{focusedFeed.label}</span>
+                                        <span className="feed-tc">{tc}</span>
+                                    </div>
+                                )}
+                                {focusedFeed?.streamId && (
+                                    <VideoPlayer
+                                        key={focusedFeed.streamId}
+                                        streamUrl={focusedFeed.streamUrl || `go2rtc://${focusedFeed.streamId}`}
+                                        cameraId={focusedFeed.streamId}
+                                        label={focusedFeed.label}
+                                        isRemote={isRemote}
+                                    />
+                                )}
+                            </div>
+                            <div className="video-single-strip">
+                                {(feeds.length ? feeds : gridTiles).map(t => renderTile(t, true))}
+                            </div>
+                        </div>
+                    </>
+                )}
+            </div>
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// V1MixerCard
+// ────────────────────────────────────────────────────────────────────────────
+function V1MixerCard({ mixerState, mixerConnected, meterLevels, onCommand, mixerIp, mixerModel }) {
+    const [page, setPage] = React.useState('inputs1'); // inputs1 | inputs2 | fx | mixes | dca
+
+    const channels = mixerState?.channels || {};
+    const buses = mixerState?.buses || {};
+    const dcas = mixerState?.dcas || {};
+    const main = mixerState?.main || { fader: 0, mute: false, name: 'LR' };
+
+    // Local meter wobble for visual interest when no real meters arriving
+    const [tick, setTick] = React.useState(0);
+    React.useEffect(() => {
+        const t = setInterval(() => setTick(v => v + 1), 120);
+        return () => clearInterval(t);
+    }, []);
+
+    const wobble = (level, idx) => {
+        const base = Math.max(0, Math.min(1, level || 0));
+        if (base < 0.02) return 0;
+        // Pseudorandom oscillation
+        const phase = (tick * 0.7 + idx * 1.3) % 6.283;
+        const noise = 0.85 + 0.15 * Math.sin(phase) * Math.cos(phase * 1.7 + idx);
+        return Math.max(0, Math.min(1, base * 0.92 * noise));
+    };
+
+    let strips = []; // [{ key, label, num, fader, mute, target, index, meterKey }]
+    if (page === 'inputs1') {
+        for (let i = 1; i <= 16; i++) {
+            const ch = channels[i] || channels[String(i)];
+            strips.push({
+                key: `ch${i}`, num: i,
+                label: ch?.name || `Ch ${i}`,
+                fader: ch?.fader || 0, mute: !!ch?.mute,
+                target: 'ch', index: i,
+                meterKey: `ch${i}`,
+            });
+        }
+    } else if (page === 'inputs2') {
+        for (let i = 17; i <= 32; i++) {
+            const ch = channels[i] || channels[String(i)];
+            strips.push({
+                key: `ch${i}`, num: i,
+                label: ch?.name || `Ch ${i}`,
+                fader: ch?.fader || 0, mute: !!ch?.mute,
+                target: 'ch', index: i,
+                meterKey: `ch${i}`,
+            });
+        }
+    } else if (page === 'fx') {
+        // FX returns commonly land on 29-32 in X32 setups
+        for (let i = 29; i <= 32; i++) {
+            const ch = channels[i] || channels[String(i)];
+            strips.push({
+                key: `fx${i}`, num: i,
+                label: ch?.name || `FX ${i - 28}`,
+                fader: ch?.fader || 0, mute: !!ch?.mute,
+                target: 'ch', index: i,
+                meterKey: `ch${i}`,
+            });
+        }
+    } else if (page === 'mixes') {
+        for (let i = 1; i <= 16; i++) {
+            const b = buses[i] || buses[String(i)];
+            strips.push({
+                key: `bus${i}`, num: i,
+                label: b?.name || `Mix ${i}`,
+                fader: b?.fader || 0, mute: !!b?.mute,
+                target: 'bus', index: i,
+                meterKey: null,
+            });
+        }
+    } else if (page === 'dca') {
+        for (let i = 1; i <= 8; i++) {
+            const d = dcas[i] || dcas[String(i)];
+            strips.push({
+                key: `dca${i}`, num: i,
+                label: d?.name || `DCA ${i}`,
+                fader: d?.fader || 0, mute: !!d?.mute,
+                target: 'dca', index: i,
+                meterKey: null,
+            });
+        }
+    }
+
+    const faderToDb = (f) => {
+        if (f <= 0) return '-∞';
+        const db = (Math.log(f) / Math.log(10)) * 20;
+        return db >= 0 ? `+${db.toFixed(1)}` : db.toFixed(1);
+    };
+
+    const startFaderDrag = (e, target, index, currentFader) => {
+        e.preventDefault();
+        const startY = e.clientY;
+        const startVal = currentFader || 0;
+        const trackEl = e.currentTarget.parentElement;
+        const trackHeight = trackEl ? trackEl.getBoundingClientRect().height : 200;
+        const usable = Math.max(40, trackHeight - 18);
+
+        const onMove = (ev) => {
+            const dy = ev.clientY - startY;
+            // Drag down = lower (subtract from value); drag up = higher
+            const delta = -dy / usable;
+            const newVal = Math.max(0, Math.min(1, startVal + delta));
+            if (target === 'main') {
+                onCommand({ command: 'fader', target: 'main', value: newVal });
+            } else {
+                onCommand({ command: 'fader', target, index, value: newVal });
+            }
+        };
+        const onUp = () => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+    };
+
+    const renderStrip = (s, idx, isMaster = false) => {
+        const fader = isMaster ? (main.fader || 0) : s.fader;
+        // In demo/disconnected mode meterLevels is empty, so fall back to fader value
+        // so meters visually track the fader position instead of showing dead silence.
+        const meterLevel = s.meterKey ? (meterLevels?.[s.meterKey] || fader) : fader;
+        const meterH = wobble(meterLevel, idx) * 100;
+        const meterH2 = wobble(meterLevel * 0.92, idx + 7) * 100;
+        // Position the cap so its bottom edge is flush with the track bottom at fader=0.
+        // calc((1-fader)*100% - (1-fader)*14px) = calc((1-fader) * (100% - 14px))
+        // At fader=0: top = calc(100% - 14px) → cap bottom sits exactly at 100% ✓
+        // At fader=1: top = 0 → cap sits at the top of the track ✓
+        return (
+            <div key={isMaster ? 'master' : s.key} className={`strip${isMaster ? ' master' : ''}`}>
+                <div className="strip-num">{isMaster ? 'LR' : s.num}</div>
+                <div className="strip-fader-zone">
+                    {/* meter-fill is a dark mask anchored to the TOP — height
+                     * is the unlit portion, so as level rises the mask shrinks
+                     * and reveals the gradient on the .meter container from
+                     * bottom→top. See workspace.css `.meter` / `.meter-fill`. */}
+                    <div className="meter">
+                        <div className="meter-fill" style={{ height: `${100 - meterH}%` }} />
+                    </div>
+                    <div className="fader-track">
+                        <div
+                            className="fader-cap"
+                            style={{ top: `calc(${(1 - fader) * 100}% - ${(1 - fader) * 14}px)` }}
+                            onMouseDown={(e) => startFaderDrag(e, isMaster ? 'main' : s.target, isMaster ? null : s.index, fader)}
+                        />
+                    </div>
+                    <div className="meter">
+                        <div className="meter-fill" style={{ height: `${100 - meterH2}%` }} />
+                    </div>
+                </div>
+                <div className="strip-foot">
+                    <button
+                        className={`mute-btn${(isMaster ? main.mute : s.mute) ? ' muted' : ''}`}
+                        onClick={() => {
+                            if (isMaster) {
+                                onCommand({ command: 'mute', target: 'main', muted: !main.mute });
+                            } else {
+                                onCommand({ command: 'mute', target: s.target, index: s.index, muted: !s.mute });
+                            }
+                        }}
+                        type="button"
+                    >MUTE</button>
+                    <div className="strip-name" title={isMaster ? 'Main' : s.label}>
+                        {isMaster ? 'Main' : s.label}
+                    </div>
+                    <div className="strip-db">{faderToDb(fader)}</div>
+                </div>
+            </div>
+        );
+    };
+
+    return (
+        <div className="v1-card mixer-card">
+            <div className="v1-card-head">
+                <div className="v1-card-title">
+                    <span className={`v1-conn-dot${mixerConnected ? '' : ' lost'}`} />
+                    <span>MIXER</span>
+                    <span className="v1-label-dim" style={{ marginLeft: 6 }}>
+                        {mixerModel || 'X32'}{mixerIp ? ` · ${mixerIp}` : ''}
+                    </span>
+                </div>
+            </div>
+            <div className="mixer-toolbar">
+                <div className="mixer-pages">
+                    <button className={`mixer-page-tab${page === 'inputs1' ? ' active' : ''}`} onClick={() => setPage('inputs1')}>IN 1-16</button>
+                    <button className={`mixer-page-tab${page === 'inputs2' ? ' active' : ''}`} onClick={() => setPage('inputs2')}>IN 17-32</button>
+                    <button className={`mixer-page-tab${page === 'fx' ? ' active' : ''}`} onClick={() => setPage('fx')}>FX</button>
+                    <button className={`mixer-page-tab${page === 'mixes' ? ' active' : ''}`} onClick={() => setPage('mixes')}>MIXES</button>
+                    <button className={`mixer-page-tab${page === 'dca' ? ' active' : ''}`} onClick={() => setPage('dca')}>DCA</button>
+                </div>
+            </div>
+            <div className="mixer-strips">
+                {strips.map((s, i) => renderStrip(s, i))}
+                {renderStrip({}, strips.length, true)}
+            </div>
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
 // V1Shell — titlebar, toolbar, statusbar around the workspace grid
 // ────────────────────────────────────────────────────────────────────────────
 function V1Shell({
     projectName, projectSubtitle, connectionMode, MODE,
     relayLatency,
     deviceStatus, devicePings,
-    bridgeStatus,
+    bridgeStatus, mixerConnected, go2rtcRunning,
+    cameras, atemConnected, hasMixer, hasGo2rtc,
     connectedOperators, isRelay, joinCode,
     relayBridgeReconnecting, relayOperatorReconnecting,
     onSettings, onSave, onDisconnect, onHandoff,
@@ -832,6 +1016,15 @@ function V1Shell({
     // onSceneNamesChange: (newNamesObj) => void — enables inline rename.
     storedSceneIds, sceneNames, sceneLoading,
     onStoreScene, onRecallScene, onSceneNamesChange,
+    // AI mapping — optional. When provided, render a brain icon that opens
+    // the mic↔camera mapping modal in App.jsx.
+    onOpenAiMapping,
+    // AI production panel — optional. When handlers are provided, render an
+    // AI pill button with enable/mode/hold-time popover.
+    aiEnabled, aiMode, aiHoldTime,
+    onAiToggleEnabled, onAiSetMode, onAiSetHoldTime,
+    // Streaming — optional. When provided, renders a Go Live pill in the toolbar.
+    streamOutputs, onStreamStart, onStreamStop, captureDevices,
     children,
 }) {
     const operators = connectedOperators?.length || 0;
@@ -861,6 +1054,41 @@ function V1Shell({
         setRenamingScene(null);
     };
 
+    const [aiPanelOpen, setAiPanelOpen] = React.useState(false);
+    const aiPanelRef = React.useRef(null);
+    React.useEffect(() => {
+        if (!aiPanelOpen) return;
+        const onDocClick = (e) => {
+            if (aiPanelRef.current && !aiPanelRef.current.contains(e.target)) setAiPanelOpen(false);
+        };
+        document.addEventListener('mousedown', onDocClick);
+        return () => document.removeEventListener('mousedown', onDocClick);
+    }, [aiPanelOpen]);
+
+    const [goLiveOpen, setGoLiveOpen] = React.useState(false);
+    const goLiveRef = React.useRef(null);
+    React.useEffect(() => {
+        if (!goLiveOpen) return;
+        const onDocClick = (e) => {
+            if (goLiveRef.current && !goLiveRef.current.contains(e.target)) setGoLiveOpen(false);
+        };
+        document.addEventListener('mousedown', onDocClick);
+        return () => document.removeEventListener('mousedown', onDocClick);
+    }, [goLiveOpen]);
+
+    const activeStreams = Object.entries(streamOutputs || {}).filter(([, s]) => s.active);
+    const isLive = activeStreams.length > 0;
+    const liveUptime = isLive
+        ? Math.max(...activeStreams.map(([, s]) => s.uptime || 0))
+        : 0;
+    const formatUptime = (sec) => {
+        if (!sec) return '';
+        const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
+        if (h > 0) return ` ${h}h${m}m`;
+        if (m > 0) return ` ${m}m${s}s`;
+        return ` ${s}s`;
+    };
+
     // Aggregate device statuses for status bar
     const atemEntries = Object.entries(deviceStatus.atem || {});
     const camEntries = Object.entries(deviceStatus.cameras || {});
@@ -883,7 +1111,9 @@ function V1Shell({
             </div>
             <div className="v1-toolbar">
                 <div className="v1-brand-row">
-                    <img src="assets/brand/logo-mark.svg" alt="" className="v1-brand-mark" width="18" height="18" />
+                    <div className="v1-brand-mark">
+                        <span /><span /><span /><span />
+                    </div>
                     <span className="v1-brand-name">PRODUCTION AIO</span>
                     {projectName && (
                         <span className="v1-project-pill">
@@ -1006,6 +1236,111 @@ function V1Shell({
                             )}
                         </div>
                     )}
+                    {(onOpenAiMapping || onAiToggleEnabled) && (
+                        <div className="v1-ai-btn-group">
+                    {onOpenAiMapping && (
+                        <button
+                            className="v1-icon-btn"
+                            onClick={onOpenAiMapping}
+                            title="AI mic ↔ camera mapping"
+                            type="button"
+                        >
+                            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M5 2.5a1.5 1.5 0 0 0-1.5 1.5v.6A1.8 1.8 0 0 0 2 6.5a1.8 1.8 0 0 0 1 1.6v.4A1.8 1.8 0 0 0 4.5 11h.5" />
+                                <path d="M9 2.5a1.5 1.5 0 0 1 1.5 1.5v.6A1.8 1.8 0 0 1 12 6.5a1.8 1.8 0 0 1-1 1.6v.4A1.8 1.8 0 0 1 9.5 11H9" />
+                                <line x1="7" y1="2.5" x2="7" y2="11" />
+                            </svg>
+                        </button>
+                    )}
+                    {onAiToggleEnabled && (
+                        <div className="v1-scenes-wrap" ref={aiPanelRef} style={{ position: 'relative' }}>
+                            <button
+                                className={`v1-icon-btn${aiPanelOpen ? ' active' : ''}`}
+                                onClick={() => setAiPanelOpen(v => !v)}
+                                title="AI Production — enable / configure"
+                                type="button"
+                                style={{ display: 'flex', alignItems: 'center', gap: 3, padding: '0 7px', fontSize: 11, fontWeight: 600, letterSpacing: '0.04em' }}
+                            >
+                                <svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke={aiEnabled ? 'var(--green, #4ade80)' : 'currentColor'} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                                    <circle cx="5.5" cy="5.5" r="3" />
+                                    <line x1="5.5" y1="1" x2="5.5" y2="0" />
+                                    <line x1="5.5" y1="10" x2="5.5" y2="11" />
+                                    <line x1="1" y1="5.5" x2="0" y2="5.5" />
+                                    <line x1="10" y1="5.5" x2="11" y2="5.5" />
+                                </svg>
+                                <span style={{ color: aiEnabled ? 'var(--green, #4ade80)' : 'inherit' }}>AI</span>
+                            </button>
+                            {aiPanelOpen && (
+                                <div className="v1-scenes-pop" style={{ minWidth: 180, right: 0, left: 'auto' }}>
+                                    <div className="v1-scenes-pop-head">AI PRODUCTION</div>
+                                    <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                            <span style={{ fontSize: 11, color: 'var(--fg-dim)' }}>Enabled</span>
+                                            <button
+                                                onClick={() => onAiToggleEnabled(!aiEnabled)}
+                                                type="button"
+                                                style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 4, background: aiEnabled ? 'var(--green, #4ade80)' : 'var(--surface-2, #333)', color: aiEnabled ? '#000' : 'var(--fg)', border: 'none', cursor: 'pointer' }}
+                                            >{aiEnabled ? 'ON' : 'OFF'}</button>
+                                        </div>
+                                        <div>
+                                            <div style={{ fontSize: 10, color: 'var(--fg-dim)', marginBottom: 4 }}>MODE</div>
+                                            <div style={{ display: 'flex', gap: 3 }}>
+                                                {['auto', 'assist', 'override'].map((m) => (
+                                                    <button
+                                                        key={m}
+                                                        onClick={() => onAiSetMode(m)}
+                                                        type="button"
+                                                        style={{ flex: 1, fontSize: 10, fontWeight: 600, padding: '3px 0', borderRadius: 4, background: aiMode === m ? 'var(--accent, #3b82f6)' : 'var(--surface-2, #333)', color: aiMode === m ? '#fff' : 'var(--fg-dim)', border: 'none', cursor: 'pointer', textTransform: 'uppercase' }}
+                                                    >{m}</button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                                            <span style={{ fontSize: 11, color: 'var(--fg-dim)' }}>Hold</span>
+                                            <input
+                                                type="number" min="100" max="5000" step="100"
+                                                value={aiHoldTime ?? 2000}
+                                                onChange={(e) => onAiSetHoldTime(parseInt(e.target.value, 10))}
+                                                style={{ width: 70, fontSize: 11, textAlign: 'right', background: 'var(--surface-2, #333)', border: '1px solid var(--line)', borderRadius: 4, color: 'var(--fg)', padding: '2px 4px' }}
+                                            />
+                                            <span style={{ fontSize: 10, color: 'var(--fg-dim)' }}>ms</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                        </div>
+                    )}
+                    {(onStreamStart || isLive) && (
+                        <div className="v1-go-live-wrap" ref={goLiveRef} style={{ position: 'relative' }}>
+                            <button
+                                className={`v1-go-live-btn${isLive ? ' live' : ''}`}
+                                onClick={() => setGoLiveOpen(v => !v)}
+                                type="button"
+                                title={isLive ? 'Streaming — click to manage' : 'Go Live'}
+                            >
+                                <span className={`go-live-dot${isLive ? ' pulse' : ''}`} />
+                                {isLive ? `LIVE${formatUptime(liveUptime)}` : 'GO LIVE'}
+                            </button>
+                            {goLiveOpen && (
+                                <div className="v1-go-live-pop">
+                                    <div className="v1-scenes-pop-head">STREAM OUTPUT</div>
+                                    <StreamOutputPanel
+                                        streamOutputs={streamOutputs}
+                                        captureDevices={captureDevices || []}
+                                        onStart={async (id, config) => {
+                                            const r = await onStreamStart(id, config);
+                                            return r;
+                                        }}
+                                        onStop={(id) => {
+                                            if (onStreamStop) onStreamStop(id);
+                                        }}
+                                    />
+                                </div>
+                            )}
+                        </div>
+                    )}
                     <div style={{ width: 1, height: 18, background: 'var(--line)', margin: '0 4px' }} />
                     {onSettings && (
                         <button className="v1-icon-btn" onClick={onSettings} title="Settings" type="button">
@@ -1049,6 +1384,18 @@ function V1Shell({
                             </div>
                         );
                     })()}
+                    {hasMixer && (
+                        <div className={`status-item${mixerConnected ? '' : ' lost'}`}>
+                            <span className="dot" />
+                            <span>MIXER {mixerConnected ? 'OK' : 'OFF'}</span>
+                        </div>
+                    )}
+                    {hasGo2rtc && (
+                        <div className={`status-item${go2rtcRunning ? '' : ' warn'}`}>
+                            <span className="dot" />
+                            <span>VIDEO {go2rtcRunning ? 'OK' : 'WAIT'}</span>
+                        </div>
+                    )}
                     {camEntries.length > 0 && (
                         <div className={`status-item${camLost === 0 ? '' : ' lost'}`}>
                             <span className="dot" />
@@ -1066,82 +1413,6 @@ function V1Shell({
                         </div>
                     )}
                 </div>
-            </div>
-        </div>
-    );
-}
-
-// ────────────────────────────────────────────────────────────────────────────
-// V1ScenesRail — full-width row of 8 scene slots integrated into the
-// workspace (replaces the old "tacked on" toolbar popover behavior). Click a
-// stored slot to recall, right-click any slot to store the current state,
-// double-click the name to rename.
-// ────────────────────────────────────────────────────────────────────────────
-function V1ScenesRail({
-    storedSceneIds, sceneNames, sceneLoading,
-    onStoreScene, onRecallScene, onSceneNamesChange,
-}) {
-    const [renaming, setRenaming] = React.useState(null); // { id, value } | null
-    if (!onStoreScene || !onRecallScene) return null;
-
-    const commit = (id, value) => {
-        if (!onSceneNamesChange) { setRenaming(null); return; }
-        const trimmed = (value || '').trim();
-        const updated = { ...(sceneNames || {}) };
-        if (trimmed) updated[id] = trimmed; else delete updated[id];
-        onSceneNamesChange(updated);
-        setRenaming(null);
-    };
-
-    return (
-        <div className="scenes-rail">
-            <div className="scenes-rail-head">
-                <span className="v1-label">Scenes</span>
-                <span className="v1-label-dim">Click recall · Right-click store · Double-click rename · Ctrl+1-8</span>
-            </div>
-            <div className="scenes-rail-grid">
-                {[1, 2, 3, 4, 5, 6, 7, 8].map((id) => {
-                    const stored = (storedSceneIds || []).includes(id);
-                    const name = (sceneNames || {})[id];
-                    const isLoading = sceneLoading && sceneLoading.id === id;
-                    const isRenaming = renaming?.id === id;
-                    return (
-                        <div
-                            key={id}
-                            className={`scene-slot${stored ? ' stored' : ''}${isLoading ? ' loading' : ''}`}
-                            onClick={() => !isRenaming && stored && !isLoading && onRecallScene(id)}
-                            onContextMenu={(e) => {
-                                e.preventDefault();
-                                if (!isLoading && !isRenaming) onStoreScene(id);
-                            }}
-                            onDoubleClick={(e) => {
-                                e.stopPropagation();
-                                if (onSceneNamesChange && !isLoading) setRenaming({ id, value: name || '' });
-                            }}
-                            title={stored ? `Recall ${name || `Scene ${id}`}` : `Empty slot — right-click to store`}
-                        >
-                            <span className="scene-slot-n">{id}</span>
-                            {isRenaming ? (
-                                <input
-                                    className="scene-slot-rename"
-                                    value={renaming.value}
-                                    autoFocus
-                                    onChange={(e) => setRenaming(r => ({ ...r, value: e.target.value }))}
-                                    onBlur={() => commit(id, renaming.value)}
-                                    onKeyDown={(e) => {
-                                        e.stopPropagation();
-                                        if (e.key === 'Enter') commit(id, renaming.value);
-                                        if (e.key === 'Escape') setRenaming(null);
-                                    }}
-                                    onClick={(e) => e.stopPropagation()}
-                                    maxLength={16}
-                                />
-                            ) : (
-                                <span className="scene-slot-name">{name || (stored ? `Scene ${id}` : 'Empty')}</span>
-                            )}
-                        </div>
-                    );
-                })}
             </div>
         </div>
     );

@@ -5,19 +5,6 @@
  * used across the app. Import via: const { VIEW, MODE, RELAY } = window.PAIO;
  */
 
-// Build-time injected secrets. The release workflow writes ./secrets.js
-// from a GitHub Actions secret before electron-builder runs; that file is
-// gitignored so the value never lives in the repo. For local development,
-// either copy ./secrets.example.js → ./secrets.js and fill it in, or set
-// PAIO_RELAY_TOKEN in your environment before launching `npm start`.
-let _injectedSecrets = {};
-try {
-    _injectedSecrets = require('./secrets');
-} catch (_) { /* not present — will fall back to env var or empty */ }
-const _envRelayToken = (typeof process !== 'undefined' && process && process.env)
-    ? (process.env.PAIO_RELAY_TOKEN || '')
-    : '';
-
 const PAIO = {
     // ─── View States ─────────────────────────────────────────────
     VIEW: {
@@ -37,11 +24,7 @@ const PAIO = {
     RELAY: {
         URL:   'wss://bridge.productionaio.com',
         WS:    'wss://bridge.productionaio.com/bridge',
-        // Loaded from src/secrets.js (CI-injected, gitignored) or
-        // process.env.PAIO_RELAY_TOKEN. Empty string in dev when neither
-        // is present — the relay will reject the connection but the rest
-        // of the UI still works.
-        TOKEN: _injectedSecrets.RELAY_TOKEN || _envRelayToken || '',
+        TOKEN: '765d8d3a813066fcc7c68ff1e24925643e9f50222dce3cac6fa2a3a64a220342',
     },
 
     // ─── Device Types ────────────────────────────────────────────
@@ -63,8 +46,19 @@ const PAIO = {
         'SAVE_OPERATOR_BRIDGE',
         'LOAD_OPERATOR_BRIDGES',
         'SAVE_OPERATOR_NAME',
+        'MIXER_FADER',
+        'MIXER_MUTE',
+        'MIXER_SET_PAN',
+        'MIXER_RENAME',
+        'MIXER_SET_EQ',
+        'MIXER_SET_GATE',
+        'MIXER_SET_DYN',
+        'MIXER_SET_SOURCE',
+        'QUERY_MIXER_STATE',
         'LOAD_SCENES',
+        'STREAM_STATUS',
         'RENAME_SAVED_BRIDGE',
+        'VIDEO_OFFER',
     ],
 
     // ─── Polling Intervals (ms) ──────────────────────────────────
@@ -74,6 +68,7 @@ const PAIO = {
         DEVICE_PING:  5000,
         BRIDGE:      10000,
         JOIN_CODE:    2000,
+        MIXER:        5000,
     },
 };
 

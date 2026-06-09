@@ -12,31 +12,20 @@ BIN_DIR="$(cd "$(dirname "$0")/.." && pwd)/build/bin"
 mkdir -p "$BIN_DIR"
 
 download() {
-    local name="$1"
+    local name="$1"        # bare binary name, e.g. go2rtc_mac_arm64
     local out="$BIN_DIR/$name"
     if [[ -f "$out" && -s "$out" ]]; then
         echo "✓ $name already present — skipping"
         return 0
     fi
-    # The GitHub release ships zipped archives, not bare binaries. Each zip
-    # contains a single file named `go2rtc` (no platform suffix), so we
-    # download to a tempdir, unzip, then rename to the platform-specific
-    # filename our package.json extraResources expects.
-    local tmp_zip
-    tmp_zip="$(mktemp -t "go2rtc-${name}-XXXXXX").zip"
-    local tmp_dir
-    tmp_dir="$(mktemp -d -t "go2rtc-${name}-XXXXXX")"
-    echo "↓ Downloading ${name}.zip ..."
-    curl -fsSL "$BASE_URL/${name}.zip" -o "$tmp_zip"
-    unzip -oq "$tmp_zip" -d "$tmp_dir"
-    if [[ ! -f "$tmp_dir/go2rtc" ]]; then
-        echo "✗ Expected 'go2rtc' inside ${name}.zip — archive layout changed?" >&2
-        rm -rf "$tmp_zip" "$tmp_dir"
-        return 1
-    fi
-    mv "$tmp_dir/go2rtc" "$out"
+    echo "↓ Downloading $name ..."
+    local tmpzip
+    tmpzip="$(mktemp /tmp/go2rtc_XXXXXX.zip)"
+    curl -fsSL "$BASE_URL/${name}.zip" -o "$tmpzip"
+    unzip -o "$tmpzip" "$name" -d "$BIN_DIR" >/dev/null 2>&1 \
+        || unzip -o "$tmpzip" -d "$BIN_DIR" >/dev/null 2>&1
+    rm -f "$tmpzip"
     chmod +x "$out"
-    rm -rf "$tmp_zip" "$tmp_dir"
     echo "✓ $name → $out"
 }
 

@@ -22,7 +22,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
-const GITHUB_OWNER = 'productionaio';
+const GITHUB_OWNER = 'augusteye';
 const GITHUB_REPO = 'productionaio';
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
 const MIRROR_DIR = process.env.MIRROR_DIR || '/var/www/updates';
