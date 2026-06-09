@@ -1,34 +1,118 @@
-# ProductionAIO — Claude Code Memory
+# ProductionAIO — Claude Code Memory (STABLE repo)
 
-## Project Overview
+## Canonical identity
+
+This is **`productionaio/productionaio`** — the **stable** repo. **This is what
+ships to customers** via the electron-updater auto-updater. If you are changing
+code that real installs will pull, you are in the right place.
 
 - **App:** Production AIO — Universal Remote Console for Church Production
 - **Stack:** Electron + vanilla JS frontend, Python backend (PyInstaller-bundled)
-- **Repo:** `productionaio/productionaio` (private)
-- **Current version:** 1.1.2
-- **Package manager:** npm
 - **Entry point:** `main.js`
+- **Package manager:** npm
 
-## Key Architecture
+> Feature work does **not** start here. It happens on the **dev** repo
+> (`productionaio/productionaio-dev`, cloned with the `dev-origin` remote in this
+> same nested clone) and is promoted in. See **Promote-from-dev** below.
 
-- Electron app with `electron-updater` for auto-updates
-- Python backend in `py_backend/` bundled via PyInstaller (`paio-backend.spec`)
-- Update mirror VPS at `updates.productionaio.com` (Hetzner CPX11; IP managed in private ops repo)
-- Mirror sync script: `relay/update-mirror.js` (systemd timer every 5 min + triggered on release)
-- CI/CD: GitHub Actions (`.github/workflows/release.yml` builds Mac arm64 + Windows x64)
+## Active version
 
-## Website Repo
+- **v1.4.13** is the version currently live to customers.
+- **v1.4.14** is the in-flight security patch (already bumped on `origin/main` —
+  `package.json` reads `1.4.14`). It carries two fixes:
+  - **Path-traversal fix in `main.js:1979`** — a `sanitizeRelPath` guard. **Do
+    not remove or weaken `sanitizeRelPath`** when touching that area; it is the
+    whole point of the patch.
+  - **`RELAY_SECRET` is fail-closed** — there is **no default**; if it is unset
+    the relay path refuses to operate rather than running open. Keep it that way.
 
-The productionaio.com website lives in a **separate private repo**: `productionaio/productionaio-website`
+## Branch state — no dirty branches
 
-- Edit website files there, not in the main app repo
-- Push to main → auto-deploys to VPS via GitHub Actions (deploy.yml)
-- Deploy key: `github-actions-productionaio-website` (Ed25519, added to VPS authorized_keys)
-- VPS_SSH_KEY secret is set in the productionaio-website repo settings
-- Website files on VPS: /opt/productionaio-web/public/
-- Website Express server: /opt/productionaio-web/server.js
+The clone is **clean on `main`**. The long-lived dirty branch
+`fix/auth-signin-ui` was archived to **`archive/auth-signin-ui-2026-06`** and
+pushed to `origin` on **2026-06-09**. There is nothing you are expected to
+"finish" on a stray local branch — start fresh from `origin/main`.
 
-## Build Commands
+## Local clone layout
+
+- This clone: `/Users/jordanbethel/Documents/productionaio/productionaio`
+- Note the **nested layout**: the parent `…/Documents/productionaio/` is just a
+  folder that also holds sibling worktrees (`productionaio-polish`,
+  `productionaio-ptz-fix`). The real app repo is the nested
+  `productionaio/productionaio`.
+
+## Deploy / release
+
+Release is driven by **GitHub Actions on tag push** (`.github/workflows/release.yml`
+builds Mac arm64 + x64 and Windows x64). Auto-update is via **electron-updater**.
+
+- **Wall time ~16–18 min**, dominated by Mac notarization/stapling.
+- **`scripts/refresh-latest-mac-yml.py` is critical (from PR #29).** It runs
+  **after both architectures are stapled** so that the x64 size/hash in
+  `latest-mac.yml` matches the **actual** stapled DMG. Before this fix, x64
+  installs got a size-mismatch and auto-update broke.
+  **NEVER reorder the staple → yml-refresh steps** in the workflow without
+  re-verifying this; the refresh must come last.
+- Do **not** `gh release create` manually — electron-builder makes a draft,
+  uploads assets, then publishes. A pre-existing non-draft release makes it skip
+  uploads and you get an empty release.
+
+### Auto-update feed
+
+- Served from **`updates.productionaio.com`** — a VPS mirror (178.156.243.186)
+  backed by the GitHub release assets. `.github/workflows/sync-mirror.yml` keeps
+  it in sync.
+- The post-1.4.13 audit confirmed the feed is **healthy**.
+
+## VPS
+
+- SSH via the **`productionaio-vps`** alias (root, dedicated key). Hosts the
+  website + the update-feed mirror.
+
+## Credentials
+
+All service creds live in **`~/.productionaio/credentials.env`** (mode `0600`).
+Source them with:
+
+```bash
+set -a; source ~/.productionaio/credentials.env; set +a
+```
+
+Includes `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID_PRODUCTIONAIO`,
+`GITHUB_PAT_TOKEN`, and Stripe live + test keys. **Never echo the values.**
+
+## Promote-from-dev workflow
+
+Feature work happens on the **dev** repo (`productionaio-dev`, reachable here via
+the `dev-origin` remote). When a feature is proven, run — **from the dev repo** —
+
+```bash
+scripts/promote-to-stable.sh feat/<name>
+```
+
+which cherry-picks just that feature onto a fresh branch off this repo's `main`
+and opens a **draft PR here** for the normal stable review → merge → tag →
+release flow. (`PROMOTING.md` and `promote-to-stable.sh` live in the **dev**
+repo, not this one.)
+
+## Relay
+
+The **`relay/`** directory is the cloud broker that lets remote operators control
+the app. Its deploy is **`.github/workflows/relay-deploy.yml`** — this is the
+**relay** deploy, distinct from the website deploy (the website lives in a
+separate repo; see below). Don't confuse it with the website-deploy workflow that
+was removed from the dev tree.
+
+## Critical security notes for future Claude
+
+- **Preserve `sanitizeRelPath`** (`main.js:1979`) — the v1.4.14 path-traversal
+  fix depends on it.
+- **`RELAY_SECRET` is fail-closed** — no default; unset means refuse, not
+  run-open.
+- **`sandbox: false` on the `BrowserWindow` is a known, not-yet-fixed issue.**
+  Don't assume the renderer is sandboxed.
+
+## Build commands
 
 ```bash
 npm start              # Run in dev mode
@@ -37,69 +121,8 @@ npm run build:mac      # Build Mac installer (runs build:py first)
 npm run dist           # Full build (py + electron-builder)
 ```
 
-## Release SOP
+## Pointers (source of truth for the long list)
 
-### Quick Reference
-
-1. **Feature branch** — make changes on `claude/...` branch
-2. **Bump version** — `npm version <new-version> --no-git-tag-version`
-3. **Commit & push** the feature branch
-4. **Create PR** → `main`, merge it
-5. **Tag & push** (triggers release workflow):
-   ```bash
-   git checkout main && git pull origin main
-   git tag v<version>
-   git push origin v<version>
-   ```
-6. **Verify** (~3-5 min):
-   ```bash
-   gh run list --repo productionaio/productionaio --limit 3
-   gh release view v<version> --repo productionaio/productionaio
-   ```
-7. **Check mirror**:
-   ```bash
-   curl -s https://updates.productionaio.com/latest.yml | head -3
-   curl -s https://updates.productionaio.com/latest-mac.yml | head -3
-   ```
-
-### Critical: Do NOT `gh release create` manually
-electron-builder creates a draft release, uploads assets, then publishes. A pre-existing non-draft release causes electron-builder to skip uploads → empty release.
-
-### Expected Release Assets
-- `Production-AIO-Setup-<ver>.exe` + `.blockmap`
-- `Production-AIO-<ver>-Mac-arm64.dmg` + `.blockmap`
-- `latest.yml` + `latest-mac.yml` (auto-update manifests)
-- Mac `.zip` + `.zip.blockmap`
-
-### Mirror Troubleshooting
-```bash
-# Force re-sync
-ssh root@updates.productionaio.com "systemctl start paio-update-mirror.service"
-# Clear stale manifests
-ssh root@updates.productionaio.com "rm /var/www/updates/latest*.yml && systemctl start paio-update-mirror.service"
-```
-
-## Common Pitfalls
-
-| Problem | Fix |
-|---------|-----|
-| Release has no installers | Delete release, re-run workflow |
-| Mirror shows old version | Clear `.yml` files on VPS, re-sync |
-| "Restart & Update" does nothing | Ensure `quitAndInstall(false, true)` |
-| Auto-update check fails on private repo | Falls back to mirror — ensure mirror synced |
-| Black screen on startup | Check `main.js` for duplicate function defs or syntax errors |
-
-## Known Pitfalls
-
-### ATEM reconnect thread leak (fixed in v1.0.3)
-`atem_client.py` runs a reconnect loop. Every failed attempt previously created a new `ATEMMax()` instance without calling `.disconnect()` on the old one. Over hours of retries this stacked hundreds of leaked PyATEMMax threads causing ~1300% CPU usage even with the app closed.
-
-**Rule:** Always call `switcher.disconnect()` before reassigning or discarding an `ATEMMax` instance. The reconnect loop must disconnect before creating a new instance.
-
-### X32 meter thread leak (fixed in v1.0.3)
-`x32_client.py` spawned a 20Hz meter polling thread on every connect but only joined `_keepalive_thread` and `_listener_thread` on disconnect — `_meter_thread` was silently leaked.
-
-**Rule:** Any thread started in a connect/setup method must be explicitly joined or stopped in the corresponding disconnect/teardown method.
-
-### Backend doesn't terminate on app crash (fixed in v1.0.3)
-The Python backend blocked on `zmq.recv_string()` which swallows SIGTERM (pyzmq retries on EINTR). A daemon watchdog thread now checks the Electron parent PID every 5 seconds and calls `sys.exit(0)` if the parent is gone.
+- **`~/Documents/paio-product-audit-2026-06/MASTER.md`** — local, **outside this
+  repo** — the authoritative long-term findings/audit list.
+- The **dev** repo's **`PROMOTING.md`** — the promotion process in full.
