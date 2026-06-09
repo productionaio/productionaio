@@ -31,7 +31,16 @@ const path = require('path');
 
 // ─── Config ─────────────────────────────────────────────────────────
 const PORT = parseInt(process.env.PORT || '3100', 10);
-const RELAY_SECRET = process.env.RELAY_SECRET || 'changeme';
+// Fail closed: no default. A blank/missing RELAY_SECRET in production would
+// otherwise let the relay accept a well-known default token. Refuse to start.
+const RELAY_SECRET = process.env.RELAY_SECRET;
+if (!RELAY_SECRET || !RELAY_SECRET.trim()) {
+  console.error('\n  ✖ RELAY_SECRET is not set.');
+  console.error('    Set it in the relay .env (see .env.example):');
+  console.error('      RELAY_SECRET=<32 bytes hex; openssl rand -hex 32>');
+  console.error('    Refusing to start without it.\n');
+  process.exit(1);
+}
 const HEARTBEAT_INTERVAL = 30000;
 const BRIDGE_TIMEOUT = 90000;
 
@@ -1073,6 +1082,6 @@ server.listen(PORT, () => {
   console.log(`  Web Operator:  http://localhost:${PORT}/operator/`);
   console.log(`  API:           http://localhost:${PORT}/api/bridges`);
   console.log(`  Known bridges: http://localhost:${PORT}/api/known-bridges`);
-  console.log(`\n  RELAY_SECRET: ${RELAY_SECRET === 'changeme' ? '⚠️  DEFAULT' : '✅ custom'}`);
+  console.log(`\n  RELAY_SECRET: ✅ set`);
   console.log(`  Registry:    ${Object.keys(bridgeRegistry).length} known bridges\n`);
 });
