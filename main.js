@@ -1927,6 +1927,54 @@ ipcMain.handle('import-project', async () => {
 const _thumbsRoot = () => path.join(app.getPath('userData'), 'preset-thumbs');
 const _slug = (s) => String(s || 'default').replace(/[^a-z0-9_-]+/gi, '_').slice(0, 80);
 
+// Resolve a renderer-supplied relative thumb path against the thumbs root and
+// guarantee it cannot escape that root. A compromised renderer could otherwise
+// pass `../../etc/passwd` (read) or `../../../some-dir` (recursive delete).
+// Returns the safe absolute path, or throws. Used by every thumb handler so the
+// write/load/delete paths can't drift apart.
+const sanitizeRelPath = (relPath) => {
+    if (typeof relPath !== 'string' || !relPath) {
+        throw new Error('path required');
+    }
+    // Normalize Windows separators so `..` / absolute checks catch `\\..\\` too.
+    const norm = relPath.replace(/\\/g, '/');
+    if (path.posix.isAbsolute(norm) || path.win32.isAbsolute(relPath)) {
+        throw new Error('absolute path rejected');
+    }
+    if (norm.split('/').some((seg) => seg === '..')) {
+        throw new Error('parent traversal rejected');
+    }
+    const root = _thumbsRoot();
+    const abs = path.resolve(root, norm);
+    // Re-verify post-resolution: defends against any encoded/normalized
+    // traversal that slipped past the textual checks above.
+    const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
+    if (abs !== root && !abs.startsWith(rootWithSep)) {
+        throw new Error('path escapes thumbs root');
+    }
+    return abs;
+};
+
+// Smoke checks (run with PAIO_THUMB_PATH_SELFTEST=1):
+//   sanitizeRelPath('../../etc/passwd')          -> throws (parent traversal)
+//   sanitizeRelPath('/etc/passwd')               -> throws (absolute)
+//   sanitizeRelPath('..\\..\\secret')            -> throws (backslash traversal)
+//   sanitizeRelPath('foo/../../bar')             -> throws (embedded ..)
+//   sanitizeRelPath('profile/cam/still_0.jpeg')  -> <thumbsRoot>/profile/cam/still_0.jpeg
+if (process.env.PAIO_THUMB_PATH_SELFTEST === '1') {
+    const mustThrow = (p) => { try { sanitizeRelPath(p); return false; } catch (_) { return true; } };
+    const ok = [
+        mustThrow('../../etc/passwd'),
+        mustThrow('/etc/passwd'),
+        mustThrow('..\\..\\secret'),
+        mustThrow('foo/../../bar'),
+        mustThrow(''),
+        !mustThrow('profile/cam/still_0.jpeg'),
+        !mustThrow('profile/cam/anim_0'),
+    ].every(Boolean);
+    safeLog(`[thumb-path] self-test ${ok ? 'passed' : 'FAILED'}`);
+}
+
 ipcMain.handle('preset-thumb-base-url', async () => {
     // file:// URL that the renderer prepends to relative thumb paths.
     return 'file://' + _thumbsRoot().replace(/\\/g, '/') + '/';
@@ -1936,7 +1984,9 @@ ipcMain.handle('preset-thumb-save', async (event, args) => {
     try {
         const { profileName, cameraId, slot, kind, dataUrl, frames, fps } = args || {};
         if (!cameraId || slot == null) return { status: 'error', message: 'cameraId+slot required' };
-        const dir = path.join(_thumbsRoot(), _slug(profileName), _slug(cameraId));
+        // Components are slugged (no dots/slashes), but route through the shared
+        // sanitizer so write/load/delete all resolve paths the same way.
+        const dir = sanitizeRelPath(path.posix.join(_slug(profileName), _slug(cameraId)));
         fs.mkdirSync(dir, { recursive: true });
         const decode = (u) => {
             const m = /^data:image\/[a-z]+;base64,(.+)$/i.exec(u || '');
@@ -1981,7 +2031,7 @@ ipcMain.handle('preset-thumb-load-anim', async (event, { path: relPath }) => {
     // frame URL list. Stills are loaded directly via <img src=file://...>.
     try {
         if (!relPath) return { status: 'error', message: 'path required' };
-        const animDir = path.join(_thumbsRoot(), relPath);
+        const animDir = sanitizeRelPath(relPath);
         const manifestFile = path.join(animDir, 'manifest.json');
         if (!fs.existsSync(manifestFile)) return { status: 'error', message: 'manifest missing' };
         const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
@@ -1994,7 +2044,7 @@ ipcMain.handle('preset-thumb-load-anim', async (event, { path: relPath }) => {
 ipcMain.handle('preset-thumb-delete', async (event, { path: relPath }) => {
     try {
         if (!relPath) return { status: 'ok' };
-        const abs = path.join(_thumbsRoot(), relPath);
+        const abs = sanitizeRelPath(relPath);
         // rmSync handles both files (stills) and directories (anim).
         try { fs.rmSync(abs, { recursive: true, force: true }); } catch (_) {}
         return { status: 'ok' };
