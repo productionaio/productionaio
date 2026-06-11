@@ -219,9 +219,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ls -lh dist/*.dmg dist/*.blockmap dist/latest-mac.yml
+          ls -lh dist/*.dmg dist/*.zip dist/*.blockmap dist/latest-mac.yml
           gh release upload "${{ github.ref_name }}" \
-            dist/*.dmg dist/*.blockmap dist/latest-mac.yml \
+            dist/*.dmg dist/*.zip dist/*.blockmap dist/latest-mac.yml \
             --repo productionaio/productionaio --clobber
 
   # ── Windows x64 ───────────────────────────────────────────────────────────
