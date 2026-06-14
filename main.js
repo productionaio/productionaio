@@ -196,8 +196,14 @@ function activateLicenseKey(input) {
 const DEVICE_TOKEN_SECRET = 'paio-DT-9f3a8b2c5e6d40718aabd9e5f3104872e';
 const AUTH_SIGN_IN_URL = 'https://productionaio.com/app-auth';
 const AUTH_PORTAL_URL = 'https://app.productionaio.com/portal.html';
-const AUTH_SUBSCRIBE_ANNUAL_URL = 'https://buy.stripe.com/3cIbJ2gBjeu3d0t5MbfEk01';
-const AUTH_SUBSCRIBE_MONTHLY_URL = 'https://buy.stripe.com/bJefZibgZ1Hh4tXa2rfEk02';
+// Route subscribe through the website's /api/checkout (via the pricing page's
+// autoCheckout handler) rather than the bare Stripe Payment Links. Payment
+// Links always mint a brand-new customer with a fresh 30-day trial, so sending
+// an existing/expired customer there restarts their trial (repeat-trial leak)
+// and ignores their Customer Portal. /api/checkout detects a linked Stripe
+// customer and drops them into the Portal's "add payment method" flow instead.
+const AUTH_SUBSCRIBE_ANNUAL_URL = 'https://productionaio.com/pricing?autoCheckout=annual';
+const AUTH_SUBSCRIBE_MONTHLY_URL = 'https://productionaio.com/pricing?autoCheckout=monthly';
 // Active (paid) tokens get a longer offline grace — a touring engineer can be
 // disconnected for a week and still launch. Trialing tokens get a tighter 72h
 // window because a user without a card on file can drift a long way past a
