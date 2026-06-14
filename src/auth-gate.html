@@ -253,8 +253,21 @@
             message.className = 'message ' + kind;
         }
 
+        // Swap the annual button between the free-trial offer (new users) and a
+        // plain paid Subscribe (returning customers who already used their one
+        // free trial). Showing "Start 30-day free trial" to an expired customer
+        // both misled them and — via the old Payment Link routing — actually
+        // minted a second trial. The label is purely cosmetic now that routing
+        // goes through /api/checkout, but it must not promise a trial they
+        // can't have.
+        function setAnnualOffer(alreadyTrialed) {
+            annualBtn.innerHTML = alreadyTrialed
+                ? 'Subscribe — Annual <span class="price-tag">$199 / yr</span>'
+                : 'Start 30-day free trial <span class="price-tag">$199 / yr</span>';
+        }
+
         function applyState(status) {
-            // status: { source, state, email?, daysRemaining?, offline? }
+            // status: { source, state, email?, daysRemaining?, offline?, alreadyTrialed? }
             statusPillSlot.innerHTML = '';
             emailLineEl.classList.add('hidden');
 
@@ -262,6 +275,12 @@
             const isClerkExpiredOther = status && status.source === 'clerk'
                 && status.state !== 'active' && status.state !== 'trialing' && status.state !== 'cancelled';
             const isTrialExpired = status && status.source === 'license' && status.state === 'expired';
+            // A linked Stripe customer with subscription history has already used
+            // their single free trial. Cancelled/expired clerk states imply this
+            // even if the flag is absent (older tokens), so treat them as trialed.
+            const alreadyTrialed = !!(status && (status.alreadyTrialed || isCancelled || isClerkExpiredOther));
+
+            setAnnualOffer(alreadyTrialed);
 
             if (isCancelled) {
                 statusPillSlot.innerHTML = '<span class="status-pill cancelled">Subscription ended</span>';
@@ -277,8 +296,13 @@
             } else if (isClerkExpiredOther || isTrialExpired) {
                 statusPillSlot.innerHTML = '<span class="status-pill expired">Trial ended</span>';
                 titleEl.textContent = 'Your trial has ended';
-                leadEl.textContent = 'Subscribe to continue using Production AIO, or sign in if you already have an account.';
+                leadEl.textContent = alreadyTrialed
+                    ? 'Your free trial is over. Subscribe to continue using Production AIO.'
+                    : 'Subscribe to continue using Production AIO, or sign in if you already have an account.';
                 signInBtn.textContent = 'Sign in';
+                // Already-trialed: no second free trial. Show paid Subscribe
+                // (annual) — routing through /api/checkout sends existing
+                // customers to the Customer Portal, not a fresh trial link.
                 annualBtn.classList.remove('hidden');
                 monthlyBtn.classList.remove('hidden');
                 if (status.email) {
@@ -287,7 +311,9 @@
                 }
             } else {
                 titleEl.textContent = 'Sign in to your account';
-                leadEl.textContent = 'Sign in to continue using Production AIO, or start a 30-day free trial.';
+                leadEl.textContent = alreadyTrialed
+                    ? 'Sign in to continue using Production AIO, or subscribe.'
+                    : 'Sign in to continue using Production AIO, or start a 30-day free trial.';
                 signInBtn.textContent = 'Sign in';
                 annualBtn.classList.remove('hidden');
                 monthlyBtn.classList.remove('hidden');
