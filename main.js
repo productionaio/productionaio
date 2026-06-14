@@ -297,6 +297,10 @@ function evaluateAuth() {
                     email: decoded.email || cache.email || null,
                     userId: decoded.userId,
                     expiresAt: decoded.expiresAt,
+                    // Surfaced by the server so the gate can suppress the
+                    // "Start 30-day free trial" offer for returning customers.
+                    alreadyTrialed: decoded.alreadyTrialed === true,
+                    internalAccess: decoded.internalAccess === true,
                 };
                 return authState;
             }
@@ -315,6 +319,8 @@ function evaluateAuth() {
                     email: decoded.email || cache.email || null,
                     userId: decoded.userId,
                     expiresAt: decoded.expiresAt,
+                    alreadyTrialed: decoded.alreadyTrialed === true,
+                    internalAccess: decoded.internalAccess === true,
                     offline: true,
                 };
                 return authState;
