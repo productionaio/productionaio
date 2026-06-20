@@ -279,6 +279,17 @@ function validateDeviceToken(token) {
     } catch (e) { return null; }
 }
 
+// Whole days until a trial ends, derived from the token's trialEnd (Unix epoch
+// seconds, emitted by the server only for trialing subscriptions). Returns null
+// when there's no trial end in the token (active/comped/expired states) and 0
+// once the end has already passed. Drives the TrialBanner countdown.
+function trialDaysRemaining(trialEndEpochSec) {
+    if (typeof trialEndEpochSec !== 'number' || !isFinite(trialEndEpochSec)) return null;
+    const ms = trialEndEpochSec * 1000 - Date.now();
+    if (ms <= 0) return 0;
+    return Math.ceil(ms / 86400000);
+}
+
 function evaluateAuth() {
     const cache = readAuthCache();
     if (cache && cache.token) {
@@ -301,6 +312,7 @@ function evaluateAuth() {
                     // "Start 30-day free trial" offer for returning customers.
                     alreadyTrialed: decoded.alreadyTrialed === true,
                     internalAccess: decoded.internalAccess === true,
+                    daysRemaining: trialDaysRemaining(decoded.trialEnd),
                 };
                 return authState;
             }
@@ -321,6 +333,7 @@ function evaluateAuth() {
                     expiresAt: decoded.expiresAt,
                     alreadyTrialed: decoded.alreadyTrialed === true,
                     internalAccess: decoded.internalAccess === true,
+                    daysRemaining: trialDaysRemaining(decoded.trialEnd),
                     offline: true,
                 };
                 return authState;
