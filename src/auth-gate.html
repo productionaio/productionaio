@@ -153,6 +153,10 @@
             cursor: pointer;
         }
         .footer a:hover { text-decoration: underline; }
+        .sign-out-line {
+            margin-bottom: 12px; padding-bottom: 12px;
+            border-bottom: 1px solid var(--metal-border);
+        }
         .hidden { display: none !important; }
         .key-toggle {
             margin-top: 6px;
@@ -226,6 +230,9 @@
         </form>
 
         <div class="footer">
+            <div class="sign-out-line hidden" id="sign-out-line">
+                Wrong account, or stuck on this screen? <a id="sign-out-link">Sign out</a>
+            </div>
             Need help? <a id="contact-link">hello@productionaio.com</a>
         </div>
     </div>
@@ -247,6 +254,8 @@
         const message = document.getElementById('message');
         const showKeyLink = document.getElementById('show-key-link');
         const contactLink = document.getElementById('contact-link');
+        const signOutLine = document.getElementById('sign-out-line');
+        const signOutLink = document.getElementById('sign-out-link');
 
         function showMessage(text, kind) {
             message.textContent = text;
@@ -270,6 +279,14 @@
             // status: { source, state, email?, daysRemaining?, offline?, alreadyTrialed? }
             statusPillSlot.innerHTML = '';
             emailLineEl.classList.add('hidden');
+
+            // Escape hatch: whenever a Clerk session is cached (any entitlement
+            // state — cancelled, expired, or even a stale/stuck verdict), offer a
+            // way out so a user trapped on the gate can sign out and retry with a
+            // different account instead of being stuck forever. Hidden on the
+            // fresh "Sign in" screen where there's nothing to sign out of.
+            const hasCachedSession = !!(status && (status.source === 'clerk' || status.email));
+            signOutLine.classList.toggle('hidden', !hasCachedSession);
 
             const isCancelled = status && status.source === 'clerk' && status.state === 'cancelled';
             const isClerkExpiredOther = status && status.source === 'clerk'
@@ -341,6 +358,13 @@
         });
         annualBtn.addEventListener('click', () => ipcRenderer.invoke('auth:open-subscribe-annual'));
         monthlyBtn.addEventListener('click', () => ipcRenderer.invoke('auth:open-subscribe-monthly'));
+        signOutLink.addEventListener('click', async () => {
+            // Clears the cached auth token in userData and relaunches the app so
+            // it lands back on a clean gate (main handler: 'auth:sign-out').
+            signOutLink.textContent = 'Signing out…';
+            try { await ipcRenderer.invoke('auth:sign-out'); }
+            catch (e) { signOutLink.textContent = 'Sign out'; }
+        });
 
         showKeyLink.addEventListener('click', (e) => {
             e.preventDefault();
