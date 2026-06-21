@@ -335,35 +335,20 @@ function renderRenewalEmail(key, nextRenewalDate) {
     return { html, text, subject: 'Your Production AIO license has renewed' };
 }
 
-// Cancellation / offboarding email. IMPORTANT — license keys do NOT expire in
-// the validator (main.js evaluateLicense returns 'licensed' as long as a valid
-// HMAC tag is on file). The honest framing is: subscription stops billing,
-// updates and support stop on the renewal date, the installed app keeps
-// running. Don't promise the key will stop working — the codebase doesn't
-// enforce that. This matches the pricing.html FAQ ("you keep using the version
-// you had on the day your license expired").
-function renderCancellationEmail(periodEndDate) {
+// Cancellation / offboarding email. Subscription access ends shortly after
+// cancellation — don't promise "keep using the version you have," that copy
+// belonged to the old one-time-license model.
+function renderCancellationEmail() {
     const supportEmail = 'admin@maybeimdreaming.com';
-    const dateStr = periodEndDate
-        ? periodEndDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
-        : null;
-    const sub = dateStr
-        ? `Your paid period runs through ${dateStr}. After that, you&rsquo;ll keep using the version you have, but stop receiving updates and email support until you renew.`
-        : 'You’ll keep using the version you have, but stop receiving updates and email support until you renew.';
-    const subText = dateStr
-        ? `Your paid period runs through ${dateStr}. After that, you'll keep using the version you have, but stop receiving updates and email support until you renew.`
-        : 'You\'ll keep using the version you have, but stop receiving updates and email support until you renew.';
 
     const text = [
-        'Hi there,',
+        'PRODUCTION AIO',
         '',
-        'Your Production AIO subscription has been cancelled.',
+        'Your subscription has been cancelled',
         '',
-        subText,
+        'Your access will end shortly. If this was a mistake or you\'d like to come back, reply to this email or write to ' + supportEmail + ' and we\'ll get you reactivated.',
         '',
-        'If this was a mistake, reply to this email or write to ' + supportEmail + ' and we\'ll get you reactivated.',
-        '',
-        '— Production AIO',
+        'Thanks for trying Production AIO.',
     ].join('\n');
 
     const html = `<!doctype html>
@@ -376,8 +361,8 @@ function renderCancellationEmail(periodEndDate) {
         </td></tr>
         <tr><td style="padding:8px 32px 24px;">
           <h1 style="margin:0 0 12px;font-size:22px;font-weight:500;letter-spacing:-0.01em;color:#1a1d22;">Your subscription has been cancelled</h1>
-          <p style="margin:0 0 16px;font-size:14.5px;line-height:1.55;color:#4a525c;">${sub}</p>
-          <p style="margin:0;font-size:14.5px;line-height:1.55;color:#4a525c;">If this was a mistake, reply to this email or write to <a href="mailto:${supportEmail}" style="color:#2563eb;text-decoration:none;">${supportEmail}</a> and we&rsquo;ll get you reactivated.</p>
+          <p style="margin:0 0 16px;font-size:14.5px;line-height:1.55;color:#4a525c;">Your access will end shortly. If this was a mistake or you&rsquo;d like to come back, reply to this email or write to <a href="mailto:${supportEmail}" style="color:#2563eb;text-decoration:none;">${supportEmail}</a> and we&rsquo;ll get you reactivated.</p>
+          <p style="margin:0;font-size:14.5px;line-height:1.55;color:#4a525c;">Thanks for trying Production AIO.</p>
         </td></tr>
       </table>
     </td></tr>
@@ -792,10 +777,8 @@ async function handleSubscriptionDeleted(event, res) {
         if (original && original.customerEmail) customerEmail = original.customerEmail;
     }
 
-    // current_period_end is the end of the last-paid cycle — i.e. when access
-    // would have ended if Stripe enforced it. Keys don't actually expire in
-    // main.js (see renderCancellationEmail comment), so this date is purely
-    // informational in the email copy.
+    // current_period_end is the end of the last-paid cycle. Kept on the record
+    // for ops/audit even though the email no longer references it.
     let periodEndDate = null;
     if (typeof subscription.current_period_end === 'number') {
         periodEndDate = new Date(subscription.current_period_end * 1000);
@@ -828,7 +811,7 @@ async function handleSubscriptionDeleted(event, res) {
     record.emailAttempts += 1;
     record.lastAttemptAt = new Date().toISOString();
     try {
-        const tpl = renderCancellationEmail(periodEndDate);
+        const tpl = renderCancellationEmail();
         const sendResult = await sendEmail(customerEmail, tpl);
         record.emailSent = true;
         record.emailSentAt = new Date().toISOString();
