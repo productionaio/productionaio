@@ -436,6 +436,11 @@ function handleAuthCallback(rawUrl) {
             authGateWindow.focus();
             try { authGateWindow.webContents.send('auth:status-changed', state); } catch (e) {}
         }
+        // Keep polling even while gated. The refresh endpoint authenticates with
+        // the cached HMAC token (no Clerk session needed), so a user who signed
+        // in mid-lapse (or while a card retry is pending) auto-unlocks on the
+        // next poll once Stripe flips them back to entitled.
+        startAuthRecheckTimer();
     }
 }
 
@@ -520,18 +525,41 @@ async function runEntitlementRecheck(reason) {
     const state = evaluateAuth();
     if (!authAllowsApp(state)) {
         // Subscription lapsed since the last token. Close the workspace and
-        // re-show the gate.
+        // re-show the gate — but DO NOT stop the recheck timer. A non-entitled
+        // status is frequently transient (a card decline that briefly flips
+        // past_due, a cancel+resub during trial, a Stripe API hiccup), and the
+        // poll is what upgrades the user back to entitled. Killing it here was a
+        // trapdoor: the user stayed locked on the gate until a manual
+        // re-sign-in. Lock the UI, keep polling.
         if (mainWindow && !mainWindow.isDestroyed()) {
             try { mainWindow.webContents.send('auth:status-changed', state); } catch (e) {}
             try { mainWindow.close(); } catch (e) {}
             mainWindow = null;
         }
-        stopAuthRecheckTimer();
         if (!authGateWindow || authGateWindow.isDestroyed()) {
             createAuthGateWindow();
+        } else {
+            try { authGateWindow.webContents.send('auth:status-changed', state); } catch (e) {}
         }
+        // Belt-and-suspenders: a non-entitled status must never leave the door
+        // permanently shut. Make sure the 6h poll is still scheduled.
+        if (!authRecheckInterval) startAuthRecheckTimer();
     } else if (mainWindow && !mainWindow.isDestroyed()) {
+        // Entitled and the workspace is already open — just refresh its status.
         try { mainWindow.webContents.send('auth:status-changed', state); } catch (e) {}
+    } else {
+        // Entitled, but the user is currently sitting on the gate (locked out by
+        // an earlier transient non-entitled verdict, or signed in while between
+        // subscriptions). Auto-unlock: close the gate and open the workspace —
+        // no manual re-sign-in required. Mirrors the auth-callback success path.
+        safeLog('🔐 recheck: entitlement recovered — auto-unlocking workspace');
+        if (authGateWindow && !authGateWindow.isDestroyed()) {
+            const w = authGateWindow;
+            authGateWindow = null;
+            try { w.close(); } catch (e) {}
+        }
+        startPythonBackend();
+        createWindow();
     }
 }
 
@@ -540,17 +568,25 @@ async function runEntitlementRecheck(reason) {
 // stays open but no longer authorizes — we close it and show the gate.
 function applyLockOnResume() {
     const state = evaluateAuth();
+    // Always ask the server for the truth on resume, regardless of cached state.
+    // The cache may be stale or hold a transient non-entitled verdict; we never
+    // trust it to keep someone locked out. If the live status is entitled, this
+    // recheck auto-unlocks the workspace (see runEntitlementRecheck); if it's
+    // still non-entitled, it refreshes the gate. Either way the door can reopen
+    // without a manual re-sign-in.
+    runEntitlementRecheck('resume').catch(() => {});
     if (authAllowsApp(state)) {
-        // Still entitled by cache; just trigger a fresh recheck.
-        runEntitlementRecheck('resume').catch(() => {});
+        // Still entitled by cache; the recheck above will confirm/refresh.
         return;
     }
-    safeLog('🔐 lock-on-resume: cached token no longer authorizes — locking');
+    safeLog('🔐 lock-on-resume: cached token no longer authorizes — locking (poll continues)');
     if (mainWindow && !mainWindow.isDestroyed()) {
         try { mainWindow.close(); } catch (e) {}
         mainWindow = null;
     }
-    stopAuthRecheckTimer();
+    // Keep the recheck timer alive so a recovered subscription auto-unlocks on
+    // the next poll. Stopping it here was the other half of the trapdoor.
+    if (!authRecheckInterval) startAuthRecheckTimer();
     if (!authGateWindow || authGateWindow.isDestroyed()) {
         createAuthGateWindow();
     } else {
