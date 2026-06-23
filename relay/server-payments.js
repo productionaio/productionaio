@@ -61,6 +61,10 @@ const STRIPE_PORTAL_CONFIG_ID = process.env.STRIPE_PORTAL_CONFIG_ID || null;
 const RESEND_API_KEY = process.env.RESEND_API_KEY || null;
 const EMAIL_FROM = process.env.EMAIL_FROM || 'noreply@productionaio.com';
 const EMAIL_FROM_FALLBACK = 'onboarding@resend.dev';
+// Replies to customer-facing transactional email go here — the live, monitored
+// inbox. `from` stays on the verified productionaio.com domain for
+// deliverability; only the Reply-To points at maybeimdreaming.com.
+const SUPPORT_REPLY_TO = 'admin@maybeimdreaming.com';
 const ISSUED_DIR = process.env.ISSUED_DIR || '/var/lib/paio-payments/issued';
 const CLERK_SECRET_KEY = process.env.CLERK_SECRET_KEY || null;
 // MUST match the DEVICE_TOKEN_SECRET hardcoded in main.js. Sourced from the
@@ -183,17 +187,22 @@ function findIssuanceForCustomer({ customerId, customerEmail }) {
 // ── Email sending (Resend) ──────────────────────────────────────────────────
 class DomainNotVerifiedError extends Error {}
 
-async function resendSend(from, to, subject, html, text) {
+async function resendSend(from, to, subject, html, text, replyTo) {
     if (!RESEND_API_KEY) {
         throw new Error('RESEND_API_KEY not set');
     }
+    // Keep `from` on the verified productionaio.com sending domain (SPF/DKIM),
+    // but route replies to the live admin@maybeimdreaming.com inbox — the
+    // @productionaio.com support inboxes are unmonitored.
+    const payload = { from, to, subject, html, text };
+    if (replyTo) payload.reply_to = replyTo;
     const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
             'Authorization': `Bearer ${RESEND_API_KEY}`,
             'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ from, to, subject, html, text }),
+        body: JSON.stringify(payload),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -211,7 +220,7 @@ async function resendSend(from, to, subject, html, text) {
 
 function renderLicenseEmail(key) {
     const downloadUrl = 'https://productionaio.com/download.html';
-    const supportEmail = 'support@productionaio.com';
+    const supportEmail = 'admin@maybeimdreaming.com';
 
     const text = [
         'Hi there,',
@@ -260,14 +269,14 @@ function renderLicenseEmail(key) {
     return { html, text, subject: 'Your Production AIO license key' };
 }
 
-async function sendEmail(toEmail, { subject, html, text }) {
+async function sendEmail(toEmail, { subject, html, text }, replyTo = SUPPORT_REPLY_TO) {
     try {
-        const result = await resendSend(EMAIL_FROM, toEmail, subject, html, text);
+        const result = await resendSend(EMAIL_FROM, toEmail, subject, html, text, replyTo);
         return { ok: true, from: EMAIL_FROM, id: result.id };
     } catch (err) {
         if (err instanceof DomainNotVerifiedError) {
             console.warn(`[email] FROM=${EMAIL_FROM} not verified in Resend; falling back to ${EMAIL_FROM_FALLBACK}. Verify the domain at https://resend.com/domains to remove the fallback.`);
-            const result = await resendSend(EMAIL_FROM_FALLBACK, toEmail, subject, html, text);
+            const result = await resendSend(EMAIL_FROM_FALLBACK, toEmail, subject, html, text, replyTo);
             return { ok: true, from: EMAIL_FROM_FALLBACK, id: result.id, fallback: true };
         }
         throw err;
