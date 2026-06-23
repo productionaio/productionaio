@@ -650,7 +650,7 @@ function AboutSection({ appVersion }) {
                     <button className="gsm-link" onClick={() => openExternal('https://productionaio.com/changelog')}>
                         Changelog →
                     </button>
-                    <button className="gsm-link" onClick={() => openExternal('mailto:hello@productionaio.com')}>
+                    <button className="gsm-link" onClick={() => openExternal('mailto:admin@maybeimdreaming.com')}>
                         Contact support →
                     </button>
                 </div>
