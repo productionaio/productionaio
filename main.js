@@ -1861,13 +1861,21 @@ ipcMain.handle('auth:get-status', async () => {
     return evaluateAuth();
 });
 
-ipcMain.handle('auth:sign-out', async () => {
+// Clear the Clerk device-token cache and relaunch onto the auth gate. Shared by
+// the auth gate's "Sign out" link (via the auth:sign-out IPC) and the in-app
+// "Sign Out" menu item. Note: this only clears the device-token cache — it does
+// NOT wipe offline license keys (that heavier reset is auth:sign-out-device).
+function performSignOut() {
     clearAuthCache();
     authState = null;
     // Relaunch so we land back on the gate cleanly (avoids dealing with
     // partially-torn-down workspace state).
     app.relaunch();
     app.exit(0);
+}
+
+ipcMain.handle('auth:sign-out', async () => {
+    performSignOut();
     return { ok: true };
 });
 
@@ -2236,6 +2244,11 @@ app.whenReady().then(() => {
                 { role: 'hideOthers' },
                 { role: 'unhide' },
                 { type: 'separator' },
+                {
+                    label: 'Sign Out',
+                    click: () => performSignOut(),
+                },
+                { type: 'separator' },
                 { role: 'quit', label: 'Quit ProductionAIO' },
             ]
         }] : []),
@@ -2296,6 +2309,12 @@ app.whenReady().then(() => {
                             mainWindow.webContents.send('menu-action', 'reset-all');
                         }
                     }
+                }, { type: 'separator' }] : []),
+                // Sign Out lives in the macOS app menu (above Quit); on
+                // Windows/Linux there is no app menu, so surface it here.
+                ...(!isMac ? [{
+                    label: 'Sign Out',
+                    click: () => performSignOut(),
                 }, { type: 'separator' }] : []),
                 isMac ? { role: 'close' } : { role: 'quit' },
             ]
