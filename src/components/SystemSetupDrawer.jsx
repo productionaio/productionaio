@@ -22,6 +22,9 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         tricaster_ip: '',
         tricaster_id: 'tricaster1',
         tricaster_port: 5952,
+        datavideo_ip: '',
+        datavideo_id: 'datavideo1',
+        datavideo_port: 5002,
     });
     const [visibleSections, setVisibleSections] = React.useState({
         switcher: false, cameras: false,
@@ -31,6 +34,13 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const [loading, setLoading]                     = React.useState(false);
     const [showNetworkSelector, setShowNetworkSelector] = React.useState(false);
     const [selectedNetworkInterface, setSelectedNetworkInterface] = React.useState(null);
+    // Experimental flag: gate the Datavideo SE-2600 switcher option. Default off.
+    // Toggle from the devtools console:
+    //   localStorage.setItem('experimental.datavideo_enabled','true')
+    const datavideoExperimentalEnabled = React.useMemo(() => {
+        try { return localStorage.getItem('experimental.datavideo_enabled') === 'true'; }
+        catch (e) { return false; }
+    }, [isOpen]);
 
     // Load profile data when drawer opens
     React.useEffect(() => {
@@ -50,9 +60,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                     tricaster_ip: editProfile.tricaster_ip || '',
                     tricaster_id: editProfile.tricaster_id || 'tricaster1',
                     tricaster_port: editProfile.tricaster_port || 5952,
+                    datavideo_ip: editProfile.datavideo_ip || '',
+                    datavideo_id: editProfile.datavideo_id || 'datavideo1',
+                    datavideo_port: editProfile.datavideo_port || 5002,
                 });
                 setVisibleSections({
-                    switcher: !!(editProfile.atem_ip || editProfile.gostream_ip || editProfile.tricaster_ip || editProfile.switcher_type),
+                    switcher: !!(editProfile.atem_ip || editProfile.gostream_ip || editProfile.tricaster_ip || editProfile.datavideo_ip || editProfile.switcher_type),
                     cameras: (editProfile.cameras || []).length > 0,
                 });
                 const iface = editProfile.network_interface || editProfile.device_interface;
@@ -65,6 +78,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                     switcher_type: 'atem',
                     gostream_ip: '', gostream_id: 'gostream1', gostream_port: 19010,
                     tricaster_ip: '', tricaster_id: 'tricaster1', tricaster_port: 5952,
+                    datavideo_ip: '', datavideo_id: 'datavideo1', datavideo_port: 5002,
                 });
                 setVisibleSections({ switcher: false, cameras: false });
                 setSelectedNetworkInterface(null);
@@ -159,6 +173,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                 atem_ip: '', atem_id: 'atem1', switcher_type: 'atem',
                 gostream_ip: '', gostream_id: 'gostream1', gostream_port: 19010,
                 tricaster_ip: '', tricaster_id: 'tricaster1', tricaster_port: 5952,
+                datavideo_ip: '', datavideo_id: 'datavideo1', datavideo_port: 5002,
             }));
         } else if (deviceType === 'cameras') {
             setFormData(prev => ({ ...prev, cameras: [] }));
@@ -237,6 +252,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         if (formData.switcher_type === 'virtual') return 'Virtual Switcher';
         if (formData.switcher_type === 'gostream') return formData.gostream_ip || 'GoStream — not configured';
         if (formData.switcher_type === 'tricaster') return formData.tricaster_ip || 'TriCaster — not configured';
+        if (formData.switcher_type === 'datavideo') return formData.datavideo_ip || 'Datavideo SE-2600 — not configured';
         return formData.atem_ip || 'ATEM — not configured';
     };
 
@@ -306,11 +322,17 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                         {/* Switcher type picker */}
                                         <div className="form-group" style={{ marginBottom: '12px' }}>
                                             <label style={{ marginBottom: '6px', display: 'block' }}>Switcher Type</label>
-                                            <div style={{ display: 'flex', gap: '6px' }}>
+                                            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                                                 {[
                                                     { v: 'atem',      label: 'Blackmagic ATEM' },
                                                     { v: 'gostream',  label: 'GoStream (OSEE)' },
                                                     { v: 'tricaster', label: 'TriCaster' },
+                                                    // Datavideo SE-2600 is experimental — hidden unless the
+                                                    // experimental.datavideo_enabled flag is set (or a profile
+                                                    // already selected it). Enable in the devtools console with:
+                                                    //   localStorage.setItem('experimental.datavideo_enabled','true')
+                                                    ...(datavideoExperimentalEnabled || formData.switcher_type === 'datavideo'
+                                                        ? [{ v: 'datavideo', label: 'Datavideo SE-2600' }] : []),
                                                     { v: 'virtual',   label: 'Virtual' },
                                                 ].map(opt => (
                                                     <button key={opt.v} type="button"
@@ -361,6 +383,25 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                                     <input type="number" value={formData.tricaster_port} onChange={(e) => handleInputChange('tricaster_port', parseInt(e.target.value) || 5952)} placeholder="5952" />
                                                 </div>
                                                 <div className="drawer-hint">Uses the TriCaster HTTP shortcut interface (no auth on local LAN by default).</div>
+                                            </>
+                                        )}
+
+                                        {/* Datavideo SE-2600 fields (experimental) */}
+                                        {formData.switcher_type === 'datavideo' && (
+                                            <>
+                                                <div className="form-group">
+                                                    <label>Datavideo SE-2600 IP Address</label>
+                                                    <input type="text" value={formData.datavideo_ip} onChange={(e) => handleInputChange('datavideo_ip', e.target.value)} placeholder="192.168.100.101" />
+                                                </div>
+                                                <div className="form-group">
+                                                    <label>Port</label>
+                                                    <input type="number" value={formData.datavideo_port} onChange={(e) => handleInputChange('datavideo_port', parseInt(e.target.value) || 5002)} placeholder="5002" />
+                                                </div>
+                                                <div className="drawer-hint">
+                                                    Experimental. Command port is the <b>even</b> port (default 5002).
+                                                    For a hardware-free test, run <code>python datavideo_simulator.py</code> and
+                                                    set IP to <code>127.0.0.1</code>, or enter <code>SIM</code> to use the built-in simulator.
+                                                </div>
                                             </>
                                         )}
 

@@ -68,6 +68,7 @@ function App() {
     const [atemState, setAtemState] = React.useState(null); // { mes: { "0": { program, preview } } }
     const [gsState, setGsState] = React.useState(null);   // { program, preview, connected }
     const [tcState, setTcState] = React.useState(null);   // { program, preview, labels, input_count, connected }
+    const [dvState, setDvState] = React.useState(null);   // Datavideo SE-2600: { program, preview, transition_type, rate, connected }
     const [sourceLabels, setSourceLabels] = React.useState({}); // { inputNum: "Label" }
     const [presetLabels, setPresetLabels] = React.useState({}); // { presetId: "Label" }
     const [lastRecalledPreset, setLastRecalledPreset] = React.useState({}); // { cameraId: presetId }
@@ -80,6 +81,7 @@ function App() {
         cameras: {},    // { cam_id: { status, sim } }
         gostream: {},   // { gs_id: { status } }
         tricaster: {},  // { tc_id: { status } }
+        datavideo: {},  // { datavideo_id: { status } }
     });
     const [devicePings, setDevicePings] = React.useState({}); // { device_key: { latency_ms, reachable } }
     const [connectionMode, setConnectionMode] = React.useState(MODE.LOCAL);
@@ -363,7 +365,7 @@ function App() {
         setConnectedChurch(null);
         setCameras([]);
         setSelectedCamera(null);
-        setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {} });
+        setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {}, datavideo: {} });
         setStoredSceneIds([]);
         setConnectionMode(MODE.LOCAL);
         setRelayLatency(null);
@@ -411,7 +413,7 @@ function App() {
             setPresetLabels({});
             setSceneNames({});
             setStoredSceneIds([]);
-            setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {} });
+            setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {}, datavideo: {} });
             setDevicePings({});
             setConnectionMode(MODE.LOCAL);
             setRelayLatency(null);
@@ -552,6 +554,37 @@ function App() {
             ipcRenderer.invoke(ipcChannel, { tcId, input: commandData.input })
                 .catch(() => {});
         }
+    };
+
+    // Datavideo SE-2600 command handler (experimental). Unlike ATEM/GoStream/
+    // TriCaster there are no dedicated main.js IPC channels — commands route
+    // through the generic 'send-command' envelope (type DATAVIDEO_COMMAND),
+    // which the Python dispatcher maps to send_datavideo_command. Optimistic
+    // local tally, reconciled by the next QUERY_DATAVIDEO_STATE.
+    const handleDatavideoCommand = (dvId, commandData) => {
+        setDvState(prev => {
+            if (!prev) return prev;
+            const next = { ...prev };
+            const cmd = commandData.command;
+            if (cmd === 'cut' || cmd === 'auto') {
+                next.program = prev.preview;
+                next.preview = prev.program;
+            } else if (cmd === 'program' && commandData.input != null) {
+                next.program = commandData.input;
+            } else if (cmd === 'preview' && commandData.input != null) {
+                next.preview = commandData.input;
+            } else if (cmd === 'transition_type' && commandData.type) {
+                next.transition_type = commandData.type;
+            } else if (cmd === 'rate' && commandData.frames != null) {
+                next.rate = commandData.frames;
+            }
+            return next;
+        });
+
+        ipcRenderer.invoke('send-command', {
+            type: 'DATAVIDEO_COMMAND',
+            data: { datavideo_id: dvId, ...commandData },
+        }).catch(() => {});
     };
 
     // Ask the backend for the authoritative set of preset slots known to
@@ -1334,7 +1367,7 @@ function App() {
                 setConnectedChurch(null);
                 setCameras([]);
                 setSelectedCamera(null);
-                setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {} });
+                setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {}, datavideo: {} });
                 setConnectionMode(MODE.LOCAL);
                 setRelayLatency(null);
                 setStatus('Ready');
@@ -1401,6 +1434,9 @@ function App() {
                     tricaster_ip: data.tricaster_ip || null,
                     tricaster_id: data.tricaster_id || 'tricaster1',
                     tricaster_port: data.tricaster_port || 5952,
+                    datavideo_ip: data.datavideo_ip || null,
+                    datavideo_id: data.datavideo_id || 'datavideo1',
+                    datavideo_port: data.datavideo_port || 5002,
                 }));
                 if (validCams.length > 0) {
                     setCameras(validCams);
@@ -1415,6 +1451,7 @@ function App() {
                     cameras: validCams.reduce((acc, cam) => { acc[cam.id] = { status: 'disconnected' }; return acc; }, {}),
                     gostream: data.gostream_ip ? { [data.gostream_id || 'gostream1']: { status: data.gostream_connected ? 'connected' : 'disconnected' } } : {},
                     tricaster: data.tricaster_ip ? { [data.tricaster_id || 'tricaster1']: { status: data.tricaster_connected ? 'connected' : 'disconnected' } } : {},
+                    datavideo: data.datavideo_ip ? { [data.datavideo_id || 'datavideo1']: { status: data.datavideo_connected ? 'connected' : 'disconnected' } } : {},
                 });
                 setStatus(`Remote: ${data.name}`);
                 toast.info('Project Changed', `"${data.name}" is now active`);
@@ -1460,7 +1497,7 @@ function App() {
                 }) : null);
                 setCameras([]);
                 setSelectedCamera(null);
-                setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {} });
+                setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {}, datavideo: {} });
                 setStatus(`Remote: No Project`);
                 // Refresh project list so operator can pick another
                 handleCommand('LOAD_PROFILES', {}).then(resp => {
@@ -1473,7 +1510,7 @@ function App() {
                 setConnectedChurch(null);
                 setCameras([]);
                 setSelectedCamera(null);
-                setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {} });
+                setDeviceStatus({ atem: {}, cameras: {}, gostream: {}, tricaster: {}, datavideo: {} });
                 setCurrentView(VIEW.HOME);
                 setStatus('Ready');
                 refreshProfiles();
@@ -1544,6 +1581,25 @@ function App() {
             }
         };
 
+        // Datavideo SE-2600 status / state updates (experimental)
+        const handleDatavideoStatus = (event, data) => {
+            if (data.status === 'state_update' || data.status === 'connected') {
+                ipcRenderer.invoke('send-command', { type: 'QUERY_DATAVIDEO_STATE', data: { datavideo_id: data.datavideo_id || 'datavideo1' } })
+                    .then(resp => {
+                        if (resp?.datavideo_state) setDvState(resp.datavideo_state);
+                    }).catch(() => {});
+            }
+            if (data.datavideo_id) {
+                setDeviceStatus(prev => ({
+                    ...prev,
+                    datavideo: {
+                        ...prev.datavideo,
+                        [data.datavideo_id]: { ...(prev.datavideo[data.datavideo_id] || {}), status: data.status },
+                    },
+                }));
+            }
+        };
+
         // GoStream status / state updates
         const handleGoStreamStatus = (event, data) => {
             if (data.status === 'state_update' || data.status === 'connected') {
@@ -1588,6 +1644,7 @@ function App() {
             unsubs.push(ipcRenderer.on('atem-status', handleAtemStatus));
             unsubs.push(ipcRenderer.on('gostream-status', handleGoStreamStatus));
             unsubs.push(ipcRenderer.on('tricaster-status', handleTriCasterStatus));
+            unsubs.push(ipcRenderer.on('datavideo-status', handleDatavideoStatus));
             // Refresh auth/subscription banner when paio:// deep-link sign-in completes
             unsubs.push(ipcRenderer.on('auth:status-changed', (event, state) => {
                 setAuthStatus(state);
@@ -2582,6 +2639,23 @@ function App() {
                                         tcConnected={tcConn}
                                         tcStatus={tcDevStatus.status || 'disconnected'}
                                         onCommand={(cmd) => handleTriCasterCommand(tcId, cmd)}
+                                    />
+                                );
+                            })()}
+
+                            {/* Datavideo SE-2600 Card — experimental; shown when datavideo_ip is configured */}
+                            {connectedChurch?.datavideo_ip && (() => {
+                                const dvId = connectedChurch?.datavideo_id || 'datavideo1';
+                                const dvDevStatus = deviceStatus.datavideo?.[dvId] || {};
+                                const dvConn = !!dvState?.connected || dvDevStatus.status === 'connected';
+                                return (
+                                    <V1DatavideoCard
+                                        dvId={dvId}
+                                        dvIp={connectedChurch?.datavideo_ip}
+                                        dvState={dvState}
+                                        dvConnected={dvConn}
+                                        dvStatus={dvDevStatus.status || 'disconnected'}
+                                        onCommand={(cmd) => handleDatavideoCommand(dvId, cmd)}
                                     />
                                 );
                             })()}

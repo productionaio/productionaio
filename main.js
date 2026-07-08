@@ -1552,6 +1552,13 @@ function startConnectionHealthCheck() {
                                 status: tcStatus.status,
                             });
                         }
+                        const dvDevices = statusResp.devices.datavideo || {};
+                        for (const [dvId, dvStatus] of Object.entries(dvDevices)) {
+                            mainWindow.webContents.send('datavideo-status', {
+                                datavideo_id: dvId,
+                                status: dvStatus.status,
+                            });
+                        }
                     }
                 } catch (e) {
                     // Non-critical — device status is also pushed via ZMQ PUB

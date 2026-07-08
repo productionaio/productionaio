@@ -1914,3 +1914,107 @@ function V1GoStreamCard({ gsIp, gsState, onCommand, gsConnected, gsStatus }) {
         </div>
     );
 }
+
+// ────────────────────────────────────────────────────────────────────────────
+// V1DatavideoCard — Datavideo SE-2600 video switcher control card (EXPERIMENTAL)
+// MVP: PGM row, PVW row, TAKE (cut), AUTO, mix/wipe toggle, auto-rate (frames).
+// Inputs are 1..8 only (SE-2600 has no inputs 9–12). Clones V1TriCasterCard.
+// ────────────────────────────────────────────────────────────────────────────
+function V1DatavideoCard({ dvIp, dvState, onCommand, dvConnected, dvStatus }) {
+    const program = dvState?.program;
+    const preview = dvState?.preview;
+    const transType = dvState?.transition_type || 'mix';
+    const rate = dvState?.rate ?? 60;
+    const inputs = [1, 2, 3, 4, 5, 6, 7, 8];   // SE-2600: inputs 1..8 only
+    const isReconnecting = !dvConnected && dvStatus === 'reconnecting';
+    const subtitle = dvConnected
+        ? (dvIp ? `${dvIp}` : 'ONLINE')
+        : isReconnecting
+            ? (dvIp ? `CONNECTING · ${dvIp}` : 'CONNECTING...')
+            : (dvIp ? `OFFLINE · ${dvIp}` : 'OFFLINE');
+
+    return (
+        <div className={`v1-card atem-card${dvConnected ? '' : ' offline'}`}>
+            <div className="v1-card-head">
+                <div className="v1-card-title">
+                    <span className={`v1-conn-dot${dvConnected ? '' : ' lost'}`} />
+                    <span>Datavideo SE-2600</span>
+                </div>
+                <div className="v1-card-actions">
+                    <span className="v1-label-dim">{subtitle}</span>
+                </div>
+            </div>
+            <div className="atem-body">
+                <div className="atem-section">
+                    <div className="atem-section-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>PROGRAM</span>
+                        <span style={{ color: 'var(--fg-dim)' }}>{`PGM ${program ?? '–'} · PVW ${preview ?? '–'}`}</span>
+                    </div>
+                    <div className="input-row">
+                        {inputs.map((n) => (
+                            <button
+                                key={n}
+                                className={`input-btn${program === n ? ' pgm' : ''}`}
+                                onClick={() => dvConnected && onCommand({ command: 'program', input: n })}
+                                title={dvConnected ? `Input ${n}` : 'SE-2600 offline'}
+                                disabled={!dvConnected}
+                                type="button"
+                            >
+                                <span className="input-btn-num">{n}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                <div className="atem-section">
+                    <div className="atem-section-label">PREVIEW</div>
+                    <div className="input-row">
+                        {inputs.map((n) => (
+                            <button
+                                key={n}
+                                className={`input-btn${preview === n ? ' pvw' : ''}`}
+                                onClick={() => dvConnected && onCommand({ command: 'preview', input: n })}
+                                title={dvConnected ? `Input ${n}` : 'SE-2600 offline'}
+                                disabled={!dvConnected}
+                                type="button"
+                            >
+                                <span className="input-btn-num">{n}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                <div className="atem-section" style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: '4px' }}>
+                        {['mix', 'wipe'].map((t) => (
+                            <button
+                                key={t}
+                                className={`atem-btn${transType === t ? ' cut' : ''}`}
+                                style={{ padding: '4px 10px', fontSize: '11px', textTransform: 'uppercase' }}
+                                onClick={() => dvConnected && onCommand({ command: 'transition_type', type: t })}
+                                disabled={!dvConnected}
+                                type="button"
+                            >{t}</button>
+                        ))}
+                    </div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--fg-dim)' }}>
+                        RATE
+                        <input
+                            type="number" min="1" max="300" defaultValue={rate}
+                            style={{ width: '58px' }}
+                            disabled={!dvConnected}
+                            onChange={(e) => {
+                                const f = parseInt(e.target.value, 10);
+                                if (dvConnected && f > 0) onCommand({ command: 'rate', frames: f });
+                            }}
+                        />
+                        <span>frames</span>
+                    </label>
+                </div>
+                <div className="atem-action-row">
+                    <button className="atem-btn cut" onClick={() => dvConnected && onCommand({ command: 'cut' })} disabled={!dvConnected} type="button">TAKE</button>
+                    <button className="atem-btn" onClick={() => dvConnected && onCommand({ command: 'auto' })} disabled={!dvConnected} type="button">AUTO</button>
+                    <button className="atem-btn" onClick={() => dvConnected && onCommand({ command: 'ftb', on: true })} disabled={!dvConnected} type="button">FTB</button>
+                </div>
+            </div>
+        </div>
+    );
+}

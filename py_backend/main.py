@@ -153,6 +153,11 @@ try:
         get_tricaster_state, get_status as tricaster_get_status,
         disconnect_tricaster, set_tricaster_notify_fn,
     )
+    from modules.datavideo_client import (
+        initialize_datavideo_connection, send_datavideo_command,
+        get_datavideo_state, get_status as datavideo_get_status,
+        disconnect_datavideo, set_datavideo_notify_fn,
+    )
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -389,11 +394,30 @@ def dispatch_command(cmd_type, data):
         else:
             print(f"  ⏭️  TriCaster IP blank — skipping")
 
+        # Datavideo SE-2600 switcher (optional, experimental — behind the
+        # experimental.datavideo_enabled UI flag; only reaches here when a
+        # datavideo_ip is present in the profile). A SIM sentinel ("SIM"/
+        # "SIMULATOR") routes to the in-process simulator for hardware-free demo.
+        datavideo_ip = (data.get('datavideo_ip') or '').strip()
+        datavideo_id = data.get('datavideo_id', 'datavideo1')
+        datavideo_port = int(data.get('datavideo_port') or 5002)
+        datavideo_success = False
+        _dv_is_sim = datavideo_ip.upper() in ('SIM', 'SIMULATOR')
+        if _is_valid_ip(datavideo_ip) or _dv_is_sim:
+            try:
+                datavideo_success = initialize_datavideo_connection(datavideo_id, datavideo_ip, datavideo_port)
+                print(f"  Datavideo: Connecting {datavideo_id} at {datavideo_ip}:{datavideo_port}", flush=True)
+            except Exception as dv_err:
+                print(f"  ⚠️ Datavideo connection failed: {dv_err}", flush=True)
+        else:
+            print(f"  ⏭️  Datavideo IP blank — skipping")
+
         response["message"] = f"Connected to {church_name}"
         response["cameras"] = visca_successes
         response["atem_connected"] = atem_success
         response["gostream_connected"] = gostream_success
         response["tricaster_connected"] = tricaster_success
+        response["datavideo_connected"] = datavideo_success
 
         # Update API state cache
         update_state("connected", True)
@@ -455,6 +479,9 @@ def dispatch_command(cmd_type, data):
                 'tricaster_ip': tricaster_ip,
                 'tricaster_id': tricaster_id,
                 'tricaster_port': tricaster_port,
+                'datavideo_ip': datavideo_ip,
+                'datavideo_id': datavideo_id,
+                'datavideo_port': datavideo_port,
             }
             update_relay_metadata(relay_meta)
         except Exception:
@@ -475,6 +502,10 @@ def dispatch_command(cmd_type, data):
             "tricaster_id": tricaster_id,
             "tricaster_port": tricaster_port,
             "tricaster_connected": tricaster_success,
+            "datavideo_ip": datavideo_ip,
+            "datavideo_id": datavideo_id,
+            "datavideo_port": datavideo_port,
+            "datavideo_connected": datavideo_success,
         })
 
     elif cmd_type == 'ATEM_COMMAND':
@@ -559,6 +590,43 @@ def dispatch_command(cmd_type, data):
         response["tc_state"] = state
         response["message"] = f"TriCaster state for {tc_id}"
 
+    # ── Datavideo SE-2600 video switcher (experimental) ───────────────────────
+    elif cmd_type == 'DATAVIDEO_CONNECT':
+        dv_id = data.get('datavideo_id', 'datavideo1')
+        dv_ip = (data.get('ip') or '').strip()
+        dv_port = int(data.get('port') or 5002)
+        if not (_is_valid_ip(dv_ip) or dv_ip.upper() in ('SIM', 'SIMULATOR')):
+            response = {"status": "error", "message": "Valid ip (or SIM) required"}
+        else:
+            try:
+                ok = initialize_datavideo_connection(dv_id, dv_ip, dv_port)
+                response["success"] = ok
+                response["message"] = f"Datavideo {dv_id} connecting to {dv_ip}:{dv_port}"
+            except Exception as e:
+                response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'DATAVIDEO_DISCONNECT':
+        dv_id = data.get('datavideo_id')
+        try:
+            disconnect_datavideo(dv_id)
+            response["message"] = f"Datavideo {'all' if dv_id is None else dv_id} disconnected"
+        except Exception as e:
+            response = {"status": "error", "message": str(e)}
+
+    elif cmd_type == 'DATAVIDEO_COMMAND':
+        dv_id = data.get('datavideo_id', 'datavideo1')
+        command = data.get('command')
+        ok = send_datavideo_command(dv_id, command, data)
+        response["message"] = f"Datavideo {command} executed"
+        response["success"] = ok
+        publish_event("DATAVIDEO_COMMAND", {"datavideo_id": dv_id, "command": command})
+
+    elif cmd_type == 'QUERY_DATAVIDEO_STATE':
+        dv_id = data.get('datavideo_id', 'datavideo1')
+        state = get_datavideo_state(dv_id)
+        response["datavideo_state"] = state
+        response["message"] = f"Datavideo state for {dv_id}"
+
     elif cmd_type == 'DISCONNECT_CHURCH':
         print("🔌 Disconnecting from church...")
         disconnect_visca()
@@ -569,6 +637,10 @@ def dispatch_command(cmd_type, data):
             pass
         try:
             disconnect_tricaster()
+        except Exception:
+            pass
+        try:
+            disconnect_datavideo()
         except Exception:
             pass
         _active_atem_id = None
@@ -973,6 +1045,7 @@ def dispatch_command(cmd_type, data):
             "atem": atem_get_status(),
             "gostream": gostream_get_status(),
             "tricaster": tricaster_get_status(),
+            "datavideo": datavideo_get_status(),
             "cameras": visca_get_status(),
         }
         response["message"] = "Device status"
@@ -1087,6 +1160,10 @@ def dispatch_command(cmd_type, data):
             except Exception:
                 pass
             try:
+                disconnect_datavideo()
+            except Exception:
+                pass
+            try:
                 disconnect_visca()
             except Exception:
                 pass
@@ -1163,6 +1240,9 @@ set_gostream_notify_fn(publish_event)
 
 # Wire TriCaster notifications into the same event bus
 set_tricaster_notify_fn(publish_event)
+
+# Wire Datavideo SE-2600 notifications into the same event bus
+set_datavideo_notify_fn(publish_event)
 
 # Register dispatch function with the API server and start it
 set_dispatch_fn(dispatch_command)
