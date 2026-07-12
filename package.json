@@ -1,6 +1,6 @@
 {
   "name": "productionaio",
-  "version": "1.4.19",
+  "version": "1.4.20-beta.1",
   "description": "Production AIO - Universal Remote Console for Church Production",
   "main": "main.js",
   "repository": {
@@ -89,7 +89,12 @@
       ],
       "extendInfo": {
         "NSCameraUsageDescription": "Production AIO needs camera access for video capture and monitoring.",
-        "NSMicrophoneUsageDescription": "Production AIO needs microphone access for audio monitoring."
+        "NSMicrophoneUsageDescription": "Production AIO needs microphone access for audio monitoring.",
+        "NSLocalNetworkUsageDescription": "Production AIO needs local network access to discover and control PTZ cameras, video switchers (ATEM/TriCaster/Datavideo), and audio interfaces on your network.",
+        "NSBonjourServices": [
+          "_http._tcp",
+          "_http._udp"
+        ]
       },
       "hardenedRuntime": true,
       "notarize": true
