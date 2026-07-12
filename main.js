@@ -2193,9 +2193,54 @@ app.commandLine.appendSwitch('force-color-profile', 'srgb');
 // does not trigger EDR. Must be called before app.whenReady().
 app.commandLine.appendSwitch('disable-features', 'CoreAnimationRenderer');
 
+// ─── macOS 27 Local Network permission trigger ─────────────────────────────
+// macOS 27 (Golden Gate) hard-enforces Local Network access and only surfaces
+// the permission prompt — and adds the app to Settings > Privacy & Security >
+// Local Network — once the app *actively* performs a recognized LAN operation.
+// Declaring NSLocalNetworkUsageDescription / NSBonjourServices in Info.plist
+// (shipped in v1.4.20-beta.1) is necessary but NOT sufficient: nothing in the
+// app's own code path initiated an mDNS/Bonjour browse, so macOS never had a
+// trigger to detect and never prompted. This kicks off a Bonjour browse via
+// the always-present `dns-sd` system binary plus a raw mDNS multicast join,
+// both of which macOS 27 recognizes as canonical LAN access. Everything is
+// best-effort and fully wrapped so a failure can never crash startup.
+function triggerLocalNetworkPermission() {
+    if (process.platform !== 'darwin') return;
+    try {
+        // Bonjour service browse via the system `dns-sd` binary (no new dep).
+        // Enumerating _services._dns-sd._udp asks the OS to browse every
+        // advertised service type on the local link — a textbook LAN op.
+        const dnssd = spawn('dns-sd', ['-B', '_services._dns-sd._udp', 'local'], {
+            detached: false,
+            stdio: 'ignore',
+        });
+        dnssd.on('error', () => {}); // dns-sd missing/blocked — ignore
+        setTimeout(() => { try { dnssd.kill(); } catch {} }, 3000);
+    } catch {}
+
+    try {
+        // Raw mDNS multicast join (224.0.0.251) — a second well-recognized
+        // LAN trigger, independent of dns-sd.
+        const dgram = require('dgram');
+        const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+        sock.on('error', () => { try { sock.close(); } catch {} });
+        sock.bind(0, () => {
+            try { sock.addMembership('224.0.0.251'); } catch {} // mDNS group
+            setTimeout(() => { try { sock.close(); } catch {} }, 2000);
+        });
+    } catch {}
+
+    console.log('[lan-permission] Bonjour + mDNS multicast browse initiated (v1.4.20-beta.2)');
+}
+
 // App lifecycle
 app.whenReady().then(() => {
     console.log('🚀 Electron app starting...');
+
+    // Fire the macOS 27 Local Network permission trigger FIRST — before any
+    // window creation and before the Python backend spawn — so the user is
+    // prompted immediately on launch. See triggerLocalNetworkPermission().
+    triggerLocalNetworkPermission();
 
     // Set the app name (shows in macOS menu bar instead of "Electron")
     app.setName('ProductionAIO');
