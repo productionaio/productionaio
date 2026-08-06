@@ -7,6 +7,14 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
+from modules import visca_frames as frames
+
+try:
+    from visca_over_ip.exceptions import ViscaException
+except ImportError:  # pragma: no cover - defensive, the bundled lib always has it
+    class ViscaException(RuntimeError):
+        status_code = None
+
 logger = logging.getLogger(__name__)
 
 # Global VISCA clients (one per camera)
@@ -235,9 +243,6 @@ class ViscaSimulator:
     def send_raw(self, cmd_bytes):
         print(f"  📹 VISCA [SIM]: Camera {self.camera_id} raw cmd {' '.join(f'{b:02X}' for b in cmd_bytes)}")
 
-    def set_tracking(self, enabled):
-        print(f"  🎯 VISCA [SIM]: Camera {self.camera_id} tracking -> {'ON' if enabled else 'OFF'}")
-
     def close_connection(self):
         pass
 
@@ -381,29 +386,115 @@ def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed
                 _handle_visca_drop(camera_id)
         return False
 
-def send_raw_visca(camera_id, cmd_bytes):
-    """Send raw VISCA bytes to a camera or simulator."""
+def _hexs(cmd_bytes) -> str:
+    return ' '.join(f'{b:02X}' for b in cmd_bytes)
+
+
+def _send_frame_via_library(client, cmd_bytes) -> bool:
+    """Hand a payload to the library's own framing/sequencing/retry machinery.
+
+    ``Camera._send_command`` hardcodes the ``81 01`` preamble and the ``FF``
+    terminator, so only address-1 command frames can take this path — which is
+    every frame the app sends today. It is strongly preferred over writing to
+    the socket ourselves because it owns the VISCA-over-IP header, keeps
+    ``sequence_number`` in step, retries on a dropped UDP response, and raises
+    ViscaException on a camera-side error response.
+    """
+    send = getattr(client, '_send_command', None)
+    if send is None or len(cmd_bytes) < 4 or cmd_bytes[0] != 0x81 or cmd_bytes[1] != 0x01:
+        return False
+    send(bytes(cmd_bytes[2:-1]).hex(' '))
+    return True
+
+
+def _send_frame_via_socket(client, cmd_bytes) -> bool:
+    """Fallback: build the VISCA-over-IP datagram ourselves.
+
+    Used for payloads the library's preamble cannot express (a non-1 address,
+    or an inquiry). Sony's wrapper is 8 bytes in front of the classic payload:
+    payload type ``01 00``, 2-byte length, 4-byte sequence number. The socket
+    is an *unconnected* UDP socket, so it needs ``sendto`` with the camera's
+    address — ``send`` raises. The sequence counter is advanced through the
+    library's own public attribute so its next command does not desync.
+    """
+    sock = getattr(client, '_sock', None)
+    location = getattr(client, '_location', None)
+    if sock is None or location is None:
+        return False
+    client.sequence_number = (getattr(client, 'sequence_number', 0) + 1) % (2 ** 32)
+    payload = bytes(cmd_bytes)
+    message = (b'\x01\x00'
+               + len(payload).to_bytes(2, 'big')
+               + client.sequence_number.to_bytes(4, 'big')
+               + payload)
+    sock.sendto(message, location)
+    return True
+
+
+def send_visca_frame(camera_id, cmd_bytes, label=None, best_effort=False):
+    """Send a complete VISCA frame (``8x .. FF``) to a camera or simulator.
+
+    Replaces the former ``send_raw_visca``, which looked up ``client.conn``.
+    ``visca_over_ip.Camera`` has no ``conn`` attribute — it stores the socket
+    as ``_sock`` — so that lookup always fell through to "No socket found" and
+    returned False. Every command routed through it (AF/MF/one-push focus,
+    preset-recall speed, auto-tracking) has therefore never reached a camera.
+
+    Fixing the attribute name alone would not have been enough: the old code
+    also wrote bare payload bytes with ``send()`` on an unconnected UDP socket,
+    with none of the VISCA-over-IP header VISCA requires.
+
+    :param label: short human name for the log line, e.g. 'focus AF ON'
+    :param best_effort: swallow camera-side rejections and cap retries at one.
+        For commands documented as "cameras that don't support it ignore it",
+        where a rejection must not stall the caller.
+    :return: True if the frame was written to the wire without a camera-side
+        error. Never returns True for a command that was not actually sent.
+    """
     global _visca_clients
     if camera_id not in _visca_clients:
-        print(f"  ⚠️  VISCA: Camera {camera_id} not connected. Raw cmd (simulated)")
+        print(f"  ⚠️  VISCA: Camera {camera_id} not connected — {label or _hexs(cmd_bytes)} not sent")
         return False
     client = _visca_clients[camera_id]
     if isinstance(client, ViscaSimulator):
         client.send_raw(cmd_bytes)
         return True
+
+    original_retries = getattr(client, 'num_retries', None)
     try:
-        # visca_over_ip Camera exposes the underlying socket as .conn
-        conn = getattr(client, 'conn', None)
-        if conn is not None:
-            raw_sock = getattr(conn, 'socket', conn)
-            raw_sock.send(cmd_bytes)
-            print(f"  📹 VISCA: Camera {camera_id} raw {' '.join(f'{b:02X}' for b in cmd_bytes)}")
-            return True
-        print(f"  ⚠️  VISCA: No socket found for camera {camera_id}")
+        if best_effort and original_retries is not None:
+            client.num_retries = 1
+        sent = _send_frame_via_library(client, cmd_bytes)
+        if not sent:
+            sent = _send_frame_via_socket(client, cmd_bytes)
+        if not sent:
+            print(f"  ❌ VISCA: Camera {camera_id} has no usable socket "
+                  f"(visca_over_ip.Camera should expose _sock) — {label or ''} not sent")
+            return False
+        print(f"  📹 VISCA: Camera {camera_id} sent {label + ' ' if label else ''}[{_hexs(cmd_bytes)}]")
+        return True
+    except ViscaException as e:
+        status = getattr(e, 'status_code', None)
+        detail = frames.describe_visca_error(status)
+        if best_effort:
+            print(f"  ⚠️  VISCA: Camera {camera_id} rejected {label or _hexs(cmd_bytes)} — {detail}")
+            return False
+        print(f"  ❌ VISCA: Camera {camera_id} rejected {label or ''} [{_hexs(cmd_bytes)}] — {detail}")
         return False
     except Exception as e:
-        print(f"  ❌ VISCA raw send error for {camera_id}: {e}")
+        print(f"  ❌ VISCA send error for {camera_id} ({label or _hexs(cmd_bytes)}): {e}")
+        if _is_connection_error(e):
+            print(f"  ⚠️  VISCA: Camera {camera_id} dropped — starting reconnect loop", flush=True)
+            _handle_visca_drop(camera_id)
         return False
+    finally:
+        if best_effort and original_retries is not None:
+            client.num_retries = original_retries
+
+
+# Back-compat alias — nothing outside this module calls it, but the old name
+# appears in the audit docs and in support notes.
+send_raw_visca = send_visca_frame
 
 
 def send_visca_focus_command(camera_id, mode=None, direction=None, speed=4):
@@ -424,32 +515,26 @@ def send_visca_focus_command(camera_id, mode=None, direction=None, speed=4):
     try:
         client = _visca_clients[camera_id]
 
-        if mode == 'auto':
-            # AF on: 81 01 04 38 02 FF
-            if isinstance(client, ViscaSimulator):
-                client.set_focus_mode('auto')
-            else:
-                send_raw_visca(camera_id, bytes([0x81, 0x01, 0x04, 0x38, 0x02, 0xFF]))
-            print(f"  🔍 VISCA: Camera {camera_id} focus AF ON")
-            return True
+        # Focus mode payloads are built by visca_frames rather than hand-rolled
+        # here. The bytes are identical to what this function has always built
+        # (asserted by a golden-vector test) — the difference is that the
+        # transport fix means they now actually reach the camera.
+        _MODE_FRAMES = {
+            'auto': ('auto', 'focus AF ON'),
+            'manual_lock': ('manual', 'focus MANUAL LOCK'),
+            'one_push': ('one_push', 'focus ONE-PUSH AF'),
+        }
 
-        if mode == 'manual_lock':
-            # Manual lock: 81 01 04 38 03 FF
+        if mode in _MODE_FRAMES:
+            frame_mode, label = _MODE_FRAMES[mode]
             if isinstance(client, ViscaSimulator):
-                client.set_focus_mode('manual')
-            else:
-                send_raw_visca(camera_id, bytes([0x81, 0x01, 0x04, 0x38, 0x03, 0xFF]))
-            print(f"  🔍 VISCA: Camera {camera_id} focus MANUAL LOCK")
-            return True
-
-        if mode == 'one_push':
-            # AF one-push trigger: 81 01 04 18 01 FF
-            if isinstance(client, ViscaSimulator):
-                client.set_focus_mode('one_push')
-            else:
-                send_raw_visca(camera_id, bytes([0x81, 0x01, 0x04, 0x18, 0x01, 0xFF]))
-            print(f"  🔍 VISCA: Camera {camera_id} focus ONE-PUSH AF")
-            return True
+                client.set_focus_mode(frame_mode)
+                print(f"  🔍 VISCA: Camera {camera_id} {label}")
+                return True
+            ok = send_visca_frame(camera_id, frames.focus_mode(frame_mode), label=label)
+            if ok:
+                print(f"  🔍 VISCA: Camera {camera_id} {label}")
+            return ok
 
         if direction == 'stop':
             try:
@@ -481,24 +566,33 @@ def send_visca_focus_command(camera_id, mode=None, direction=None, speed=4):
 
 def send_visca_tracking_command(camera_id, enabled):
     """
-    Send PTZ auto-tracking on/off command.
-    Uses PTZOptics common pattern: 81 01 04 3F 01 [01=on / 00=off] FF
-    Cameras that don't support this command will silently ignore it.
+    On-camera auto-tracking — deliberately an explicit, logged no-op.
+
+    This function used to send ``81 01 04 3F 01 01 FF``. That is not a tracking
+    command in any VISCA dialect: ``04 3F 01 pp`` is **CAM_Memory Set**, so the
+    payload reads "store the current position into preset 1". It was harmless
+    only because send_raw_visca never reached a camera (see send_visca_frame).
+    Now that the transport works, sending it would overwrite the customer's
+    preset 1 on the first press — so the opcode had to go before the transport
+    fix, not after it.
+
+    There is no VISCA-standard auto-tracking command to replace it with. The
+    real ones are vendor-specific and structurally different (Fomako documents
+    ``8x 0A 01 32 00 00 02 0p FF`` with five modes; PTZOptics' is undocumented),
+    and the camera config has no brand field yet to choose between them. Rather
+    than guess an opcode — which is exactly how the preset-1 bug got here — this
+    reports honestly that the command is unsupported and sends nothing.
+
+    Re-enabling it properly is Phase 4 (per-brand adapters), which is also when
+    the UI control comes back; the Auto-track button was removed from the PTZ
+    card in v1.4.15.
     """
-    global _visca_clients
-    if camera_id not in _visca_clients:
-        print(f"  ⚠️  VISCA: Camera {camera_id} not connected. TRACKING (simulated)")
-        return False
-    client = _visca_clients[camera_id]
-    if isinstance(client, ViscaSimulator):
-        client.set_tracking(enabled)
-        return True
-    try:
-        cmd = bytes([0x81, 0x01, 0x04, 0x3F, 0x01, 0x01 if enabled else 0x00, 0xFF])
-        return send_raw_visca(camera_id, cmd)
-    except Exception as e:
-        print(f"  ❌ VISCA Tracking Error for {camera_id}: {e}")
-        return False
+    print(f"  🎯 VISCA: Camera {camera_id} auto-tracking {'ON' if enabled else 'OFF'} requested — "
+          f"tracking is not supported on this camera; no command sent "
+          f"(needs a per-brand opcode, Phase 4)")
+    logger.info("VISCA: tracking request for %s ignored — no brand-specific opcode available",
+                camera_id)
+    return False
 
 
 def store_preset(camera_id, preset_id):
@@ -577,12 +671,24 @@ def set_preset_speed(camera_id, speed):
         if isinstance(client, ViscaSimulator):
             client.set_preset_speed(speed)
             return True
-        # VISCA CAM_PresetSpeed: 8x 01 06 24 pp FF
-        # 0x06 0x24 is the standard preset-recall speed opcode for PTZOptics,
-        # Sony, and most VISCA-compliant cameras. The previous 0x06 0x01 was
-        # the Pan/Tilt Drive command (wrong opcode, and incomplete at 6 bytes).
+        # VISCA CAM_PresetSpeed: 8x 01 06 24 pp FF — byte-for-byte what this
+        # function has always sent. Deliberately NOT changed in Phase 0.
+        #
+        # There are three documented preset-speed opcodes across the brands the
+        # app supports and no way to tell them apart without a camera brand
+        # field: PTZOptics documents 06 01 pp, Fomako documents 01 0p, and this
+        # 06 24 pp form is the Sony/Lumens one the app has always shipped. All
+        # three are 1-byte speeds, so the encoding is fine — only the opcode is
+        # in question, and picking one from a document instead of from hardware
+        # is precisely how the tracking/preset-1 bug happened. This is the #1
+        # hardware-verify item for Phase 0 (research doc §7 Q4).
+        #
+        # best_effort caps retries at 1: before the transport fix this call was
+        # free, and it runs before every guided-animation preset recall. If the
+        # camera rejects the opcode we must log it and move on, not spend five
+        # retries × 100 ms stalling the recall.
         cmd = bytes([0x81, 0x01, 0x06, 0x24, speed, 0xFF])
-        return send_raw_visca(camera_id, cmd)
+        return send_visca_frame(camera_id, cmd, label=f'preset speed {speed}', best_effort=True)
     except Exception as e:
         print(f"  ❌ VISCA Error setting preset speed for {camera_id}: {e}")
         return False

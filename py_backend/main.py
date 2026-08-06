@@ -318,9 +318,15 @@ def dispatch_command(cmd_type, data):
         camera_id = data.get('camera_id', 'default')
         enabled = bool(data.get('enabled', False))
         print(f"🎯 PTZ Tracking: Camera {camera_id} -> {'ON' if enabled else 'OFF'}")
+        # Always False today: on-camera auto-tracking needs a per-brand opcode
+        # the config can't yet select (Phase 4). Reported honestly rather than
+        # claiming success for a command that was never sent — see
+        # send_visca_tracking_command for why the old payload had to go.
         success = send_visca_tracking_command(camera_id, enabled)
-        response["message"] = f"PTZ tracking {'on' if enabled else 'off'}"
         response["success"] = success
+        response["supported"] = success
+        response["message"] = (f"PTZ tracking {'on' if enabled else 'off'}" if success else
+                               "On-camera auto-tracking is not supported — no command was sent")
 
     elif cmd_type == 'CONNECT_CHURCH':
         church_name = data.get('name', 'Unknown')
