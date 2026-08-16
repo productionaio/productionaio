@@ -1,8 +1,22 @@
 /* Production AIO — App v1.0 Workspace
-   Device-as-card workspace, dark, hardware-feeling */
+   Device-as-card workspace, dark, hardware-feeling.
 
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Geist:wght@300;400;500;600;700&display=swap');
+   Design language ported from the workspace-redesign mockup
+   (paio-product-audit-2026-06/workspace-redesign-mockup/workspace.html).
+   Colors and type come from the brand kit's canonical tokens
+   (paio-product-audit-2026-06/brand-kit/variables.css), which are themselves
+   extracted verbatim from the authoritative logo SVGs — brand red #c0392b,
+   brand green #2e8b3d, near-black #0a0c0f, hairline #232830, text #e6e8eb,
+   Geist + JetBrains Mono. */
 
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Geist:wght@300;400;500;600;700;800&display=swap');
+
+/* Legacy :root values are left as-is on purpose. workspace.css loads after
+ * main.css, so anything declared here at :root leaks into the whole app
+ * (HomeScreen, drawers, modals). The redesign therefore declares its own
+ * tokens on .v1-shell below and keeps its blast radius inside the workspace.
+ * Repointing the app-wide accent from blue to brand red is brand-kit
+ * remediation item #1 and belongs in its own PR. */
 :root {
     --desk:        #0a0c0f;
     --card:        #0f1216;
@@ -27,10 +41,71 @@
 
 /* Scope the redesign to the v1 control shell so it doesn't fight legacy styles */
 .v1-shell {
+    /* ── Brand core — verbatim from brand-kit/variables.css ───────────── */
+    --brand-accent:           #c0392b; /* logo top-left square */
+    --brand-accent-secondary: #2e8b3d; /* logo bottom-right square */
+
+    /* ── Surfaces (mockup elevation ramp over the brand near-black) ───── */
+    --desk:        #0a0c0f;
+    --surface:     #14171c;
+    --surface-2:   #1b1f26;
+    --surface-3:   #232a33;
+    --line:        #232830;
+    --line-strong: #2e343d;
+
+    /* ── Text ─────────────────────────────────────────────────────────── */
+    --fg:          #e6e8eb;
+    --fg-muted:    #8b93a0;
+    --fg-dim:      #5c6470;
+
+    /* Back-compat aliases so existing rules keep resolving. */
+    --card:   var(--surface);
+    --card-2: var(--surface-2);
+    --card-3: var(--surface-3);
+
+    /* ── Tally / semantic ─────────────────────────────────────────────── */
+    --program:    var(--brand-accent);
+    --program-bg: rgba(192, 57, 43, 0.14);
+    --preview:    var(--brand-accent-secondary);
+    --preview-bg: rgba(46, 139, 61, 0.14);
+    --live:       var(--brand-accent);
+    --live-bg:    rgba(192, 57, 43, 0.12);
+    --amber:      #d4a72c;
+    --amber-bg:   rgba(212, 167, 44, 0.12);
+    --hot:        #e5584f;
+    --warn:       var(--amber);
+    --lost:       var(--brand-accent);
+
+    /* Brand accent for genuine brand emphasis (badges, focus rings). */
+    --accent:    var(--brand-accent);
+    --accent-bg: rgba(192, 57, 43, 0.12);
+
+    /* ── Selection is NEUTRAL, not a colored accent ───────────────────────
+     * The mockup reserves red for PGM/live/recording and green for PVW, and
+     * renders "this one is chosen" as a bright neutral (.seg button.on,
+     * .preset.on). That's what replaces the old blue #2563eb: making
+     * selection red would collide with tally, which in a live broadcast
+     * surface is the one confusion that actually costs someone a shot. */
+    --sel-fg:     var(--fg);
+    --sel-border: var(--fg);
+    --sel-bg:     var(--surface-3);
+    /* Legacy names still referenced further down; pointed at the neutral
+     * selection treatment so no blue survives. */
+    --active:     var(--fg);
+    --active-bg:  var(--surface-3);
+
+    --shadow:        0 1px 2px rgba(0, 0, 0, 0.3);
+    --radius-panel:  8px;
+    --radius-ctl:    6px;
+
+    --sans-v1: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    --mono-v1: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+
     background: var(--desk);
     color: var(--fg);
     font-family: var(--sans-v1);
-    font-size: 14px;
+    font-size: 13px;
+    line-height: 1.45;
     -webkit-font-smoothing: antialiased;
     display: flex;
     flex-direction: column;
@@ -40,63 +115,118 @@
 }
 .v1-shell *, .v1-shell *::before, .v1-shell *::after { box-sizing: border-box; }
 
-.v1-titlebar {
-    display: flex; align-items: center;
-    height: 36px; padding: 0 12px;
-    background: #0a0c0f; border-bottom: 1px solid var(--line);
-    -webkit-app-region: drag;
-    flex: 0 0 36px;
+/* Top bar — the mockup's .topbar. The old .v1-titlebar strip is gone: the
+ * BrowserWindow is created without frame:false / titleBarStyle, so macOS and
+ * Windows already draw a real title bar and the in-app one was drawing a
+ * second, fake one directly under it. Dropping it reclaims 36px of vertical
+ * space in a layout that is entirely vertical-space-bound. Nothing depended
+ * on its -webkit-app-region:drag — the native frame moves the window. */
+.v1-topbar {
+    position: relative;
+    display: flex; align-items: center; gap: 12px;
+    height: 46px; padding: 0 14px;
+    background: var(--surface); border-bottom: 1px solid var(--line);
+    flex: 0 0 46px;
+    z-index: 60;
 }
-.v1-traffic { display: flex; gap: 7px; }
-.v1-traffic span { width: 11px; height: 11px; border-radius: 50%; background: #3a3f48; }
-.v1-traffic span:nth-child(1) { background: #ed6a5e; }
-.v1-traffic span:nth-child(2) { background: #f5bf4f; }
-.v1-traffic span:nth-child(3) { background: #61c554; }
-.v1-title {
-    font-family: var(--mono-v1); font-size: 12px; color: var(--fg-muted);
-    margin-left: auto; margin-right: auto;
-    letter-spacing: 0.04em; white-space: nowrap;
+/* .liveline — a 2px brand-red gradient rule under the top bar. Keeps the
+ * brand accent continuously present without spending a control on it. */
+.v1-liveline {
+    height: 2px; flex: 0 0 2px;
+    background: linear-gradient(90deg, transparent, var(--live) 30%, var(--live) 70%, transparent);
+    opacity: 0.55;
+    pointer-events: none;
 }
+.v1-brand-row { display: flex; align-items: center; gap: 9px; flex-wrap: nowrap; white-space: nowrap; min-width: 0; }
+.v1-tb-right { margin-left: auto; gap: 8px; }
+.v1-tb-div { width: 1px; height: 20px; background: var(--line); flex-shrink: 0; }
+/* Project / service name — the mockup's .svc */
+.v1-svc {
+    font-family: var(--sans-v1); font-size: 12.5px; font-weight: 600;
+    color: var(--fg-muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    min-width: 0;
+}
+.v1-svc-sub { color: var(--fg-dim); font-weight: 500; }
 
-.v1-toolbar {
-    display: flex; align-items: center; justify-content: space-between;
-    height: 44px; padding: 0 16px;
-    background: #0d1014; border-bottom: 1px solid var(--line);
-    flex: 0 0 44px;
-    -webkit-app-region: no-drag;
+/* Live group — ON AIR / STANDBY + session clock, centred in the bar. */
+.v1-livegrp { display: flex; align-items: center; gap: 10px; margin: 0 auto; flex-shrink: 0; }
+.v1-onair {
+    display: flex; align-items: center; gap: 7px;
+    background: var(--live); color: #fff;
+    font-family: var(--sans-v1); font-weight: 800; font-size: 11.5px;
+    letter-spacing: 0.16em;
+    padding: 5px 14px; border-radius: 999px;
+    box-shadow: 0 0 18px rgba(192, 57, 43, 0.5);
+    white-space: nowrap;
 }
-.v1-brand-row { display: flex; align-items: center; gap: 14px; flex-wrap: nowrap; white-space: nowrap; }
+.v1-onair .v1-bdot {
+    width: 7px; height: 7px; border-radius: 50%; background: #fff;
+    animation: v1-blink 1.2s infinite;
+}
+@keyframes v1-blink { 50% { opacity: 0.2; } }
+/* Off-air is intentionally flat and quiet — the absence of the red pill is
+ * the signal; a second lit badge would dilute it. */
+.v1-offair {
+    display: flex; align-items: center;
+    border: 1px solid var(--line-strong); color: var(--fg-dim);
+    font-family: var(--sans-v1); font-weight: 700; font-size: 11px;
+    letter-spacing: 0.1em;
+    padding: 4px 11px; border-radius: 999px;
+    white-space: nowrap;
+}
+.v1-onair-src {
+    font-weight: 600; letter-spacing: 0.04em; font-size: 10.5px;
+    padding-left: 8px; margin-left: 2px;
+    border-left: 1px solid rgba(255, 255, 255, 0.35);
+    opacity: 0.95;
+}
+.v1-clock {
+    font-family: var(--mono-v1); font-size: 15px; font-weight: 600;
+    letter-spacing: 0.04em; color: var(--fg);
+    min-width: 74px; text-align: center;
+    font-variant-numeric: tabular-nums;
+}
 .v1-brand-mark {
     width: 18px; height: 18px;
-    display: grid; grid-template-columns: 1fr 1fr; gap: 1.5px;
+    display: block; flex-shrink: 0;
 }
-.v1-brand-mark span { border-radius: 1px; }
-.v1-brand-mark span:nth-child(1) { background: var(--program); }
-.v1-brand-mark span:nth-child(2) { background: var(--fg); }
-.v1-brand-mark span:nth-child(3) { background: var(--fg); }
-.v1-brand-mark span:nth-child(4) { background: var(--preview); }
-.v1-brand-name { font-family: var(--mono-v1); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; }
+/* Wordmark treatment straight off logo-lockup-*.svg: Geist 600, uppercase,
+ * -0.02em (the SVG's -0.72 at 36px). */
+.v1-brand-name {
+    font-family: var(--sans-v1);
+    font-size: 12px; font-weight: 600;
+    letter-spacing: -0.02em;
+    text-transform: uppercase;
+    color: var(--fg);
+    margin-right: 5px;
+}
 .v1-project-pill {
-    display: inline-flex; align-items: center; gap: 8px;
-    height: 26px; padding: 0 10px; border-radius: 4px;
-    background: var(--card); border: 1px solid var(--line);
-    font-family: var(--mono-v1); font-size: 11.5px; color: var(--fg);
+    display: inline-flex; align-items: center; gap: 7px;
+    height: 26px; padding: 0 10px; border-radius: var(--radius-ctl);
+    background: var(--surface-2); border: 1px solid var(--line);
+    font-family: var(--sans-v1); font-size: 12px; font-weight: 500;
+    color: var(--fg);
     white-space: nowrap; flex-shrink: 0;
 }
 .v1-pill-sep { color: var(--fg-dim); }
 .v1-pill-sub { color: var(--fg-muted); }
-.v1-tdot { width: 6px; height: 6px; border-radius: 50%; background: #6dd17f; box-shadow: 0 0 0 2px rgba(109,209,127,0.15); }
-.v1-tdot.warn { background: var(--warn); box-shadow: 0 0 0 2px rgba(217,119,6,0.18); }
-.v1-tdot.lost { background: var(--lost); box-shadow: 0 0 0 2px rgba(181,61,61,0.2); }
+.v1-tdot { width: 6px; height: 6px; border-radius: 50%; background: var(--preview); box-shadow: 0 0 0 2px rgba(46,139,61,0.16); flex-shrink: 0; }
+.v1-tdot.warn { background: var(--amber); box-shadow: 0 0 0 2px rgba(212,167,44,0.18); }
+.v1-tdot.lost { background: var(--lost); box-shadow: 0 0 0 2px rgba(192,57,43,0.2); }
+/* .tbtn from the mockup — 30px, hairline border, quiet until hovered. */
 .v1-icon-btn {
-    height: 28px; width: 28px;
+    height: 30px; width: 30px;
     display: flex; align-items: center; justify-content: center;
-    background: transparent; border: 1px solid transparent; border-radius: 4px;
+    background: transparent; border: 1px solid var(--line); border-radius: var(--radius-ctl);
     color: var(--fg-muted); cursor: pointer;
     -webkit-app-region: no-drag;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
-.v1-icon-btn:hover { background: var(--card); border-color: var(--line); color: var(--fg); }
-.v1-icon-btn.active { background: var(--active-bg); border-color: #2a4276; color: #8aaaff; }
+.v1-icon-btn:hover { background: var(--surface-2); border-color: var(--line-strong); color: var(--fg); }
+.v1-icon-btn.active {
+    background: var(--sel-bg); border-color: var(--sel-border); color: var(--sel-fg);
+}
 
 /* Wrapper holds the optional handoff banner + the grid. Flex column so the
  * banner stacks above the grid without entering the grid flow. */
@@ -114,70 +244,164 @@
     overflow: hidden;
 }
 
+/* The deck — the mockup's .deck. Was a 2-column CSS grid; now a flex row of
+ * .v1-dcol columns separated by real drag gutters.
+ *
+ * The grid also had a latent bug: .atem-card pinned its member to
+ * `grid-column: 2; grid-row: 1`, and V1ATEMCard, V1TriCasterCard AND
+ * V1GoStreamCard all render with className "atem-card". A project configured
+ * with, say, both an ATEM and a TriCaster therefore stacked both cards into
+ * the same grid cell, one drawn on top of the other. A flex column stacks
+ * them instead, so multi-switcher projects now show every card. */
 .v1-workspace {
     flex: 1 1 auto;
-    background:
-        radial-gradient(circle at 1px 1px, rgba(255,255,255,0.018) 1px, transparent 1px),
-        #0a0c0f;
-    background-size: 24px 24px;
-    padding: 16px;
-    display: grid;
-    grid-template-columns: minmax(0, 1.45fr) minmax(420px, 1fr);
-    /* Single row now — the scenes rail moved out of the grid into the wrap
-     * as a sibling so it can't be clipped by the wrap's overflow:hidden. */
-    grid-template-rows: 1fr;
-    gap: 14px;
+    /* Flat desk, per the mockup — the panels carry the elevation now, so the
+     * old dot-grid texture just competed with them. */
+    background: var(--desk);
+    padding: 10px;
+    display: flex;
+    flex-direction: row;
     overflow: hidden;
     min-height: 0;
 }
+.v1-dcol {
+    display: flex; flex-direction: column;
+    gap: 10px;
+    min-width: 0; min-height: 0;
+}
+.v1-dcol-ptz       { flex: 1.45 1 0; }
+.v1-dcol-switchers { flex: 1 1 0; min-width: 420px; }
+
+/* Gutter — the mockup's .gut. These actually resize (V1Gutter sets a
+ * flex-basis on its siblings), so unlike the panel grips they earn their
+ * grab cursor. Split is session-local; double-click resets it. */
+.v1-gut {
+    flex: 0 0 10px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 4px;
+    transition: background 0.12s;
+}
+.v1-gut.v { cursor: col-resize; }
+.v1-gut.h { cursor: row-resize; }
+.v1-gut.v::after {
+    content: ''; width: 3px; height: 26px; border-radius: 2px;
+    background: radial-gradient(circle, var(--fg-dim) 1.1px, transparent 1.4px);
+    background-size: 3px 7px; opacity: 0.65;
+}
+.v1-gut.h::after {
+    content: ''; height: 3px; width: 26px; border-radius: 2px;
+    background: radial-gradient(circle, var(--fg-dim) 1.1px, transparent 1.4px);
+    background-size: 7px 3px; opacity: 0.65;
+}
+.v1-gut:hover, .v1-gut.drag { background: rgba(230, 232, 235, 0.06); }
+.v1-gut:hover::after, .v1-gut.drag::after { opacity: 1; }
 .v1-workspace.controls-disabled { opacity: 0.55; pointer-events: none; }
 
+/* Panel chrome — the mockup's .panel: one flat surface, hairline border,
+ * 8px radius, a whisper of drop shadow. The header is not a separate bar
+ * with its own fill; it's the same surface divided by a hairline. */
 .v1-card {
-    background: var(--card);
+    background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: 6px;
+    border-radius: var(--radius-panel);
     display: flex; flex-direction: column;
     overflow: hidden;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.02);
+    box-shadow: var(--shadow);
     min-height: 0;
 }
 /* Offline cards: dim the body so it's visually obvious the device isn't
  * reachable. The header (title + dot + subtitle) stays full-strength so the
  * "OFFLINE" status remains legible. */
 .v1-card.offline > *:not(.v1-card-head) { opacity: 0.45; }
-.v1-card.offline { border-color: rgba(181,61,61,0.35); }
+.v1-card.offline { border-color: rgba(192,57,43,0.35); }
 .v1-card-head {
     display: flex; align-items: center; justify-content: space-between;
-    height: 32px; padding: 0 12px;
-    background: #11141a; border-bottom: 1px solid var(--line);
-    flex: 0 0 32px;
+    gap: 8px;
+    min-height: 30px; padding: 6px 10px;
+    border-bottom: 1px solid var(--line);
+    flex: 0 0 auto;
 }
+/* .p-name — micro-caps, heavy, tracked out, muted. The device name is a
+ * label on the panel, not a headline; the live data inside it is what the
+ * operator's eye should land on. */
 .v1-card-title {
     display: flex; align-items: center; gap: 8px;
-    font-family: var(--mono-v1); font-size: 11.5px;
-    letter-spacing: 0.1em; text-transform: uppercase;
-    color: var(--fg);
+    font-family: var(--sans-v1); font-size: 10.5px; font-weight: 700;
+    letter-spacing: 0.09em; text-transform: uppercase;
+    color: var(--fg-muted);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    min-width: 0;
 }
 .v1-conn-dot {
     width: 7px; height: 7px; border-radius: 50%;
-    background: #6dd17f; box-shadow: 0 0 6px rgba(109,209,127,0.5);
+    background: var(--preview); box-shadow: 0 0 6px rgba(46,139,61,0.5);
     flex-shrink: 0;
 }
-.v1-conn-dot.warn { background: var(--warn); box-shadow: 0 0 6px rgba(217,119,6,0.4); }
-.v1-conn-dot.lost { background: var(--lost); box-shadow: 0 0 6px rgba(181,61,61,0.5); }
-.v1-card-actions { display: flex; gap: 4px; align-items: center; }
+.v1-conn-dot.warn { background: var(--amber); box-shadow: 0 0 6px rgba(212,167,44,0.4); }
+.v1-conn-dot.lost { background: var(--lost); box-shadow: 0 0 6px rgba(192,57,43,0.5); }
+.v1-card-actions { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .v1-card-actions button {
     background: transparent; border: none; color: var(--fg-dim);
     cursor: pointer; padding: 4px; line-height: 0;
 }
 .v1-card-actions button:hover { color: var(--fg); }
-.v1-label { font-family: var(--mono-v1); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-muted); }
-.v1-label-dim { font-family: var(--mono-v1); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-dim); }
+
+/* .p-name — panel title inside the shared V1Panel chrome. */
+.v1-p-name {
+    font-family: var(--sans-v1); font-size: 10.5px; font-weight: 700;
+    letter-spacing: 0.09em; text-transform: uppercase;
+    color: var(--fg-muted);
+    white-space: nowrap; flex-shrink: 0;
+}
+.v1-p-spacer { flex: 1; min-width: 0; }
+
+/* .p-tag — the header status chip. Carries the device identity/IP that used
+ * to be bare dim text, so it reads as data rather than as more label. */
+.v1-p-tag {
+    display: inline-flex; align-items: center;
+    min-width: 0;
+    padding: 2px 7px; border-radius: 5px;
+    background: var(--surface-2); color: var(--fg-muted);
+    font-family: var(--mono-v1); font-size: 10px; font-weight: 500;
+    letter-spacing: 0.02em; text-transform: none;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.v1-p-tag.red  { color: var(--live);    background: var(--live-bg); }
+.v1-p-tag.grn  { color: var(--preview); background: var(--preview-bg); }
+.v1-p-tag.amb  { color: var(--amber);   background: var(--amber-bg); }
+
+/* Panel header buttons (minimize). 21px, quiet until hovered. */
+.v1-p-btn {
+    width: 21px; height: 21px; flex-shrink: 0;
+    border: none; background: none; color: var(--fg-dim);
+    border-radius: 5px; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+}
+.v1-p-btn:hover { color: var(--fg); background: var(--surface-2); }
+.v1-p-min svg { transition: transform 0.18s ease; }
+
+/* Collapsed panel — header only. Session-local state; nothing persisted. */
+.v1-panel.collapsed { flex: 0 0 auto !important; }
+.v1-panel.collapsed .v1-panel-body { display: none; }
+.v1-panel.collapsed .v1-card-head { border-bottom: none; }
+.v1-panel.collapsed .v1-p-min svg { transform: rotate(180deg); }
+
+/* Panel body — the flex column every module's content lives in. */
+.v1-panel-body {
+    flex: 1; min-height: 0; min-width: 0;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+}
+
+.v1-label { font-family: var(--sans-v1); font-size: 10px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--fg-muted); }
 .v1-mono { font-family: var(--mono-v1); }
 
 /* PTZ Card — left column, top row. Bottom row is the scenes rail. */
-.ptz-card { grid-column: 1; grid-row: 1; }
+/* Column membership is decided by the .v1-dcol wrappers in App.jsx now; the
+ * old grid-column/grid-row pins are gone (see the .v1-workspace note). */
+.ptz-card { flex: 1 1 auto; min-height: 0; }
 
 /* Stage holds the optional preview alongside the controls column. With a
  * preview the layout is row (preview left, controls right). Without one the
@@ -237,18 +461,36 @@
  * shrink the placeholder so the card doesn't waste a 60/40 split on a tile
  * with nothing in it. */
 .ptz-stage:not(.has-preview) .ptz-preview { flex: 0 0 240px; }
+/* ...and don't let the stage grow, either. With a live preview, extra height
+ * is worth giving away (a bigger picture is strictly better). With only the
+ * placeholder there, growing just opens a hole between the focus row and the
+ * presets — which is where the 36px reclaimed from the old titlebar was
+ * landing. Pin it to content height and the whole card tightens up. */
+.ptz-stage:not(.has-preview) { flex: 0 0 auto; }
 
-.cam-pills { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+/* Camera selector — the mockup's .seg segmented control: one recessed trough
+ * holding equal buttons, the chosen one lifted onto the raised surface. */
+.cam-pills {
+    display: flex; flex-wrap: wrap; gap: 2px;
+    margin: 8px 10px; padding: 2px;
+    background: var(--desk); border: 1px solid var(--line);
+    border-radius: var(--radius-ctl);
+}
 .cam-pill {
     flex: 1 0 56px; min-width: 56px; height: 26px; padding: 0 6px;
-    background: var(--card-2); border: 1px solid var(--line); border-radius: 4px;
-    font-family: var(--mono-v1); font-size: 10px; letter-spacing: 0.05em;
+    background: none; border: none; border-radius: 4px;
+    font-family: var(--sans-v1); font-size: 10.5px; font-weight: 600;
+    letter-spacing: 0.04em;
     color: var(--fg-muted); cursor: pointer;
-    display: flex; align-items: center; justify-content: center; gap: 4px;
+    display: flex; align-items: center; justify-content: center; gap: 5px;
+    transition: background 0.12s, color 0.12s;
 }
-.cam-pill:hover { background: var(--card-3); color: var(--fg); }
-.cam-pill.active { background: var(--active-bg); border-color: #2a4276; color: #8aaaff; }
-.cam-pill .v1-tdot { width: 5px; height: 5px; }
+.cam-pill:hover { color: var(--fg); }
+.cam-pill.active {
+    background: var(--surface-2); color: var(--fg);
+    box-shadow: var(--shadow);
+}
+.cam-pill .v1-tdot { width: 5px; height: 5px; box-shadow: none; }
 
 /* PTZ live preview (optional HLS / HTTP MP4 stream) */
 .ptz-preview {
@@ -280,13 +522,17 @@
     text-transform: uppercase;
 }
 
-.joystick-zone { padding: 12px 14px 8px; display: flex; flex-direction: column; align-items: center; border-bottom: 1px solid var(--line); }
+/* Joystick — the mockup's .joy: a shallow dish lit from above with a
+ * machined metal knob. The old knob was a glowing blue puck, which was both
+ * off-brand and the loudest thing on the screen; neutral metal lets the
+ * tally colors be the only saturated pixels in the workspace. */
+.joystick-zone { padding: 14px 14px 10px; display: flex; flex-direction: column; align-items: center; gap: 7px; border-bottom: 1px solid var(--line); }
 .joystick {
     width: 168px; height: 168px; border-radius: 50%;
-    background: radial-gradient(circle at 50% 50%, #161a20 0%, #0d1015 70%, #080a0d 100%);
-    border: 1px solid var(--line-strong);
+    background: radial-gradient(circle at 50% 40%, var(--surface-2) 0%, var(--desk) 85%);
+    border: 1px solid var(--line);
     position: relative; cursor: grab; user-select: none;
-    box-shadow: inset 0 0 30px rgba(0,0,0,0.6);
+    box-shadow: inset 0 2px 14px rgba(0,0,0,0.45);
     touch-action: none;
 }
 .joystick:active { cursor: grabbing; }
@@ -298,34 +544,57 @@
     position: absolute; top: 50%; left: 50%;
     width: 48px; height: 48px; margin-top: -24px; margin-left: -24px;
     border-radius: 50%;
-    background: radial-gradient(circle at 30% 30%, #5a9bff, #2563eb 55%, #0e3a9b);
-    box-shadow: 0 6px 14px rgba(37,99,235,0.4), inset 0 2px 0 rgba(255,255,255,0.25), inset 0 -3px 6px rgba(0,0,0,0.3);
+    background: linear-gradient(180deg, #333c48, #1b2028);
+    border: 1px solid #414c5b;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.08);
     transition: transform .25s cubic-bezier(.5,1.5,.5,1);
-    border: 1px solid #1f5cd1;
     pointer-events: none;
     z-index: 1;
 }
 .joystick-knob.active { transition: none; }
+/* PAN / TILT caption under the dish (.joy-lab) */
+.joystick-caption {
+    font-family: var(--sans-v1); font-size: 9px; font-weight: 700;
+    letter-spacing: 0.1em; color: var(--fg-dim);
+}
 
-.slider-row { display: flex; flex-direction: column; gap: 3px; padding: 6px 14px; border-bottom: 1px solid var(--line); }
+.slider-row { display: flex; flex-direction: column; gap: 4px; padding: 7px 14px; border-bottom: 1px solid var(--line); }
 .slider-head { display: flex; justify-content: space-between; align-items: center; }
-.slider-val { font-family: var(--mono-v1); font-size: 11px; color: var(--fg); }
-.v1-slider { -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 2px; background: var(--card-3); outline: none; }
-.v1-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--fg); border: 2px solid var(--card); cursor: pointer; }
+.slider-val { font-family: var(--mono-v1); font-size: 11px; font-weight: 500; color: var(--fg); }
+.v1-slider { -webkit-appearance: none; appearance: none; width: 100%; height: 5px; border-radius: 3px; background: var(--desk); border: 1px solid var(--line); outline: none; }
+.v1-slider::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 10px; height: 18px; border-radius: 3px;
+    background: linear-gradient(180deg, #3a4350, #242a33);
+    border: 1px solid #4a5460;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.4);
+    cursor: grab;
+}
 
-.focus-row { display: flex; flex-direction: column; gap: 5px; padding: 6px 14px 8px; border-bottom: 1px solid var(--line); }
-.focus-btn { height: 26px; background: var(--card-2); border: 1px solid var(--line); border-radius: 4px; color: var(--fg-muted); cursor: pointer; font-family: var(--mono-v1); font-size: 9.5px; letter-spacing: 0.1em; display: flex; align-items: center; justify-content: center; }
-.focus-btn:hover { background: var(--card-3); color: var(--fg); }
-.focus-btn.active { background: var(--active-bg); border-color: #2a4276; color: #8aaaff; }
+.focus-row { display: flex; flex-direction: column; gap: 6px; padding: 7px 14px 9px; border-bottom: 1px solid var(--line); }
+.focus-btn {
+    height: 26px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px;
+    color: var(--fg-muted); cursor: pointer;
+    font-family: var(--sans-v1); font-size: 10px; font-weight: 600; letter-spacing: 0.06em;
+    display: flex; align-items: center; justify-content: center;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.focus-btn:hover { background: var(--surface-3); color: var(--fg); }
+.focus-btn.active { background: var(--sel-bg); border-color: var(--sel-border); color: var(--sel-fg); }
 
-/* AF mode pill row — three equal buttons sharing one border */
-.af-mode-pick { display: flex; border: 1px solid var(--line-strong); border-radius: 4px; overflow: hidden; }
-.af-mode-pick .focus-btn { flex: 1; border: none; border-right: 1px solid var(--line-strong); border-radius: 0; background: var(--card-3); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; height: 28px; }
-.af-mode-pick .focus-btn:last-child { border-right: none; }
-.af-mode-pick .focus-btn.active { background: var(--active); color: #fff; }
-.af-mode-pick .focus-btn:hover:not(.active) { background: var(--card-2); color: var(--fg); }
+/* AF mode row — the mockup's .seg: recessed trough, chosen button lifted. */
+.af-mode-pick {
+    display: flex; gap: 2px; padding: 2px;
+    background: var(--desk); border: 1px solid var(--line); border-radius: var(--radius-ctl);
+}
+.af-mode-pick .focus-btn {
+    flex: 1; border: none; border-radius: 4px; background: none;
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; height: 26px;
+}
+.af-mode-pick .focus-btn.active { background: var(--surface-2); color: var(--fg); box-shadow: var(--shadow); }
+.af-mode-pick .focus-btn:hover:not(.active) { background: none; color: var(--fg); }
 /* Near/Far drive row — only rendered when Manual is active */
-.focus-drive-row { display: flex; gap: 4px; }
+.focus-drive-row { display: flex; gap: 5px; }
 .focus-drive-row .focus-btn { flex: 1; }
 
 /* ─────────────────────────────────────────────────────────────────────
@@ -363,10 +632,10 @@
     display: flex; align-items: baseline; justify-content: space-between;
     gap: 8px;
 }
-.preset-head .v1-label { font-size: 10px; letter-spacing: 0.12em; }
+.preset-head .v1-label { font-size: 10px; letter-spacing: 0.09em; }
 .preset-head .pcount {
-    font-family: var(--mono-v1); font-size: 9px;
-    color: var(--fg-dim); letter-spacing: 0.08em;
+    font-family: var(--mono-v1); font-size: 10px;
+    color: var(--fg-dim); letter-spacing: 0.04em;
 }
 
 /* Pager — sits at the right end of .preset-head. Prev/next chevron buttons
@@ -378,16 +647,16 @@
     gap: 6px;
 }
 .preset-pager-btn {
-    width: 20px; height: 20px;
-    background: var(--card-2);
-    border: 1px solid var(--line);
-    border-radius: 3px;
-    color: var(--fg-muted);
+    width: 21px; height: 21px;
+    background: none;
+    border: none;
+    border-radius: 5px;
+    color: var(--fg-dim);
     cursor: pointer;
     display: inline-flex; align-items: center; justify-content: center;
     padding: 0;
 }
-.preset-pager-btn:hover:not(:disabled) { background: var(--card-3); color: var(--fg); }
+.preset-pager-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--fg); }
 .preset-pager-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 .preset-pager-dots {
     display: inline-flex; align-items: center; gap: 4px;
@@ -401,7 +670,7 @@
 }
 .preset-pager-dot:hover { background: var(--fg-muted); }
 .preset-pager-dot.active {
-    background: var(--active);
+    background: var(--fg);
     transform: scale(1.15);
 }
 
@@ -424,9 +693,9 @@
      * 3-row layout, so the row stretches them to the same height
      * automatically. The empty state keeps its own treatment (centred + or
      * inline menu) — it doesn't need to match the saved-tile chrome. */
-    background: var(--card-2);
+    background: var(--surface-2);
     border: 1px solid var(--line);
-    border-radius: 4px;
+    border-radius: var(--radius-ctl);
     display: flex; flex-direction: column;
     gap: 4px;
     padding: 6px;
@@ -448,14 +717,16 @@
     border-color: var(--line-strong);
 }
 .preset-tile.empty:hover {
-    background: rgba(37,99,235,0.05);
-    border-color: #2a4276;
+    background: var(--surface-2);
+    border-color: var(--fg-dim);
 }
+/* Selected = bright neutral outline (mockup .preset.on). Green is PVW and
+ * red is PGM/recording; a recalled preset is neither, so it stays neutral. */
 .preset-tile.selected {
-    border-color: var(--active);
-    background: var(--active-bg);
+    border-color: var(--sel-border);
+    background: var(--sel-bg);
 }
-.preset-tile.selected .preset-tile-name { color: #8aaaff; }
+.preset-tile.selected .preset-tile-name { color: var(--fg); }
 .preset-tile.playing {
     border-color: var(--preview);
     background: var(--preview-bg);
@@ -489,15 +760,17 @@
     line-height: 1.35;
     pointer-events: none;
 }
+/* STILL reads neutral, ANIM reads amber. Neither may be red or green —
+ * those two are spoken for by PGM and PVW everywhere else on this surface. */
 .preset-tile-type.still {
-    color: #c8a880;
-    border-color: rgba(212,154,58,0.55);
-    background: rgba(48,32,16,0.7);
+    color: var(--fg-muted);
+    border-color: var(--line-strong);
+    background: rgba(10,12,15,0.72);
 }
 .preset-tile-type.anim {
-    color: #8aaaff;
-    border-color: rgba(37,99,235,0.55);
-    background: rgba(16,28,48,0.7);
+    color: var(--amber);
+    border-color: rgba(212,167,44,0.5);
+    background: rgba(10,12,15,0.72);
 }
 
 /* 16:9 thumbnail box — identical on every saved tile, still or anim, so
@@ -543,7 +816,7 @@
     color: var(--fg-dim);
     font-size: 16px; line-height: 1;
 }
-.preset-tile.empty:hover .preset-tile-add { color: #8aaaff; }
+.preset-tile.empty:hover .preset-tile-add { color: var(--fg); }
 
 /* Inline action menu — replaces the "+" inside an empty tile when the user
  * clicks it. Two stacked buttons (Still on top, Anim below) coloured the
@@ -575,11 +848,12 @@
     cursor: pointer;
     min-height: 0;
 }
-.preset-tile-action:hover { background: var(--card-3); }
-.preset-tile-action.still { color: #c8a880; border-color: #5a4628; background: rgba(212,154,58,0.06); }
-.preset-tile-action.still:hover { background: rgba(212,154,58,0.14); }
-.preset-tile-action.anim  { color: #f3a299; border-color: #6b2520; background: rgba(192,57,43,0.06); }
-.preset-tile-action.anim:hover  { background: var(--program-bg); }
+.preset-tile-action:hover { background: var(--surface-3); }
+.preset-tile-action.still { color: var(--fg); border-color: var(--line-strong); background: var(--surface-2); }
+.preset-tile-action.still:hover { background: var(--surface-3); }
+/* Anim = start recording, so it wears the record red. */
+.preset-tile-action.anim  { color: #f3a299; border-color: rgba(192,57,43,0.5); background: var(--live-bg); }
+.preset-tile-action.anim:hover  { background: rgba(192,57,43,0.2); }
 
 .preset-tile-name {
     font-family: var(--sans-v1); font-size: 10px; font-weight: 500;
@@ -675,8 +949,8 @@
 /* Drag-and-drop reorder feedback */
 .preset-tile.dragging { opacity: 0.45; }
 .preset-tile.drop-target {
-    border-color: var(--active);
-    box-shadow: 0 0 0 1px var(--active), 0 0 12px rgba(37,99,235,0.35);
+    border-color: var(--sel-border);
+    box-shadow: 0 0 0 1px var(--sel-border), 0 0 12px rgba(230,232,235,0.18);
 }
 
 /* Hardware-preset marker — camera glyph centred in the thumb when a still
@@ -703,7 +977,7 @@
 }
 .preset-tile-scrub > i {
     display: block; height: 100%;
-    background: linear-gradient(to right, #2a6f37, #6dd17f);
+    background: linear-gradient(to right, #1f5f2a, var(--preview));
 }
 
 /* Inline rename input — replaces the name span when editing */
@@ -1086,33 +1360,69 @@
 /* ATEM Card — right column, top row alongside the PTZ card. With the mixer
  * and video-card removed, ATEM gets a full-height column to itself so the
  * input bus rows have room to breathe. */
-.atem-card { grid-column: 2; grid-row: 1; }
+/* Every switcher card (ATEM, TriCaster, GoStream) carries this class and now
+ * stacks inside the switcher column instead of sharing one grid cell. */
+.atem-card { flex: 1 1 auto; min-height: 0; }
 .atem-fade-row { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .atem-fade-row .fade-readout { font-family: var(--mono-v1); font-size: 10px; color: var(--fg-muted); min-width: 78px; text-align: right; letter-spacing: 0.04em; }
 .atem-fade-row input[type="range"] { flex: 1; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: var(--card-3); outline: none; }
 .atem-fade-row input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--fg); border: 2px solid var(--card); cursor: pointer; }
-.atem-body { padding: 14px 18px; display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; overflow: hidden; }
-.atem-section { display: flex; flex-direction: column; gap: 8px; }
-.atem-section-label { font-family: var(--mono-v1); font-size: 10.5px; letter-spacing: 0.14em; color: var(--fg-muted); margin-bottom: 2px; }
-.input-row { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
-.input-btn { height: 56px; background: var(--card-2); border: 1px solid var(--line); border-radius: 3px; font-family: var(--mono-v1); font-size: 13px; font-weight: 500; color: var(--fg-muted); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px 2px; }
-.input-btn:hover { background: var(--card-3); color: var(--fg); }
-.input-btn.pgm { background: var(--program-bg); border-color: #8b2e26; color: #f3a299; box-shadow: inset 0 0 8px rgba(192,57,43,0.25); }
-.input-btn.pvw { background: var(--preview-bg); border-color: #2a6f37; color: #8de69e; box-shadow: inset 0 0 8px rgba(46,139,61,0.25); }
-.input-btn-num { font-size: 14px; font-weight: 600; line-height: 1; }
-.input-btn-label { font-size: 8px; letter-spacing: 0.04em; opacity: 0.85; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.transition-row { display: flex; align-items: center; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); flex-wrap: nowrap; }
+.atem-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow: hidden; }
+.atem-section { display: flex; flex-direction: column; gap: 7px; }
+/* Bus label — the mockup's .bus-lab: tiny, heavy, and tinted to the bus it
+ * names, so PGM/PVW are identifiable before you read a single button. */
+.atem-section-label { font-family: var(--sans-v1); font-size: 9.5px; font-weight: 800; letter-spacing: 0.1em; color: var(--fg-muted); margin-bottom: 1px; }
+.atem-section:nth-of-type(1) > .atem-section-label > span:first-child { color: var(--program); }
+.atem-section:nth-of-type(2) > .atem-section-label { color: var(--preview); }
+.input-row { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; }
+/* .bus button — flat until lit, then the tally color owns it outright
+ * (solid fill + glow), which is how a hardware panel reads across a room. */
+.input-btn {
+    height: 48px;
+    background: var(--surface-2); border: 1px solid var(--line); border-radius: 5px;
+    font-family: var(--sans-v1); font-size: 12px; font-weight: 700;
+    color: var(--fg-muted); cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; padding: 4px 2px;
+    transition: background 0.1s, color 0.1s, border-color 0.1s;
+}
+.input-btn:hover { border-color: var(--fg-dim); color: var(--fg); }
+.input-btn.pgm {
+    background: var(--program); border-color: var(--program); color: #fff;
+    box-shadow: 0 0 12px rgba(192,57,43,0.55);
+}
+.input-btn.pvw {
+    background: var(--preview); border-color: var(--preview); color: #071209;
+    box-shadow: 0 0 12px rgba(46,139,61,0.45);
+}
+.input-btn-num { font-size: 13px; font-weight: 700; line-height: 1; }
+.input-btn-label { font-size: 8px; font-weight: 600; letter-spacing: 0.04em; opacity: 0.85; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transition-row { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); flex-wrap: nowrap; }
 .atem-action-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.atem-action-row .atem-btn { width: 100%; height: 32px; font-size: 11px; }
-.atem-btn { flex: 0 0 auto; height: 28px; padding: 0 8px; background: var(--card-2); border: 1px solid var(--line-strong); border-radius: 3px; color: var(--fg); font-family: var(--mono-v1); font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
-.atem-btn:hover { background: var(--card-3); }
-.atem-btn.cut { background: #2a2225; }
-.atem-btn.cut:hover { background: var(--program-bg); border-color: #6b2520; color: #f3a299; }
-.atem-btn.ftb { background: #1a1418; border-color: #4a2228; color: #e8867d; }
-.atem-btn.ftb.active { background: var(--program); color: #fff; border-color: var(--program); }
-.atem-trans-pick { display: inline-flex; gap: 2px; background: var(--card-2); border: 1px solid var(--line); border-radius: 3px; padding: 1px; }
-.atem-trans-pick button { height: 24px; padding: 0 8px; background: transparent; border: none; border-radius: 2px; color: var(--fg-dim); font-family: var(--mono-v1); font-size: 9.5px; letter-spacing: 0.08em; cursor: pointer; }
-.atem-trans-pick button.active { background: var(--card-3); color: var(--fg); }
+.atem-action-row .atem-btn { width: 100%; height: 34px; font-size: 11px; }
+/* .bb — the three big transition buttons. Deliberately quiet: CUT and AUTO
+ * fire constantly during a service, so they earn their weight from size and
+ * position rather than from color. */
+.atem-btn {
+    flex: 0 0 auto; height: 30px; padding: 0 8px;
+    background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-ctl);
+    color: var(--fg);
+    font-family: var(--sans-v1); font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.atem-btn:hover { border-color: var(--fg-dim); }
+.atem-btn.cut:hover { background: var(--live-bg); border-color: var(--program); color: #f3a299; }
+.atem-btn.ftb { color: var(--fg-muted); }
+.atem-btn.ftb:hover { color: var(--fg); }
+/* FTB active is a full-black-output state — the one place a solid red fill
+ * is warranted outside the PGM bus. */
+.atem-btn.ftb.active { background: var(--program); color: #fff; border-color: var(--program); box-shadow: 0 0 12px rgba(192,57,43,0.5); }
+/* .seg — transition-style picker */
+.atem-trans-pick { display: inline-flex; gap: 2px; background: var(--desk); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 2px; }
+.atem-trans-pick button { height: 24px; padding: 0 8px; background: none; border: none; border-radius: 4px; color: var(--fg-muted); font-family: var(--sans-v1); font-size: 10px; font-weight: 600; letter-spacing: 0.04em; cursor: pointer; transition: background 0.12s, color 0.12s; }
+.atem-trans-pick button:hover { color: var(--fg); }
+.atem-trans-pick button.active { background: var(--surface-2); color: var(--fg); box-shadow: var(--shadow); }
 
 /* Scenes Rail — full-width row across the bottom of the workspace, sits
  * inside the grid as a first-class member alongside the cards. Collapsed
@@ -1124,14 +1434,14 @@
      * if the viewport gets tight. The horizontal margin matches the workspace's
      * 16px padding so the rail visually aligns with the cards above. */
     flex: 0 0 auto;
-    margin: 0 16px 16px;
-    background: var(--card);
+    margin: 0 10px 10px;
+    background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: 6px;
+    border-radius: var(--radius-panel);
     display: flex;
     flex-direction: column;
     gap: 8px;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.02);
+    box-shadow: var(--shadow);
 }
 .scenes-rail.collapsed {
     /* Just the header strip — no grid below — so the row stays as thin as
@@ -1156,7 +1466,15 @@
     cursor: pointer;
     width: 100%;
 }
-.scenes-rail-head:hover .v1-label { color: var(--fg); }
+.scenes-rail-head:hover .v1-p-name { color: var(--fg); }
+.scenes-rail-hint {
+    font-family: var(--mono-v1); font-size: 9.5px;
+    color: var(--fg-dim); letter-spacing: 0.02em;
+    text-transform: none;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    min-width: 0;
+}
+.scenes-rail-head .v1-kbd { flex-shrink: 0; }
 .scenes-rail-head:focus-visible {
     outline: 1px solid var(--active);
     outline-offset: 2px;
@@ -1196,7 +1514,7 @@
     color: var(--fg);
     cursor: pointer;
 }
-.scene-slot.stored:hover { border-color: var(--active); color: #8aaaff; background: var(--active-bg); }
+.scene-slot.stored:hover { border-color: var(--sel-border); color: var(--fg); background: var(--sel-bg); }
 .scene-slot.loading { opacity: 0.55; cursor: wait; }
 .scene-slot-n { font-size: 14px; font-weight: 600; line-height: 1; }
 .scene-slot-name {
@@ -1214,13 +1532,42 @@
     font-size: 10px; padding: 2px 4px; text-align: center; outline: none;
 }
 
-/* Status bar */
-.v1-statusbar { display: flex; align-items: center; justify-content: space-between; height: 26px; padding: 0 14px; background: #08090c; border-top: 1px solid var(--line); font-family: var(--mono-v1); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-dim); flex: 0 0 26px; }
-.status-group { display: flex; gap: 18px; align-items: center; flex-wrap: nowrap; min-width: 0; }
+/* Status strip — the mockup's .statusstrip: mono, low-contrast, telemetry on
+ * the left and a shortcut legend pushed to the right. */
+.v1-statusbar {
+    display: flex; align-items: center; gap: 16px;
+    height: 28px; padding: 0 14px;
+    background: var(--surface); border-top: 1px solid var(--line);
+    font-family: var(--mono-v1); font-size: 10.5px;
+    letter-spacing: 0.04em; text-transform: uppercase;
+    color: var(--fg-muted);
+    flex: 0 0 28px;
+    overflow: hidden; white-space: nowrap;
+}
+.status-group { display: flex; gap: 16px; align-items: center; flex-wrap: nowrap; min-width: 0; }
 .status-item { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-.status-item .dot { width: 5px; height: 5px; border-radius: 50%; background: #6dd17f; }
-.status-item.warn .dot { background: var(--warn); }
+.status-item .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--preview); }
+.status-item.warn .dot { background: var(--amber); }
 .status-item.lost .dot { background: var(--lost); }
+
+/* Shortcut legend — right-aligned, dimmer than the telemetry so it reads as
+ * reference material rather than live state. */
+.status-hints {
+    margin-left: auto;
+    display: flex; align-items: center; gap: 12px;
+    color: var(--fg-dim);
+    min-width: 0; overflow: hidden;
+}
+.status-hints span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.v1-kbd {
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--line-strong); border-radius: 4px;
+    background: var(--surface-2);
+    padding: 0 5px; min-width: 16px; height: 16px;
+    font-family: var(--mono-v1); font-size: 9.5px; font-weight: 500;
+    letter-spacing: 0; text-transform: none;
+    color: var(--fg-muted);
+}
 
 /* Empty card body */
 .v1-empty {
