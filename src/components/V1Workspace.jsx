@@ -477,10 +477,18 @@ function V1Panel({
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// V1Gutter — draggable splitter between two deck children, matching the
-// mockup's "fully modular" resize affordance. Sets an inline flex-basis on
-// the immediate previous/next siblings. Session-only: nothing is written to
-// the profile, and a reload restores the default split.
+// V1Gutter — draggable splitter between two deck children.
+//
+// The split is stored as a RATIO (flex-grow on a zero basis), never as pixels.
+// An earlier version wrote `flex: 0 0 <px>` on each sibling, which froze the
+// deck: once you dragged the splitter the columns held those absolute widths
+// forever, so widening the window left dead space on the right and narrowing
+// it pushed the switcher column straight out under the deck's overflow:hidden.
+// Proportions re-divide whatever width the deck currently has, so the layout
+// stays fluid across window resizes and across repeated drags.
+//
+// Session-only: nothing is written to the profile, and a reload restores the
+// default split.
 // ────────────────────────────────────────────────────────────────────────────
 function V1Gutter({ axis = 'v' }) {
     const ref = React.useRef(null);
@@ -500,14 +508,33 @@ function V1Gutter({ axis = 'v' }) {
         const nr = next.getBoundingClientRect();
         const pS = horiz ? pr.width : pr.height;
         const nS = horiz ? nr.width : nr.height;
-        const MIN = 160;
+        const total = pS + nS;
+
+        // Respect each side's real CSS floor rather than a made-up constant.
+        // The old fixed MIN=160 happily dragged the switcher column below its
+        // own min-width, at which point the two columns summed past the deck
+        // and the card on the right was clipped on the spot.
+        const floor = (el) => {
+            const v = parseFloat(getComputedStyle(el)[horiz ? 'minWidth' : 'minHeight']);
+            return Number.isFinite(v) && v > 0 ? v : 120;
+        };
+        const pMin = floor(prev);
+        const nMin = floor(next);
 
         const move = (ev) => {
+            if (total <= 0) return;
             const d = (horiz ? ev.clientX : ev.clientY) - start;
-            const np = Math.max(MIN, pS + d);
-            const nn = Math.max(MIN, nS - d);
-            prev.style.flex = `0 0 ${np}px`;
-            next.style.flex = `0 0 ${nn}px`;
+            // Clamp inside both floors, and bail out entirely if the deck is
+            // currently too small to honour them (nothing sensible to do).
+            const lo = pMin;
+            const hi = total - nMin;
+            if (hi <= lo) return;
+            const np = Math.max(lo, Math.min(hi, pS + d));
+            const ratio = np / total;
+            // flex-basis 0 + grow ratio => the pair always divides exactly the
+            // space the deck has right now, whatever that is.
+            prev.style.flex = `${ratio} 1 0%`;
+            next.style.flex = `${1 - ratio} 1 0%`;
         };
         const up = () => {
             setDragging(false);

@@ -272,8 +272,14 @@
     gap: 10px;
     min-width: 0; min-height: 0;
 }
-.v1-dcol-ptz       { flex: 1.45 1 0; }
-.v1-dcol-switchers { flex: 1 1 0; min-width: 420px; }
+/* Both columns divide the deck proportionally and are free to shrink. The
+ * switcher column used to carry min-width:420px, which is wider than the ATEM
+ * card actually needs — on a narrow deck that floor pushed the column past the
+ * right edge and .v1-workspace's overflow:hidden simply cut the card off. The
+ * bus grid reflows happily well below this; 300px is the point where the
+ * 8-across input buttons stop being tappable, not where they stop fitting. */
+.v1-dcol-ptz       { flex: 1.45 1 0%; min-width: 320px; }
+.v1-dcol-switchers { flex: 1 1 0%;    min-width: 300px; }
 
 /* Gutter — the mockup's .gut. These actually resize (V1Gutter sets a
  * flex-basis on its siblings), so unlike the panel grips they earn their
@@ -298,6 +304,28 @@
 }
 .v1-gut:hover, .v1-gut.drag { background: rgba(230, 232, 235, 0.06); }
 .v1-gut:hover::after, .v1-gut.drag::after { opacity: 1; }
+
+/* Below the point where two columns can both hold their floor, stack the deck
+ * and scroll it instead of letting overflow:hidden amputate the right-hand
+ * card. The gutter is meaningless once stacked, so it's hidden — and any
+ * inline ratio a previous drag left on the columns is overridden, so a window
+ * that shrinks past this point recovers cleanly and restores its split on the
+ * way back out. */
+@media (max-width: 900px) {
+    .v1-workspace {
+        flex-direction: column;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+    .v1-workspace > .v1-dcol {
+        flex: 0 0 auto !important;
+        min-width: 0 !important;
+        width: 100%;
+    }
+    .v1-workspace > .v1-gut.v { display: none; }
+    /* Stacked, the PTZ preview no longer needs to fight for height. */
+    .ptz-viewport-wrap { min-height: 160px; }
+}
 .v1-workspace.controls-disabled { opacity: 0.55; pointer-events: none; }
 
 /* Panel chrome — the mockup's .panel: one flat surface, hairline border,
@@ -1490,18 +1518,22 @@
 .atem-fade-row .fade-readout { font-family: var(--mono-v1); font-size: 10px; color: var(--fg-muted); min-width: 78px; text-align: right; letter-spacing: 0.04em; }
 .atem-fade-row input[type="range"] { flex: 1; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: var(--card-3); outline: none; }
 .atem-fade-row input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--fg); border: 2px solid var(--card); cursor: pointer; }
-.atem-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow: hidden; }
-.atem-section { display: flex; flex-direction: column; gap: 7px; }
+.atem-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.atem-section { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 /* Bus label — the mockup's .bus-lab: tiny, heavy, and tinted to the bus it
  * names, so PGM/PVW are identifiable before you read a single button. */
 .atem-section-label { font-family: var(--sans-v1); font-size: 9.5px; font-weight: 800; letter-spacing: 0.1em; color: var(--fg-muted); margin-bottom: 1px; }
 .atem-section:nth-of-type(1) > .atem-section-label > span:first-child { color: var(--program); }
 .atem-section:nth-of-type(2) > .atem-section-label { color: var(--preview); }
-.input-row { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; }
+/* minmax(0, 1fr), not 1fr — a bare 1fr track has a min-content floor, so the
+ * button labels ("BALCONY") set a hard minimum the grid refuses to go below
+ * and the row overflows its card instead of shrinking. */
+.input-row { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; min-width: 0; }
 /* .bus button — flat until lit, then the tally color owns it outright
  * (solid fill + glow), which is how a hardware panel reads across a room. */
 .input-btn {
     height: 48px;
+    min-width: 0;
     background: var(--surface-2); border: 1px solid var(--line); border-radius: 5px;
     font-family: var(--sans-v1); font-size: 12px; font-weight: 700;
     color: var(--fg-muted); cursor: pointer;
@@ -1520,8 +1552,8 @@
 }
 .input-btn-num { font-size: 13px; font-weight: 700; line-height: 1; }
 .input-btn-label { font-size: 8px; font-weight: 600; letter-spacing: 0.04em; opacity: 0.85; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.transition-row { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); flex-wrap: nowrap; }
-.atem-action-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.transition-row { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); flex-wrap: wrap; min-width: 0; }
+.atem-action-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; min-width: 0; }
 .atem-action-row .atem-btn { width: 100%; height: 34px; font-size: 11px; }
 /* .bb — the three big transition buttons. Deliberately quiet: CUT and AUTO
  * fire constantly during a service, so they earn their weight from size and

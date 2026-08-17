@@ -3590,8 +3590,11 @@ select option { background: var(--card-2); color: var(--fg); }
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 14px;
-  height: 32px;
+  padding: 0 16px;
+  /* 32px chased density too hard — at a normal working window the name and
+     timestamp were legible but uncomfortable. 50px gives the type room to sit
+     at a readable size while keeping the flat, hairline-separated list. */
+  height: 50px;
   border: none;
   border-bottom: 1px solid var(--line);
   background: transparent;
@@ -3620,8 +3623,9 @@ select option { background: var(--card-2); color: var(--fg); }
 }
 .home-project-name {
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 14.5px;
   font-weight: 500;
+  letter-spacing: -0.01em;
   color: var(--fg);
   white-space: nowrap;
   overflow: hidden;
@@ -3635,9 +3639,10 @@ select option { background: var(--card-2); color: var(--fg); }
 }
 .home-project-date {
   font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--fg-dim);
-  letter-spacing: 0.02em;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
 }
 .home-project-actions {
   display: flex;
