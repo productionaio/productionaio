@@ -5,6 +5,48 @@
  * No roles — everyone is a peer. The local user is the "host".
  */
 
+// Maps the auth state onto a label + tone. Vocabulary matches what
+// main.js's evaluateAuth() actually emits, and the tones are the workspace's
+// brand tokens (green = fine, amber = attention, red = blocked) rather than
+// auth-gate.html's bespoke #f87171, which is off-brand.
+//
+// past_due is deliberately RED, not amber: authAllowsApp() treats it as
+// non-entitled, so the user is locked out at the next re-check. Showing it as
+// a soft warning would understate what's about to happen.
+function describeSubscription(status) {
+    if (!status) return { label: 'Unknown', tone: 'dim', detail: null };
+    if (status.source === 'license') {
+        return { label: 'Licensed', tone: 'ok', detail: 'Offline license key' };
+    }
+    if (status.source !== 'clerk') {
+        return { label: 'Not signed in', tone: 'dim', detail: null };
+    }
+    if (status.internalAccess) {
+        return { label: 'Internal access', tone: 'ok', detail: 'Comped account' };
+    }
+    switch (status.state) {
+        case 'active':
+            return { label: 'Active', tone: 'ok', detail: null };
+        case 'trialing':
+            return {
+                label: 'Trial',
+                tone: 'warn',
+                detail: status.daysRemaining != null
+                    ? `${status.daysRemaining} day${status.daysRemaining === 1 ? '' : 's'} left`
+                    : null,
+            };
+        case 'past_due':
+            return { label: 'Past due', tone: 'bad', detail: 'Payment failed' };
+        case 'cancelled':
+        case 'canceled':
+            return { label: 'Ended', tone: 'bad', detail: 'Subscription ended' };
+        case 'unauthenticated':
+            return { label: 'Not signed in', tone: 'dim', detail: null };
+        default:
+            return { label: status.state || 'Unknown', tone: 'dim', detail: null };
+    }
+}
+
 function HomeScreen({
     profiles,
     lastConnectedProfile,
@@ -16,6 +58,10 @@ function HomeScreen({
     bridgeStatus,
     savedBridges,
     connectedOperators,
+    // Unified auth/subscription state from main.js's `auth:get-status`, already
+    // fetched once at startup in App.jsx. Passed down rather than re-invoked so
+    // this panel adds no new IPC round trip.
+    authStatus,
 }) {
     const [deleteConfirm, setDeleteConfirm] = React.useState(null);
     const [joinCode, setJoinCode] = React.useState('');
@@ -375,7 +421,7 @@ function HomeScreen({
                             })}
                         </div>
                     ) : (
-                        <div className="home-empty-projects">
+                        <div className="home-empty-projects" data-empty>
                             <span className="label">No projects yet</span>
                             <p className="empty-hint">
                                 A project saves your switcher, cameras, and labels in one place. Create one to load it instantly the next time you open the app.
@@ -389,6 +435,72 @@ function HomeScreen({
                             </button>
                         </div>
                     )}
+                </div>
+
+                {/* ── Account (right rail) ──────────────────────────────────
+                    Fills what was dead space to the right of the project list.
+                    Everything here comes from the single `auth:get-status` call
+                    App.jsx already makes at startup — no new IPC, no polling. */}
+                <div className="home-account-section">
+                    <div className="home-account-block">
+                        <div className="home-section-label">Account</div>
+                        {authStatus?.email ? (
+                            <div className="home-account-email" title={authStatus.email}>
+                                {authStatus.email}
+                            </div>
+                        ) : (
+                            <div className="home-account-email home-account-anon">
+                                {authStatus?.source === 'license' ? 'License key' : 'Not signed in'}
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="home-account-block">
+                        <div className="home-section-label">Subscription</div>
+                        {(() => {
+                            const sub = describeSubscription(authStatus);
+                            return (
+                                <>
+                                    <div className={`home-account-status tone-${sub.tone}`}>
+                                        <span className="home-account-dot" />
+                                        <span className="home-account-status-label">{sub.label}</span>
+                                    </div>
+                                    {sub.detail && (
+                                        <div className="home-account-detail">{sub.detail}</div>
+                                    )}
+                                    {authStatus?.offline && (
+                                        <div className="home-account-detail home-account-offline">
+                                            Offline — using cached entitlement
+                                        </div>
+                                    )}
+                                </>
+                            );
+                        })()}
+                    </div>
+
+                    {authStatus?.source === 'clerk' && (
+                        <div className="home-account-block">
+                            <button
+                                className="home-account-link"
+                                onClick={() => ipcRenderer.invoke('auth:open-portal')}
+                            >
+                                Manage subscription
+                            </button>
+                        </div>
+                    )}
+
+                    {/* Sign out sits at the bottom, on the same IPC the auth
+                        gate's sign-out link uses (clears the device token and
+                        relaunches onto the gate). Not `auth:sign-out-device`,
+                        which additionally wipes offline license keys — that
+                        heavier reset stays in Settings › Account. */}
+                    <button
+                        className="home-account-signout"
+                        onClick={() => ipcRenderer.invoke('auth:sign-out')}
+                        title="Clears this device's sign-in and restarts the app"
+                    >
+                        Sign out
+                    </button>
                 </div>
             </div>
 

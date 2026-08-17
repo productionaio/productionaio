@@ -1687,20 +1687,11 @@ function V1Shell({
 }) {
     const operators = connectedOperators?.length || 0;
     const [scenesOpen, setScenesOpen] = React.useState(false);
-    // Session clock — elapsed since the workspace opened. This is the only
-    // honest timer available; the app has no recording/stream uptime source.
-    const [elapsed, setElapsed] = React.useState(0);
-    React.useEffect(() => {
-        const t0 = Date.now();
-        const id = setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
-        return () => clearInterval(id);
-    }, []);
-    const clock = React.useMemo(() => {
-        const h = Math.floor(elapsed / 3600);
-        const m = Math.floor((elapsed % 3600) / 60);
-        const s = elapsed % 60;
-        return [h, m, s].map(v => String(v).padStart(2, '0')).join(':');
-    }, [elapsed]);
+    // The session clock is gone — display, state and its 1s interval all
+    // removed. Nothing else read it. When streaming ships and there's a real
+    // stream/recording uptime to show, that timer should be driven by the
+    // stream's own start time rather than by when the workspace happened to
+    // open, so there is deliberately nothing left here to revive.
     // TODO: restore when streaming ships
     // const onAir = !!(tally && tally.connected && !tally.ftb && tally.program != null);
     const scenesRef = React.useRef(null);
@@ -1758,12 +1749,12 @@ function V1Shell({
                     )}
                 </div>
 
+                {/* TODO: restore when streaming ships — the ON AIR / STANDBY
+                    indicator lived here, in a .v1-livegrp wrapper centred in the
+                    bar. Pulled because streaming isn't wired yet and a
+                    live-looking badge not tied to a real stream is worse than no
+                    badge. `tally` is still computed in App.jsx and passed in.
                 <div className="v1-livegrp">
-                    {/* TODO: restore when streaming ships — the ON AIR / STANDBY
-                        indicator. Pulled because streaming isn't wired yet and a
-                        live-looking badge that isn't tied to a real stream is
-                        worse than no badge. `tally` is still computed in App.jsx
-                        and passed in, so this is a straight uncomment.
                     {tally && (
                         onAir ? (
                             <span className="v1-onair" title={`Program: ${tally.label || `input ${tally.program}`}`}>
@@ -1777,9 +1768,8 @@ function V1Shell({
                             </span>
                         )
                     )}
-                    */}
-                    <span className="v1-clock" title="Session elapsed">{clock}</span>
                 </div>
+                */}
 
                 <div className="v1-brand-row v1-tb-right">
                     {operators > 0 && (

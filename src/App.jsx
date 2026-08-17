@@ -2375,6 +2375,7 @@ function App() {
                     bridgeStatus={bridgeStatus}
                     savedBridges={savedBridges}
                     connectedOperators={connectedOperators}
+                    authStatus={authStatus}
                 />
             )}
 

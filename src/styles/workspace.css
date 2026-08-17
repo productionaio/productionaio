@@ -149,12 +149,11 @@
 }
 .v1-svc-sub { color: var(--fg-dim); font-weight: 500; }
 
-/* Live group — session clock, centred in the bar. */
+/* TODO: restore when streaming ships — ON AIR / STANDBY indicator styles,
+   kept alongside the commented-out markup in V1Shell so the pair can be
+   revived together. The session clock that also lived in this group is gone
+   for good (see the note in V1Shell).
 .v1-livegrp { display: flex; align-items: center; gap: 10px; margin: 0 auto; flex-shrink: 0; }
-
-/* TODO: restore when streaming ships — ON AIR / STANDBY indicator styles.
-   Kept alongside the commented-out markup in V1Shell so the pair can be
-   revived together.
 .v1-onair {
     display: flex; align-items: center; gap: 7px;
     background: var(--live); color: #fff;
@@ -184,12 +183,6 @@
     opacity: 0.95;
 }
 */
-.v1-clock {
-    font-family: var(--mono-v1); font-size: 15px; font-weight: 600;
-    letter-spacing: 0.04em; color: var(--fg);
-    min-width: 74px; text-align: center;
-    font-variant-numeric: tabular-nums;
-}
 .v1-brand-mark {
     width: 18px; height: 18px;
     display: block; flex-shrink: 0;
