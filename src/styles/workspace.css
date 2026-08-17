@@ -9,7 +9,7 @@
    brand green #2e8b3d, near-black #0a0c0f, hairline #232830, text #e6e8eb,
    Geist + JetBrains Mono. */
 
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Geist:wght@300;400;500;600;700;800&display=swap');
+@import url('fonts.css');
 
 /* Legacy :root values are left as-is on purpose. workspace.css loads after
  * main.css, so anything declared here at :root leaks into the whole app
@@ -149,8 +149,12 @@
 }
 .v1-svc-sub { color: var(--fg-dim); font-weight: 500; }
 
-/* Live group — ON AIR / STANDBY + session clock, centred in the bar. */
+/* Live group — session clock, centred in the bar. */
 .v1-livegrp { display: flex; align-items: center; gap: 10px; margin: 0 auto; flex-shrink: 0; }
+
+/* TODO: restore when streaming ships — ON AIR / STANDBY indicator styles.
+   Kept alongside the commented-out markup in V1Shell so the pair can be
+   revived together.
 .v1-onair {
     display: flex; align-items: center; gap: 7px;
     background: var(--live); color: #fff;
@@ -165,8 +169,6 @@
     animation: v1-blink 1.2s infinite;
 }
 @keyframes v1-blink { 50% { opacity: 0.2; } }
-/* Off-air is intentionally flat and quiet — the absence of the red pill is
- * the signal; a second lit badge would dilute it. */
 .v1-offair {
     display: flex; align-items: center;
     border: 1px solid var(--line-strong); color: var(--fg-dim);
@@ -181,6 +183,7 @@
     border-left: 1px solid rgba(255, 255, 255, 0.35);
     opacity: 0.95;
 }
+*/
 .v1-clock {
     font-family: var(--mono-v1); font-size: 15px; font-weight: 600;
     letter-spacing: 0.04em; color: var(--fg);
@@ -407,31 +410,114 @@
  * preview the layout is row (preview left, controls right). Without one the
  * placeholder fills the same slot so card height stays consistent and the
  * card never has dead horizontal space. The preset list lives below. */
+/* Stage — was a side-by-side row (preview left, a tall control column right).
+ * Now a vertical stack: the preview spans the full card width as the visual
+ * anchor, and the leftover controls sit in a short bar underneath. The
+ * joystick moved onto the preview itself (see .ptz-joy-overlay). */
 .ptz-stage {
     display: flex;
-    flex-direction: row;
+    flex-direction: column;
     /* The preset area below is rigid (min-height floor), so the stage takes
-     * the leftover and shrinks first when the card can't fit both. Grow:1
-     * lets it expand on tall windows so the live preview gets the extra
-     * vertical real estate rather than gutter. */
+     * the leftover and shrinks first when the card can't fit both. */
     flex: 1 1 auto;
     border-bottom: 1px solid var(--line);
     min-height: 0;
 }
-.ptz-stage .ptz-preview {
+/* Positioning context for the joystick overlay, and the element that sizes
+ * the picture. Centred, capped so the preview can't grow so wide on an
+ * ultrawide monitor that the 16:9 box pushes the presets off the card. */
+.ptz-viewport-wrap {
+    position: relative;
+    width: 100%;
+    max-width: min(100%, 128vh);
+    margin: 0 auto;
+    /* Grows into whatever the card can spare — the picture is the anchor, so
+     * spare height goes here rather than to gutter. The 16:9 box below sets
+     * the natural size; object-fit: contain letterboxes if the stream's own
+     * ratio differs. The floor keeps it usable on short windows. */
+    flex: 1 1 auto;
+    min-height: 200px;
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+}
+.ptz-stage .ptz-preview,
+.ptz-stage .ptz-viewport {
     flex: 1;
     min-width: 0;
     border-bottom: none;
-    border-right: 1px solid var(--line);
+    border-right: none;
     /* Enforce 16:9 so the live camera feed displays at the correct aspect
      * ratio. The video uses object-fit: contain to letterbox rather than
      * crop when the camera stream doesn't exactly match. */
     aspect-ratio: 16 / 9;
-    align-self: flex-start;
     min-height: 0;
 }
 .ptz-stage .ptz-preview-video { object-fit: contain; background: #000; }
-.ptz-stage .ptz-preview-placeholder { aspect-ratio: auto; }
+.ptz-stage .ptz-preview-placeholder { aspect-ratio: 16 / 9; }
+
+/* ── Joystick overlay ──────────────────────────────────────────────────────
+ * The wrapper covers the whole preview but is pointer-transparent, so clicks
+ * on the picture still reach the video element underneath. Only the puck and
+ * its grip opt back into pointer events. */
+.ptz-joy-overlay {
+    position: absolute; inset: 0;
+    pointer-events: none;
+    z-index: 4;
+}
+.ptz-joy-float {
+    position: absolute;
+    pointer-events: auto;
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    padding: 6px 6px 4px;
+    border-radius: 12px;
+    background: rgba(10, 12, 15, 0.34);
+    border: 1px solid rgba(230, 232, 235, 0.14);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    opacity: 0.72;
+    transition: opacity 0.15s ease, background 0.15s ease;
+}
+/* Fades up on approach and while in use, so it's readable when you're driving
+ * and nearly out of the way when you're just watching the shot. */
+.ptz-joy-float:hover,
+.ptz-joy-float:focus-within,
+.ptz-joy-float.dragging { opacity: 1; background: rgba(10, 12, 15, 0.6); }
+.ptz-joy-float.dragging { cursor: grabbing; }
+
+/* Repositioning handle. Separate target from the dish, which is already
+ * bound to camera movement — one surface can't mean two things. */
+.ptz-joy-grip {
+    display: flex; align-items: center; justify-content: center; gap: 3px;
+    width: 100%; height: 12px;
+    cursor: grab;
+    border-radius: 6px;
+    flex-shrink: 0;
+}
+.ptz-joy-grip:hover { background: rgba(230, 232, 235, 0.1); }
+.ptz-joy-grip:active { cursor: grabbing; }
+.ptz-joy-grip span {
+    width: 3px; height: 3px; border-radius: 50%;
+    background: var(--fg-muted);
+}
+
+/* The joystick itself shrinks when overlaid — it's a thumb control on top of
+ * the picture now, not the centrepiece of a control column. */
+.ptz-joy-float .joystick-zone {
+    padding: 0; border-bottom: none; gap: 0;
+}
+.ptz-joy-float .joystick {
+    width: 116px; height: 116px;
+    background: radial-gradient(circle at 50% 40%, rgba(27, 31, 38, 0.82) 0%, rgba(10, 12, 15, 0.86) 85%);
+    border-color: rgba(230, 232, 235, 0.18);
+    box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.5);
+}
+.ptz-joy-float .joystick::before,
+.ptz-joy-float .joystick::after { background: rgba(230, 232, 235, 0.12); }
+.ptz-joy-float .joystick-ring { border-color: rgba(230, 232, 235, 0.16); }
+.ptz-joy-float .joystick-knob {
+    width: 38px; height: 38px; margin-top: -19px; margin-left: -19px;
+}
 .ptz-preview-placeholder {
     background: repeating-linear-gradient(45deg, #0a0d12 0 6px, #0d1118 6px 12px);
 }
@@ -445,28 +531,60 @@
     font-size: 9.5px;
     color: var(--fg-dim);
 }
+/* Control bar — everything that isn't the joystick, laid out as one short
+ * horizontal strip under the picture instead of the old 280px side column.
+ * Wraps on narrow cards rather than scrolling. */
 .ptz-controls {
-    flex: 0 0 280px;
-    display: flex; flex-direction: column;
+    flex: 0 0 auto;
+    display: flex; flex-direction: row; flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--line);
     min-height: 0;
-    /* When the stage shrinks below the controls' natural content height,
-     * scroll inside the column instead of letting the autotrack button
-     * (the last item in the stack) get hidden under the card's clipped
-     * border. Padding-bottom keeps it off the border-bottom edge when
-     * the stage *is* tall enough. */
-    overflow-y: auto;
-    padding-bottom: 8px;
 }
-/* When no stream URL is set we still want the controls column to dominate —
- * shrink the placeholder so the card doesn't waste a 60/40 split on a tile
- * with nothing in it. */
-.ptz-stage:not(.has-preview) .ptz-preview { flex: 0 0 240px; }
-/* ...and don't let the stage grow, either. With a live preview, extra height
- * is worth giving away (a bigger picture is strictly better). With only the
- * placeholder there, growing just opens a hole between the focus row and the
- * presets — which is where the 36px reclaimed from the old titlebar was
- * landing. Pin it to content height and the whole card tightens up. */
-.ptz-stage:not(.has-preview) { flex: 0 0 auto; }
+.ptz-controls .slider-row {
+    flex: 1 1 150px;
+    min-width: 130px;
+    flex-direction: column;
+    padding: 0; border-bottom: none;
+    gap: 3px;
+}
+.ptz-controls .focus-row {
+    flex: 1 1 190px;
+    min-width: 170px;
+    padding: 0; border-bottom: none;
+    gap: 5px;
+}
+.ptz-controls .ptz-zoom-controls {
+    flex: 0 0 auto;
+    margin: 0 !important;
+    display: flex; align-items: center; gap: 6px;
+}
+/* main.css styles .ptz-zoom-btn against the auth-gate's cyan tokens
+ * (--water-mid / --glow), which are off-brand and not even defined on this
+ * surface. Restate them on the workspace's own tokens. */
+.v1-shell .ptz-zoom-label {
+    font-family: var(--sans-v1); font-size: 10px; font-weight: 700;
+    letter-spacing: 0.09em; text-transform: uppercase; color: var(--fg-muted);
+}
+.v1-shell .ptz-zoom-btn {
+    width: 28px; height: 26px;
+    background: var(--surface-2); background-image: none;
+    border: 1px solid var(--line); border-radius: var(--radius-ctl);
+    color: var(--fg); font-size: 15px; font-weight: 600;
+}
+.v1-shell .ptz-zoom-btn:hover {
+    background: var(--surface-3); border-color: var(--fg-dim); color: var(--fg);
+}
+.v1-shell .ptz-zoom-btn:active {
+    background: var(--live-bg); border-color: var(--program);
+}
+/* With the stage now a vertical stack, the placeholder takes the same 16:9
+ * box the real preview would, so the card's proportions don't jump when a
+ * camera gains or loses a stream URL. Don't let the stage grow past its
+ * content — extra height belongs to the presets, not to empty gutter. */
+.ptz-stage:not(.has-preview) { flex: 0 1 auto; }
 
 /* Camera selector — the mockup's .seg segmented control: one recessed trough
  * holding equal buttons, the chosen one lifted onto the raised surface. */
@@ -512,8 +630,13 @@
     position: absolute;
     inset: 0;
     display: flex;
+    /* Column so the status line and its error detail stack instead of running
+     * together ("NO SIGNALGO2RTC UNAVAILABLE"). */
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: 4px;
+    text-align: center;
     background: rgba(0, 0, 0, 0.55);
     color: var(--fg-muted);
     font-family: var(--mono-v1);

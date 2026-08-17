@@ -116,8 +116,25 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
         if (stopTimerRef.current) clearTimeout(stopTimerRef.current);
     }, []);
 
-    const knobX = pos.x * 56;
-    const knobY = pos.y * 56;
+    // Knob travel has to track the dish size — the overlay renders a smaller
+    // dish than the old inline control did, and a fixed 56px throw would send
+    // the knob outside the rim. 1/3 of the width keeps the knob tangent to the
+    // rim at full deflection at any size (56/168 in the original layout).
+    const [dishSize, setDishSize] = React.useState(168);
+    React.useEffect(() => {
+        const el = containerRef.current;
+        if (!el) return;
+        const measure = () => setDishSize(el.getBoundingClientRect().width || 168);
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+
+    const travel = dishSize / 3;
+    const knobX = pos.x * travel;
+    const knobY = pos.y * travel;
 
     return (
         <div className="joystick-zone">
@@ -135,6 +152,83 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
                     className={`joystick-knob${active ? ' active' : ''}`}
                     style={{ transform: `translate(${knobX}px, ${knobY}px)` }}
                 />
+            </div>
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// PtzJoystickOverlay — floats V1Joystick on top of the live preview so the
+// operator watches the frame they're composing instead of looking away to a
+// separate control panel.
+//
+// Two pointer behaviours share one surface, so they get separate targets:
+//   · the dish drives the camera (V1Joystick's own handlers)
+//   · the grip bar above it repositions the overlay
+// The wrapper is pointer-events:none so clicks anywhere else on the preview
+// still reach the video underneath; only the puck itself opts back in.
+//
+// Position is session-local React state, deliberately not persisted — the
+// on-disk profile format must not change.
+// ────────────────────────────────────────────────────────────────────────────
+function PtzJoystickOverlay({ onMove, onStop, speedMultiplier }) {
+    // Offset from the preview's bottom-right corner, in px. Default sits the
+    // puck just inside the corner where it covers the least of a typical
+    // centre-weighted shot.
+    const DEFAULT_POS = { right: 16, bottom: 16 };
+    const [pos, setPos] = React.useState(DEFAULT_POS);
+    const [dragging, setDragging] = React.useState(false);
+    const wrapRef = React.useRef(null);
+
+    const startReposition = (e) => {
+        const wrap = wrapRef.current;
+        const host = wrap?.offsetParent;
+        if (!wrap || !host) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setDragging(true);
+        const startX = e.clientX, startY = e.clientY;
+        const base = { ...pos };
+        const hostRect = host.getBoundingClientRect();
+        const wrapRect = wrap.getBoundingClientRect();
+        const MARGIN = 6;
+
+        const move = (ev) => {
+            // Right/bottom offsets grow as the pointer moves up and left.
+            const nextRight = base.right - (ev.clientX - startX);
+            const nextBottom = base.bottom - (ev.clientY - startY);
+            setPos({
+                right: Math.max(MARGIN, Math.min(hostRect.width - wrapRect.width - MARGIN, nextRight)),
+                bottom: Math.max(MARGIN, Math.min(hostRect.height - wrapRect.height - MARGIN, nextBottom)),
+            });
+        };
+        const up = () => {
+            setDragging(false);
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', up);
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+    };
+
+    return (
+        <div className="ptz-joy-overlay" aria-hidden="false">
+            <div
+                ref={wrapRef}
+                className={`ptz-joy-float${dragging ? ' dragging' : ''}`}
+                style={{ right: pos.right, bottom: pos.bottom }}
+            >
+                <div
+                    className="ptz-joy-grip"
+                    onPointerDown={startReposition}
+                    onDoubleClick={() => setPos(DEFAULT_POS)}
+                    title="Drag to move the joystick · double-click to reset"
+                    role="separator"
+                    aria-label="Move joystick"
+                >
+                    <span /><span /><span />
+                </div>
+                <V1Joystick onMove={onMove} onStop={onStop} speedMultiplier={speedMultiplier} />
             </div>
         </div>
     );
@@ -571,41 +665,47 @@ function V1PTZCard({
                 </div>
             )}
 
+            {/* Stage — the preview is the anchor of the whole workspace now. It
+                fills the card's width, stays 16:9, and carries the joystick as a
+                floating overlay so the operator frames the shot while watching
+                the shot. The remaining controls sit in a compact bar beneath. */}
             <div className={`ptz-stage${(cam && cam.stream_url) || (cam && isRemote) ? ' has-preview' : ''}`}>
-                {cam && isRemote ? (
-                    // Relay mode: stream video through relay via WebRTC (VideoPlayer handles SDP offer via relay)
-                    <div className="ptz-viewport" style={{ position: 'relative', background: '#000', borderRadius: 4, overflow: 'hidden', aspectRatio: '16/9', width: '100%' }}>
-                        <VideoPlayer
-                            key={`${cam.id}-remote`}
-                            streamUrl={`go2rtc://${cam.id}`}
-                            cameraId={cam.id}
-                            label={cam.id.toUpperCase()}
-                            isRemote={true}
-                        />
-                    </div>
-                ) : cam && cam.stream_url ? (
-                    <PtzStreamPreview
-                        streamUrl={cam.stream_url}
-                        cameraId={cam.id}
-                        rtspUser={cam.rtsp_user}
-                        rtspPassword={cam.rtsp_password}
-                    />
-                ) : (
-                    <div className="ptz-preview ptz-preview-placeholder">
-                        <div className="ptz-preview-overlay">
-                            <span>No preview configured</span>
-                            <span className="ptz-preview-hint">Set Stream URL in Settings → Cameras</span>
+                <div className="ptz-viewport-wrap">
+                    {cam && isRemote ? (
+                        // Relay mode: stream video through relay via WebRTC (VideoPlayer handles SDP offer via relay)
+                        <div className="ptz-viewport" style={{ position: 'relative', background: '#000', borderRadius: 4, overflow: 'hidden', aspectRatio: '16/9', width: '100%' }}>
+                            <VideoPlayer
+                                key={`${cam.id}-remote`}
+                                streamUrl={`go2rtc://${cam.id}`}
+                                cameraId={cam.id}
+                                label={cam.id.toUpperCase()}
+                                isRemote={true}
+                            />
                         </div>
-                    </div>
-                )}
+                    ) : cam && cam.stream_url ? (
+                        <PtzStreamPreview
+                            streamUrl={cam.stream_url}
+                            cameraId={cam.id}
+                            rtspUser={cam.rtsp_user}
+                            rtspPassword={cam.rtsp_password}
+                        />
+                    ) : (
+                        <div className="ptz-preview ptz-preview-placeholder">
+                            <div className="ptz-preview-overlay">
+                                <span>No preview configured</span>
+                                <span className="ptz-preview-hint">Set Stream URL in Settings → Cameras</span>
+                            </div>
+                        </div>
+                    )}
 
-                <div className="ptz-controls">
-                    <V1Joystick
+                    <PtzJoystickOverlay
                         onMove={(d) => cam && onPTZMove(cam.id, d)}
                         onStop={() => cam && onPTZStop(cam.id)}
                         speedMultiplier={ptzSpeed}
                     />
+                </div>
 
+                <div className="ptz-controls">
                     <div className="ptz-zoom-controls" style={{ justifyContent: 'center', marginTop: 4, marginBottom: 4 }}>
                         <span className="ptz-zoom-label">Zoom</span>
                         <button
@@ -1547,10 +1647,11 @@ function V1Shell({
     // onSceneNamesChange: (newNamesObj) => void — enables inline rename.
     storedSceneIds, sceneNames, sceneLoading,
     onStoreScene, onRecallScene, onSceneNamesChange,
-    // tally — real switcher state driving the ON AIR indicator. Shape:
-    // { connected: bool, program: number|null, label: string, ftb: bool } | null.
-    // Deliberately derived from the connected switcher rather than faked: an
-    // always-on "ON AIR" light in a live production tool is worse than none.
+    // TODO: restore when streaming ships — tally drives the ON AIR indicator.
+    // Shape: { connected, program, label, ftb } | null, derived from the
+    // connected switcher's real program bus (never faked). Removed from the
+    // UI for now because streaming isn't wired yet; App.jsx still computes
+    // and passes it, so restoring is uncommenting the block below.
     tally,
     // Which shortcut families are actually live for this project — drives the
     // status-bar legend so it never advertises a dead key.
@@ -1573,7 +1674,8 @@ function V1Shell({
         const s = elapsed % 60;
         return [h, m, s].map(v => String(v).padStart(2, '0')).join(':');
     }, [elapsed]);
-    const onAir = !!(tally && tally.connected && !tally.ftb && tally.program != null);
+    // TODO: restore when streaming ships
+    // const onAir = !!(tally && tally.connected && !tally.ftb && tally.program != null);
     const scenesRef = React.useRef(null);
     // Inline scene rename: { id: number, value: string } | null
     const [renamingScene, setRenamingScene] = React.useState(null);
@@ -1630,6 +1732,11 @@ function V1Shell({
                 </div>
 
                 <div className="v1-livegrp">
+                    {/* TODO: restore when streaming ships — the ON AIR / STANDBY
+                        indicator. Pulled because streaming isn't wired yet and a
+                        live-looking badge that isn't tied to a real stream is
+                        worse than no badge. `tally` is still computed in App.jsx
+                        and passed in, so this is a straight uncomment.
                     {tally && (
                         onAir ? (
                             <span className="v1-onair" title={`Program: ${tally.label || `input ${tally.program}`}`}>
@@ -1643,6 +1750,7 @@ function V1Shell({
                             </span>
                         )
                     )}
+                    */}
                     <span className="v1-clock" title="Session elapsed">{clock}</span>
                 </div>
 
