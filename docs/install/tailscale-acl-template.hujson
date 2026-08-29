@@ -1,0 +1,259 @@
+// Production AIO — Tailscale ACL template
+// ============================================================================
+//
+// Paste this into the PAIO tailnet's Access Controls page
+// (https://login.tailscale.com/admin/acls) and edit the marked sections.
+//
+// This file is HuJSON ("JSON with comments and trailing commas") — the exact
+// dialect the Tailscale admin console expects. Comments survive a save, so keep
+// them: the next engineer reads this file, not a wiki.
+//
+// THE MODEL
+// ---------
+//   tag:paio-venue      the mini-PC in the church booth. It is *reached*; it
+//                       never initiates anything into the tailnet.
+//   tag:paio-operator   the remote operator's laptop. It may reach exactly one
+//                       thing per venue: that venue's console IP + port.
+//   tag:paio-admin      PAIO staff doing installs and support. Broader reach,
+//                       still not a blanket allow.
+//
+// The default posture is DENY. Nothing in a Tailscale ACL is permitted unless a
+// grant names it, so every line below is an explicit widening — which is why
+// each venue gets its own narrow grant rather than one shared "operators can
+// reach venues" rule.
+//
+// WHY PER-VENUE GRANTS, NOT ONE BLANKET RULE
+// ------------------------------------------
+// `tag:paio-operator -> tag:paio-venue:*` would let any operator reach any port
+// on any church's booth PC — file shares, RDP, the church's own LAN gear if a
+// subnet route is up. The whole point of the tag scheme is that a contracted
+// operator for First Baptist cannot see Grace Fellowship. Keep the grants
+// per-venue and per-port.
+//
+// ============================================================================
+
+{
+  // --------------------------------------------------------------------------
+  // 1. Tag ownership
+  //
+  // A tag can only be applied by an owner. `autogroup:admin` means any tailnet
+  // admin (and any auth key they generate) may stamp these tags. The install
+  // script's pre-authorized key carries tag:paio-venue, so this block is what
+  // makes `tailscale up --advertise-tags=tag:paio-venue` succeed at all — if a
+  // tag has no tagOwner, the install fails with a tag error.
+  // --------------------------------------------------------------------------
+  "tagOwners": {
+    "tag:paio-venue":    ["autogroup:admin"],
+    "tag:paio-operator": ["autogroup:admin"],
+    "tag:paio-admin":    ["autogroup:admin"],
+  },
+
+  // --------------------------------------------------------------------------
+  // 2. Host aliases — one line per venue console.
+  //
+  // These are LAN IPs *behind* a venue box, or the venue box's own tailnet IP.
+  // Naming them here means the grant rules below read like English and there is
+  // exactly one place to correct a typo'd console IP.
+  //
+  // EDIT: add a line per church as you install. Keep the naming convention
+  //       <church-slug>-console / <church-slug>-booth.
+  // --------------------------------------------------------------------------
+  "hosts": {
+    // --- EXAMPLE VENUE: First Baptist ---------------------------------------
+    // The booth mini-PC's Tailscale IP (from the install script printout).
+    "firstbaptist-booth":   "100.101.102.103",
+    // The console's LAN IP as seen from that booth PC (runbook Step 4).
+    // Only reachable if the booth PC advertises the subnet AND the route is
+    // approved — see section 5.
+    "firstbaptist-console": "192.168.10.50",
+
+    // --- EXAMPLE VENUE: Grace Fellowship ------------------------------------
+    "grace-booth":          "100.104.105.106",
+    "grace-console":        "192.168.20.40",
+  },
+
+  // --------------------------------------------------------------------------
+  // 3. Access rules
+  //
+  // `grants` is the current syntax; the older `acls` array still works but
+  // Tailscale steers new tailnets to `grants`. `ip` takes "port" or
+  // "proto:port" entries.
+  //
+  // Console control ports, for reference when filling in `ip`:
+  //   Behringer X32 / Midas M32  ->  10023/udp   (X32-Edit)
+  //   Yamaha TF series           ->  50368/tcp   (TF Editor)
+  //   Yamaha CL/QL series        ->  50368/tcp   (CL/QL Editor)
+  //   Allen & Heath SQ           ->  51325/tcp   (SQ4You / SQ-MixPad)
+  //   Allen & Heath Qu           ->  51325/tcp   (Qu-Pad)
+  // Confirm the port against the console's own network page before shipping a
+  // rule — firmware revisions move these.
+  // --------------------------------------------------------------------------
+  "grants": [
+
+    // ---- Admins: PAIO staff can reach venue boxes for install and support.
+    // Deliberately broader than an operator grant, and deliberately not "*":
+    // staff need SSH/RDP to the booth PC, not free rein over the church's LAN.
+    {
+      "src": ["tag:paio-admin"],
+      "dst": ["tag:paio-venue"],
+      "ip":  ["tcp:22", "tcp:3389", "tcp:5900", "icmp:*"],
+    },
+
+    // ---- EXAMPLE: First Baptist operator -> First Baptist console ONLY.
+    //
+    // Copy this block per venue. Three things must line up:
+    //   src = the operator tag (see section 4 if you scope per-church)
+    //   dst = that venue's host alias
+    //   ip  = that console's control port, nothing else
+    //
+    // X32 at 192.168.10.50, reached through the booth PC's advertised subnet.
+    {
+      "src": ["tag:paio-operator"],
+      "dst": ["firstbaptist-console"],
+      "ip":  ["udp:10023"],
+    },
+
+    // ---- EXAMPLE: Grace Fellowship — Yamaha TF, console on the same subnet
+    // as the booth PC, so the grant targets the booth PC's tailnet IP directly
+    // and no subnet route is needed.
+    {
+      "src": ["tag:paio-operator"],
+      "dst": ["grace-booth"],
+      "ip":  ["tcp:50368"],
+    },
+
+    // ---- Ping the booth PC itself, for the runbook Step 7 sanity check.
+    //
+    // Tailscale already allows ICMP between any IP pair that some other grant
+    // permits, so pinging the *console* works without this line. What this adds
+    // is the ability to ping the booth PC, which no other grant covers — worth
+    // having so an engineer can tell "the box is offline" apart from "the ACL
+    // is wrong" without guessing.
+    {
+      "src": ["tag:paio-operator"],
+      "dst": ["tag:paio-venue"],
+      "ip":  ["icmp:*"],
+    },
+
+    // NOTE: there is intentionally NO rule letting tag:paio-venue initiate
+    // connections to anything. Venue boxes are reached, never reaching.
+  ],
+
+  // --------------------------------------------------------------------------
+  // 4. Scaling past a handful of churches
+  //
+  // Once there is more than one contracted operator, a single tag:paio-operator
+  // stops being enough — every operator would reach every console. Two options:
+  //
+  //   (a) Per-venue operator tags. Add tag:paio-op-firstbaptist etc. to
+  //       tagOwners, tag each operator device accordingly, and set
+  //       "src": ["tag:paio-op-firstbaptist"] on that venue's grant.
+  //
+  //   (b) Per-operator user groups. Keep devices on tag:paio-operator but drive
+  //       the grants from groups of *users* instead:
+  //
+  //         "groups": {
+  //           "group:op-firstbaptist": ["alice@paio.example"],
+  //         },
+  //       then "src": ["group:op-firstbaptist"].
+  //
+  // (b) is usually the better fit — an operator swapping laptops does not
+  // require an ACL edit. Start with the flat tag while there is one operator;
+  // move to (b) at the second one, before the flat grant quietly becomes a
+  // cross-customer leak.
+  // --------------------------------------------------------------------------
+
+  // --------------------------------------------------------------------------
+  // 5. Subnet routes — read this before granting a LAN IP
+  //
+  // Naming a LAN IP (like firstbaptist-console) in a `dst` only works if the
+  // booth PC advertises that subnet:
+  //
+  //     bash scripts/tailscale-install.sh --advertise-routes 192.168.10.0/24
+  //
+  // ...AND a tailnet admin approves the route in Machines -> the booth PC ->
+  // "Edit route settings". An unapproved route is the single most common cause
+  // of "the ACL looks right but nothing connects".
+  //
+  // "autoApprovers" removes that manual step for venue boxes. It is commented
+  // out on purpose: turning it on means any device that can stamp
+  // tag:paio-venue can start routing a subnet with no human review. Enable it
+  // only once auth-key issuance is locked down to PAIO staff.
+  // --------------------------------------------------------------------------
+  // "autoApprovers": {
+  //   "routes": {
+  //     "192.168.0.0/16": ["tag:paio-admin"],
+  //     "10.0.0.0/8":     ["tag:paio-admin"],
+  //   },
+  // },
+
+  // --------------------------------------------------------------------------
+  // 6. SSH into venue boxes (optional)
+  //
+  // Tailscale SSH lets PAIO staff reach a booth PC without a password or an
+  // open port. "check" forces a browser re-auth every 12h. Uncomment when the
+  // venue boxes run Linux; Tailscale SSH does not serve Windows hosts.
+  // --------------------------------------------------------------------------
+  // "ssh": [
+  //   {
+  //     "action": "check",
+  //     "src":    ["tag:paio-admin"],
+  //     "dst":    ["tag:paio-venue"],
+  //     "users":  ["autogroup:nonroot", "root"],
+  //   },
+  // ],
+
+  // --------------------------------------------------------------------------
+  // 7. Tests — these run on every ACL save and BLOCK a save that breaks them.
+  //
+  // This is the cheap insurance that a future edit does not silently open a
+  // venue up. Add an "accept + deny" pair per church: one line proving the
+  // operator CAN reach the console, and one proving they CANNOT reach anything
+  // else on that box.
+  //
+  // EDIT: keep these in sync with sections 2 and 3.
+  // --------------------------------------------------------------------------
+  "tests": [
+    {
+      "src":    "tag:paio-operator",
+      "accept": ["firstbaptist-console:10023"],
+      "deny":   [
+        // Not the booth PC's own RDP...
+        "firstbaptist-booth:3389",
+        // ...not other gear on the church LAN...
+        "192.168.10.1:80",
+        // ...and not the other church.
+        "grace-console:50368",
+      ],
+    },
+    {
+      "src":    "tag:paio-operator",
+      "accept": ["grace-booth:50368"],
+      "deny":   ["grace-booth:3389", "firstbaptist-console:10023"],
+    },
+    {
+      "src":    "tag:paio-admin",
+      "accept": ["firstbaptist-booth:22", "grace-booth:3389"],
+    },
+  ],
+
+  // --------------------------------------------------------------------------
+  // 8. Key expiry
+  //
+  // Venue boxes sit unattended for months. Node key expiry (default 180 days)
+  // will drop a church off the tailnet mid-service with no one onsite to
+  // re-auth. Disable expiry per venue machine in the admin console
+  // (Machines -> ... -> Disable key expiry) as the last step of every install.
+  // This is a per-machine setting, not an ACL setting — it cannot be automated
+  // from this file, so it lives in the runbook as Step 5c.
+  // --------------------------------------------------------------------------
+
+  // --------------------------------------------------------------------------
+  // 9. Disable MagicDNS name collisions across churches
+  //
+  // Two churches both naming a box "booth" produces booth-1, booth-2 in
+  // MagicDNS and an install engineer connecting to the wrong venue. Always pass
+  // --hostname <church-slug>-booth to the install script. There is no ACL
+  // enforcement for this; it is convention, enforced by the runbook.
+  // --------------------------------------------------------------------------
+}
