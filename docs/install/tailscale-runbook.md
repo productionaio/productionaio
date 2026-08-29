@@ -35,6 +35,14 @@ single console IP and port.
                                                    └──────────────────┘
 ```
 
+> **The two paths are not always simultaneous.** On **Yamaha CL / QL**, opening
+> the vendor Editor **evicts PAIO's own RCP connection** — the console accepts
+> one control client and the Editor takes it. There is no workaround and a
+> keepalive does not help. On every other supported desk the two coexist; Qu is
+> the best case, where the MIDI connection is additional to the Qu-Pad app
+> slots. Tell the CL/QL customer this during the install, so nobody discovers it
+> mid-service.
+
 The important property: **the operator can reach the console's control port and
 nothing else.** Not the church's file server, not their cameras, not their
 office PCs. That is the ACL's job, and it is Step 5 — the install is not
@@ -268,6 +276,16 @@ you write it too broadly, they can reach the whole church network.
 Firmware revisions do move these. If Step 7 fails on a port that "should" work,
 check the console's network page for the actual control port.
 
+**Coexistence with PAIO's native control**, worth knowing before you demo:
+
+| Console | Vendor app open at the same time as PAIO control? |
+|---|---|
+| Behringer X32 / Midas M32 | Yes |
+| Allen & Heath Qu | Yes — Qu-Pad slots are separate from the MIDI connection |
+| Allen & Heath SQ | Yes |
+| Yamaha TF | Yes |
+| Yamaha CL / QL | **No — the Editor evicts PAIO's RCP client** |
+
 ### 5b. Add the rule
 
 Go to **https://login.tailscale.com/admin/acls**. The full commented template
@@ -389,6 +407,13 @@ fault.
 
 Move a fader from the operator's app. Confirm it moves on the desk. **That** is
 a finished install.
+
+> **On CL / QL, expect PAIO's own control to drop the moment the Editor
+> connects.** That is the console's one-client limit, not a fault in this
+> install, and it is expected behaviour — do not spend time debugging it. Close
+> the Editor and PAIO reconnects. Confirm that round trip in front of the
+> customer so they have seen it work, and make sure whoever operates the desk
+> knows the two cannot be open at once.
 
 ---
 
