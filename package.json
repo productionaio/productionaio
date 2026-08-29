@@ -15,7 +15,10 @@
     "prebuild:mac": "npm run build:py && npm run fetch:go2rtc",
     "build": "electron-builder --mac",
     "build:mac": "electron-builder --mac",
-    "dist": "npm run build:py && npm run fetch:go2rtc && npm run build"
+    "dist": "npm run build:py && npm run fetch:go2rtc && npm run build",
+    "test:py": "python3 -m pytest py_backend/tests -v",
+    "test:renderer": "node --test \"src/components/**/__tests__/*.test.js\"",
+    "test": "npm run test:renderer && npm run test:py"
   },
   "dependencies": {
     "electron-updater": "^6.1.0",
