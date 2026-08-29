@@ -1,0 +1,209 @@
+/* ──────────────────────────────────────────────────────────────────────
+   Audio monitor — operator-side playback panel (MonitorReceiver.jsx)
+
+   Kept in its own file rather than folded into main.css/workspace.css: the
+   component is not mounted anywhere yet, and a separate file keeps this
+   change out of the way of the parallel console work. Tokens come from
+   main.css's :root.
+   ────────────────────────────────────────────────────────────────────── */
+
+.monitor-receiver {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    background: var(--bg-1);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-family: var(--font-sans);
+    color: var(--fg);
+    min-width: 280px;
+}
+
+/* ── Header / connection state ─────────────────────────────────────── */
+.monitor-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.monitor-title {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.monitor-status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--fg-muted);
+}
+
+.monitor-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--fg-dim);
+    flex: 0 0 auto;
+}
+
+.monitor-status-connected .monitor-status-dot { background: var(--preview); }
+.monitor-status-connected { color: var(--fg); }
+
+.monitor-status-connecting .monitor-status-dot,
+.monitor-status-reconnecting .monitor-status-dot {
+    background: #d0a215;
+    animation: monitor-pulse 1.2s ease-in-out infinite;
+}
+
+.monitor-status-failed .monitor-status-dot { background: var(--program); }
+.monitor-status-failed { color: var(--program); }
+
+@keyframes monitor-pulse {
+    0%, 100% { opacity: 1; }
+    50%      { opacity: 0.3; }
+}
+
+/* Respect the OS reduced-motion setting — a blinking dot is decoration. */
+@media (prefers-reduced-motion: reduce) {
+    .monitor-status-connecting .monitor-status-dot,
+    .monitor-status-reconnecting .monitor-status-dot { animation: none; }
+}
+
+/* ── Messages ──────────────────────────────────────────────────────── */
+.monitor-error,
+.monitor-warning {
+    padding: var(--space-2) var(--space-3);
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.monitor-error {
+    background: var(--program-soft);
+    border: 1px solid var(--program-mid);
+    color: var(--fg);
+}
+
+.monitor-warning {
+    background: rgba(208, 162, 21, 0.12);
+    border: 1px solid rgba(208, 162, 21, 0.40);
+    color: var(--fg);
+}
+
+/* ── Controls ──────────────────────────────────────────────────────── */
+.monitor-controls {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.monitor-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.monitor-label {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--fg-muted);
+}
+
+.monitor-value {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--fg);
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+.monitor-hint {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--fg-dim);
+}
+
+.monitor-scale {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--fg-dim);
+}
+
+.monitor-select {
+    width: 100%;
+    padding: 6px 8px;
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 12px;
+}
+
+.monitor-select:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.monitor-slider {
+    width: 100%;
+    accent-color: var(--active);
+}
+
+/* ── Live stats ────────────────────────────────────────────────────── */
+.monitor-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--fg-muted);
+}
+
+/* ── Actions ───────────────────────────────────────────────────────── */
+.monitor-actions {
+    display: flex;
+    gap: var(--space-2);
+}
+
+.monitor-btn {
+    flex: 1;
+    padding: 8px 12px;
+    background: var(--bg-3);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.monitor-btn:hover { background: var(--line); }
+
+.monitor-btn-primary {
+    background: var(--active-soft);
+    border-color: var(--active-mid);
+}
+
+.monitor-btn-primary:hover { background: var(--active-mid); }
+
+.monitor-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}

@@ -4,3 +4,27 @@ PyATEMMax
 websockets>=12.0
 psutil>=5.9.0
 certifi
+
+# ── WAN audio monitor (modules/audio_monitor) ────────────────────────
+# All four are imported lazily, so a backend without them still starts —
+# the failure surfaces when the monitor is started, not at boot.
+#
+# NATIVE DEPENDENCIES — these need OS-specific packaging work before the
+# monitor ships in a build. None of it is done yet; see
+# modules/audio_monitor/README.md ("Packaging").
+#
+#   sounddevice -> PortAudio (libportaudio).  macOS: bundled in the wheel.
+#                  Windows: bundled in the wheel. PyInstaller needs the
+#                  _sounddevice_data directory collected explicitly.
+#   opuslib     -> libopus, loaded by name via ctypes.util.find_library.
+#                  NOT bundled by the wheel: macOS needs libopus.dylib
+#                  shipped and the ctypes lookup pointed at it; Windows
+#                  needs opus.dll on the DLL search path.
+#   aiortc      -> PyAV (libav*), pylibsrtp (libsrtp), cryptography
+#                  (OpenSSL). All ship as binary wheels per platform, but
+#                  they are large (~40 MB) and are the main packaging cost.
+#   numpy       -> already a transitive dep of sounddevice; pinned loosely.
+sounddevice>=0.4.6
+opuslib>=3.0.1
+aiortc>=1.9.0
+numpy>=1.24
