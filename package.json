@@ -33,8 +33,9 @@
     "remote",
     "console"
   ],
-  "author": "",
-  "license": "MIT",
+  "author": "Maybe Im Dreaming LLC",
+  "private": true,
+  "license": "UNLICENSED",
   "build": {
     "appId": "com.productionaio.app",
     "productName": "Production AIO",

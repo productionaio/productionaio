@@ -1,16 +1,21 @@
-MIT License
+Copyright (c) 2026 Maybe Im Dreaming LLC. All rights reserved.
 
-Copyright (c) 2026 productionaio contributors
+Production AIO, including its source code, assets, and documentation, is the
+proprietary and confidential property of Maybe Im Dreaming LLC.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+No license, express or implied, is granted to any person to use, copy, modify,
+merge, publish, distribute, sublicense, or sell copies of this software or any
+portion of it, except under a separate written agreement with Maybe Im
+Dreaming LLC.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Use of the compiled Production AIO application is governed by the subscription
+terms published at https://productionaio.com. Possession of a copy of this
+source code, whether obtained through repository access, distribution of a
+build, or otherwise, does not grant any right to use, reproduce, or
+redistribute it.
+
+Unauthorized copying, distribution, or disclosure of this software, in whole or
+in part, via any medium, is strictly prohibited.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -19,3 +24,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------
+
+THIRD-PARTY COMPONENTS
+
+This software bundles third-party components distributed under their own
+licenses. Those licenses remain in force and are not superseded by the terms
+above:
+
+  React, React DOM            MIT      src/vendor/react*.js
+  Babel Standalone            MIT      src/vendor/babel.min.js
+  Bundled fonts               OFL 1.1  src/assets/fonts/OFL.txt
+  npm dependencies            various  see package-lock.json
+
