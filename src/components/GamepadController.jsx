@@ -62,6 +62,37 @@ function GamepadController({
     const ltActiveRef = React.useRef(false);
     const rtActiveRef = React.useRef(false);
 
+    // Latest stop handlers, kept in refs so stopAllMotion can be called from
+    // contexts that would otherwise close over stale props (the []-dep
+    // gamepaddisconnected listener most importantly — its first-render
+    // closure captured selectedCamera=null upstream, so calling the prop
+    // directly there would silently no-op).
+    const onPTZStopRef = React.useRef(onPTZStop);
+    const onPTZZoomRef = React.useRef(onPTZZoom);
+    React.useEffect(() => {
+        onPTZStopRef.current = onPTZStop;
+        onPTZZoomRef.current = onPTZZoom;
+    });
+
+    // If the camera is mid-move when the gamepad goes away (disconnect),
+    // gets disabled (a modal opened), or the poll loop throws, the last
+    // VISCA move command keeps the head panning until something sends stop.
+    // This is the single choke point that sends those stops — a runaway
+    // camera mid-service is the worst failure mode this app can produce.
+    const stopAllMotion = () => {
+        if (ptzActiveRef.current) {
+            ptzActiveRef.current = false;
+            try { onPTZStopRef.current?.(); } catch (_) {}
+        }
+        if (zoomActiveRef.current) {
+            zoomActiveRef.current = false;
+            try { onPTZZoomRef.current?.('zoom_stop'); } catch (_) {}
+        }
+        // Clear trigger hysteresis so a re-enable doesn't inherit stale state.
+        ltActiveRef.current = false;
+        rtActiveRef.current = false;
+    };
+
     // Dead zones & thresholds
     const STICK_DEADZONE = 0.18;
     const TRIGGER_ON = 0.6;   // Trigger activates above this
@@ -118,6 +149,10 @@ function GamepadController({
 
     const pollGamepad = React.useCallback(() => {
         if (!enabled) {
+            // Disabled mid-move (a settings modal opened, which flips the
+            // enabled prop): the stick may still be deflected — without an
+            // explicit stop the camera keeps panning behind the modal.
+            stopAllMotion();
             rafRef.current = requestAnimationFrame(pollGamepad);
             return;
         }
@@ -136,6 +171,10 @@ function GamepadController({
                 connectedRef.current = false;
                 setGamepadName(null);
             }
+            // Controller vanished from the poll (battery died, USB yanked)
+            // possibly without a gamepaddisconnected event — stop any motion
+            // the last frame commanded.
+            stopAllMotion();
             rafRef.current = requestAnimationFrame(pollGamepad);
             return;
         }
@@ -144,6 +183,8 @@ function GamepadController({
             connectedRef.current = true;
             setGamepadName(gp.id);
         }
+
+        try {
 
         const btns = gp.buttons;
         const axes = gp.axes;
@@ -271,6 +312,14 @@ function GamepadController({
         );
         prevAxesRef.current = Array.from(axes);
 
+        } catch (err) {
+            // Anything throwing mid-frame (a handler upstream, a hostile
+            // gamepad object) must not leave the camera mid-move with no
+            // follow-up stop — fail safe, keep the loop alive.
+            console.error('[Gamepad] poll error — sending PTZ stop:', err);
+            stopAllMotion();
+        }
+
         rafRef.current = requestAnimationFrame(pollGamepad);
     }, [
         enabled, onCut, onAuto, onSetPreview, onSetProgram,
@@ -290,6 +339,13 @@ function GamepadController({
         };
     }, [pollGamepad]);
 
+    // Unmount-only safety net (leaving the control view mid-move). Kept
+    // separate from the [pollGamepad] effect above on purpose: that cleanup
+    // runs on every re-render, and injecting stops between frames would
+    // stutter an active move. stopAllMotion only touches refs, so the
+    // first-render closure is fine.
+    React.useEffect(() => () => stopAllMotion(), []);
+
     // Listen for connect/disconnect events
     React.useEffect(() => {
         const onConnect = (e) => {
@@ -299,8 +355,12 @@ function GamepadController({
         const onDisconnect = () => {
             setGamepadName(null);
             connectedRef.current = false;
-            ptzActiveRef.current = false;
-            zoomActiveRef.current = false;
+            // Resetting the refs alone left the camera moving: the last move
+            // command had been sent and nothing ever followed with a stop.
+            // stopAllMotion clears the refs AND emits PTZ/zoom stops (via the
+            // handler refs, so this []-dep listener isn't calling a stale
+            // first-render closure).
+            stopAllMotion();
         };
         window.addEventListener('gamepadconnected', onConnect);
         window.addEventListener('gamepaddisconnected', onDisconnect);
