@@ -432,7 +432,14 @@ async function syncClerkSubscriptionStatus(email, status) {
             await clerkApi('PATCH', `/users/${existing.id}`, {
                 public_metadata: {
                     ...(existing.public_metadata || {}),
+                    // `subscriptionStatus` is the canonical, un-prefixed field that
+                    // gates access (portal + device-token both read it; see Bug-10).
+                    // `stripeSubscriptionStatus` is a backwards-compat mirror — the
+                    // older prefixed name the website used to write. Keep them in
+                    // lockstep on every write so the mirror can't drift stale (a
+                    // leftover prefixed value isn't auto-cleared by Clerk).
                     subscriptionStatus: status,
+                    stripeSubscriptionStatus: status,
                     subscriptionUpdatedAt: new Date().toISOString(),
                 },
             });
@@ -446,7 +453,9 @@ async function syncClerkSubscriptionStatus(email, status) {
         const created = await clerkApi('POST', '/users', {
             email_address: [email],
             public_metadata: {
+                // Canonical field + backwards-compat mirror — see note above.
                 subscriptionStatus: status,
+                stripeSubscriptionStatus: status,
                 subscriptionUpdatedAt: new Date().toISOString(),
             },
             skip_password_requirement: true,
