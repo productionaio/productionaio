@@ -153,11 +153,31 @@ try:
         get_tricaster_state, get_status as tricaster_get_status,
         disconnect_tricaster, set_tricaster_notify_fn,
     )
+    # PTZ arbiter: stdlib-only; serializes all software pan/tilt writers and
+    # gives the operator priority over autotrack (see modules/ptz_arbiter).
+    from modules.ptz_arbiter import (
+        notify_manual as ptz_notify_manual, arbiter_stats as ptz_arbiter_stats,
+    )
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
     traceback.print_exc()
     sys.exit(1)
+
+# Autotrack (Supervision-powered AI person tracking) is OPTIONAL. Its CV deps
+# (ultralytics/supervision/torch/opencv) are heavy and may be absent. The package
+# is import-safe (no heavy imports at module load), but we still guard this so a
+# packaging issue can't take down the whole backend — the feature just disables.
+try:
+    from modules.autotrack import (
+        start_autotrack, stop_autotrack, get_autotrack_status,
+        set_event_notifier as set_autotrack_notify_fn, stop_all as stop_all_autotrack,
+    )
+    _AUTOTRACK_AVAILABLE = True
+    print("  ✅ Autotrack module loaded", flush=True)
+except Exception as e:
+    _AUTOTRACK_AVAILABLE = False
+    print(f"  ⚠️  Autotrack module unavailable: {e} (feature disabled)", flush=True)
 
 # Setup ZeroMQ Context (Listening for Electron)
 context = zmq.Context()
@@ -253,6 +273,8 @@ def dispatch_command(cmd_type, data):
         pan_direction = data.get('pan_direction')
         tilt_direction = data.get('tilt_direction')
         print(f"📹 PTZ Move: Camera {camera_id} -> {direction} at speed {speed}")
+        # Operator input owns the head for a grace window — autotrack yields.
+        ptz_notify_manual(camera_id)
         success = send_visca_command(camera_id, direction, speed, pan_speed, tilt_speed,
                                      pan_direction=pan_direction, tilt_direction=tilt_direction)
         response["message"] = f"PTZ moved {direction}"
@@ -270,6 +292,9 @@ def dispatch_command(cmd_type, data):
         camera_id = data.get('camera_id', 'default')
         preset_id = data.get('preset_id', 1)
         print(f"📍 PTZ Recall Preset: Camera {camera_id} -> Preset {preset_id}")
+        # A recall is operator intent to frame a shot — autotrack must not
+        # fight the move, so it yields like any manual command.
+        ptz_notify_manual(camera_id)
         success = recall_preset(camera_id, preset_id)
         response["message"] = f"Preset {preset_id} recalled"
         response["success"] = success
@@ -321,6 +346,81 @@ def dispatch_command(cmd_type, data):
         success = send_visca_tracking_command(camera_id, enabled)
         response["message"] = f"PTZ tracking {'on' if enabled else 'off'}"
         response["success"] = success
+
+    elif cmd_type == 'AUTOTRACK_START':
+        # Supervision-powered AI person tracking (software CV) — distinct from
+        # the camera's onboard PTZ_TRACKING above. Spawns a per-camera worker.
+        camera_id = data.get('camera_id', 'default')
+        if not _AUTOTRACK_AVAILABLE:
+            response = {"status": "error",
+                        "message": "Autotrack unavailable — install ultralytics/supervision/opencv"}
+        else:
+            cfg = {
+                # Stream source: RTSP fallback is the concrete path; NDI is
+                # designed-for (see autotrack frame_source.resolve_source).
+                "rtsp_url": data.get('rtsp_url') or data.get('stream_url'),
+                "rtsp_user": data.get('rtsp_user'),
+                "rtsp_password": data.get('rtsp_password'),
+                "ndi_source": data.get('ndi_source'),
+                "source": data.get('source'),  # explicit override (file/index)
+                "strategy": data.get('strategy', 'closest_center'),
+                # Detection tuning (per-install: low-light halls need lower conf).
+                "conf": data.get('conf'),
+                "model": data.get('model'),
+                "device": data.get('device'),
+                # Subject stickiness + operator-painted exclusion zones
+                # (normalized polygons over projection screens etc.).
+                "ignored_zones": data.get('ignored_zones'),
+                "lost_grace_frames": data.get('lost_grace_frames'),
+                "min_track_age": data.get('min_track_age'),
+                "swap_area_ratio": data.get('swap_area_ratio'),
+                "lost_stop_frames": data.get('lost_stop_frames'),
+                # Controller tunables — field-adjustable without a code change.
+                "dead_zone": data.get('dead_zone'),
+                "pan_gain": data.get('pan_gain'),
+                "tilt_gain": data.get('tilt_gain'),
+                "smoothing": data.get('smoothing'),
+                "max_speed": data.get('max_speed'),
+                "stall_timeout_s": data.get('stall_timeout_s'),
+            }
+            # Drop None values so worker-side defaults apply.
+            cfg = {k: v for k, v in cfg.items() if v is not None}
+            print(f"🎯 Autotrack START: Camera {camera_id}")
+            result = start_autotrack(camera_id, cfg)
+            response["message"] = result.get("message")
+            response["success"] = result.get("success", False)
+            response["running"] = result.get("running", False)
+
+    elif cmd_type == 'AUTOTRACK_STOP':
+        camera_id = data.get('camera_id', 'default')
+        if not _AUTOTRACK_AVAILABLE:
+            response = {"status": "error", "message": "Autotrack unavailable"}
+        else:
+            print(f"🎯 Autotrack STOP: Camera {camera_id}")
+            result = stop_autotrack(camera_id)
+            # Belt-and-suspenders: explicitly hold position now (the worker also
+            # does this as it exits).
+            try:
+                send_visca_command(camera_id, "stop")
+            except Exception:
+                pass
+            response["message"] = result.get("message")
+            response["success"] = result.get("success", True)
+            response["running"] = result.get("running", False)
+
+    elif cmd_type == 'AUTOTRACK_STATUS':
+        camera_id = data.get('camera_id', 'default')
+        if not _AUTOTRACK_AVAILABLE:
+            response["running"] = False
+            response["available"] = False
+        else:
+            status = get_autotrack_status(camera_id)
+            response["available"] = True
+            response.update(status)
+            try:
+                response["arbiter"] = ptz_arbiter_stats(camera_id)
+            except Exception:
+                pass
 
     elif cmd_type == 'CONNECT_CHURCH':
         church_name = data.get('name', 'Unknown')
@@ -1135,6 +1235,11 @@ def dispatch_command(cmd_type, data):
             stop_go2rtc()
         except Exception:
             pass
+        if _AUTOTRACK_AVAILABLE:
+            try:
+                stop_all_autotrack()
+            except Exception:
+                pass
         _shutdown_event.set()
         response["message"] = "Shutdown initiated"
 
@@ -1163,6 +1268,11 @@ set_gostream_notify_fn(publish_event)
 
 # Wire TriCaster notifications into the same event bus
 set_tricaster_notify_fn(publish_event)
+
+# Wire autotrack worker lifecycle events (started/stopped) into the event bus so
+# the UI can reconcile if a worker exits on its own (stream dropped, etc.).
+if _AUTOTRACK_AVAILABLE:
+    set_autotrack_notify_fn(publish_event)
 
 # Register dispatch function with the API server and start it
 set_dispatch_fn(dispatch_command)

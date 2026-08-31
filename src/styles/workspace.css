@@ -318,6 +318,13 @@
 .focus-btn:hover { background: var(--card-3); color: var(--fg); }
 .focus-btn.active { background: var(--active-bg); border-color: #2a4276; color: #8aaaff; }
 
+/* AI autotrack active state — green glow, distinct from onboard auto-track's
+   blue .active so the two tracking modes are visually separable. */
+.focus-btn.ai-active { background: #0f2417; border-color: #2f7d4f; color: #6ee7a0; box-shadow: 0 0 0 1px rgba(46,125,79,0.4), 0 0 8px rgba(46,125,79,0.45); }
+.focus-btn.ai-active:hover { background: #133320; color: #8bf0b6; }
+.ai-track-dot { width: 6px; height: 6px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 5px #4ade80; animation: ai-track-pulse 1.4s ease-in-out infinite; }
+@keyframes ai-track-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
 /* AF mode pill row — three equal buttons sharing one border */
 .af-mode-pick { display: flex; border: 1px solid var(--line-strong); border-radius: 4px; overflow: hidden; }
 .af-mode-pick .focus-btn { flex: 1; border: none; border-right: 1px solid var(--line-strong); border-radius: 0; background: var(--card-3); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; height: 28px; }

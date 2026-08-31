@@ -4,3 +4,15 @@ PyATEMMax
 websockets>=12.0
 psutil>=5.9.0
 certifi
+
+# ── Autotrack (Supervision AI person tracking) — HEAVY / OPTIONAL ─────────────
+# Pulls in the torch stack (~hundreds of MB). The autotrack package is
+# import-safe and the backend boots fine without these installed (the feature
+# just disables). Do NOT bundle these into the PyInstaller build yet — packaging
+# torch into the installer is a deliberate later decision (see
+# docs/AUTOTRACK_INTEGRATION_PLAN.md §3). The yolo11n.pt weights (~5.5 MB) are
+# downloaded by ultralytics on first use, not vendored.
+ultralytics>=8.3.0          # YOLOv11 (provides yolo11n)
+supervision>=0.27,<0.30     # ByteTrack + Detections; <0.30 — ByteTrack removed in 0.30 (see tracker.py TODO)
+opencv-python-headless>=4.8.0
+numpy>=1.24.0

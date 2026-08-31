@@ -1,0 +1,197 @@
+diff --git a/src/components/V1Workspace.jsx b/src/components/V1Workspace.jsx
+index d6525bd..fdc6708 100644
+--- a/src/components/V1Workspace.jsx
++++ b/src/components/V1Workspace.jsx
+@@ -355,6 +355,34 @@ function V1PTZCard({
+ }) {
+     const [afMode, setAfMode] = React.useState('auto'); // 'auto' | 'one_push' | 'manual'
+     const [trackingEnabled, setTrackingEnabled] = React.useState(false);
++    // Supervision-powered AI autotrack (software CV) — distinct from the onboard
++    // camera tracking above. Set optimistically on toggle, then reconciled
++    // against backend reality via the 'backend-event' push channel
++    // (AUTOTRACK_STARTED/STOPPED) and an AUTOTRACK_STATUS check per camera
++    // switch — workers exit on their own (stream drop, missing CV deps), and
++    // the button must never stay green over a dead worker.
++    // AI autotrack lifecycle is a small per-camera state machine, not a bare
++    // on/off flag: an explicit START/STOP round-trips through the backend
++    // (worker spawn, model load, RTSP open / worker teardown), and the button
++    // must reflect the in-flight phase. States: 'idle' | 'starting' | 'active'
++    // | 'stopping'. A missing entry reads as 'idle'.
++    const [aiTrackByCam, setAiTrackByCam] = React.useState({});
++    // Per-camera safety timers: if the backend's AUTOTRACK_STARTED/STOPPED
++    // confirmation never lands, these force the transient state back to a
++    // resting one so the button can't wedge in "starting"/"stopping".
++    const aiTrackTimers = React.useRef({});
++    const setAiTrackFor = React.useCallback((camId, state) => {
++        setAiTrackByCam(prev => (prev[camId] === state ? prev : { ...prev, [camId]: state }));
++    }, []);
++    const clearAiTrackTimer = React.useCallback((camId) => {
++        const t = aiTrackTimers.current[camId];
++        if (t) { clearTimeout(t); delete aiTrackTimers.current[camId]; }
++    }, []);
++    // Drop every pending safety timer when the column unmounts.
++    React.useEffect(() => () => {
++        Object.values(aiTrackTimers.current).forEach(clearTimeout);
++        aiTrackTimers.current = {};
++    }, []);
+     // Inline rename state: null | { type: 'still'|'anim', slot: number, value: string }
+     const [renaming, setRenaming] = React.useState(null);
+     // Recorder modal state: null | { slot, cameraId }
+@@ -381,6 +409,98 @@ function V1PTZCard({
+     const camStatusLabel = camConnected
+         ? camIp
+         : camStatus === 'reconnecting' || camStatus === 'connecting' ? 'CONNECTING' : 'OFFLINE';
++    // Resolved AI-track state for the selected camera (drives the button below).
++    const aiTrackState = (cam && aiTrackByCam[cam.id]) || 'idle';
++
++    // Begin an explicit STOP: flip to the transient 'stopping' state, fire the
++    // command, and arm a 3s fallback. AUTOTRACK_STOPPED normally clears it well
++    // before then; the timeout only matters if that confirmation is lost.
++    const beginStopAiTrack = (camId) => {
++        clearAiTrackTimer(camId);
++        setAiTrackFor(camId, 'stopping');
++        onSendCommand('AUTOTRACK_STOP', { camera_id: camId });
++        aiTrackTimers.current[camId] = setTimeout(() => {
++            delete aiTrackTimers.current[camId];
++            setAiTrackByCam(prev => (prev[camId] === 'stopping' ? { ...prev, [camId]: 'idle' } : prev));
++        }, 3000);
++    };
++
++    // Begin a START: flip to 'starting', fire the command, and arm a 10s
++    // fallback (model load + RTSP first frame can be slow on a cold worker).
++    // AUTOTRACK_STARTED flips us to 'active'; a refusal or an already-running
++    // reply resolves the state synchronously below.
++    const beginStartAiTrack = (camId) => {
++        clearAiTrackTimer(camId);
++        setAiTrackFor(camId, 'starting');
++        aiTrackTimers.current[camId] = setTimeout(() => {
++            delete aiTrackTimers.current[camId];
++            setAiTrackByCam(prev => (prev[camId] === 'starting' ? { ...prev, [camId]: 'idle' } : prev));
++        }, 10000);
++        // Pass the camera's stream credentials so the backend worker can open
++        // the feed for CV (NDI preferred, RTSP fallback).
++        Promise.resolve(onSendCommand('AUTOTRACK_START', {
++            camera_id: camId,
++            stream_url: cam.stream_url,
++            rtsp_user: cam.rtsp_user,
++            rtsp_password: cam.rtsp_password,
++        })).then((resp) => {
++            const ok = resp && resp.status === 'ok';
++            if (ok && resp.success === false && resp.running === true) {
++                // Already running: no fresh AUTOTRACK_STARTED is coming, so the
++                // 'starting' phase would otherwise hang until the timeout.
++                clearAiTrackTimer(camId);
++                setAiTrackFor(camId, 'active');
++            } else if (!ok || (resp.success === false && resp.running !== true)) {
++                // Refused (CV deps missing, no stream URL, …): undo rather than
++                // leaving a lying "starting" button.
++                clearAiTrackTimer(camId);
++                setAiTrackFor(camId, 'idle');
++            }
++            // Fresh start accepted: stay 'starting' until AUTOTRACK_STARTED.
++        }).catch(() => {
++            clearAiTrackTimer(camId);
++            setAiTrackFor(camId, 'idle');
++        });
++    };
++
++    // Keep the AI Track toggle honest: subscribe to backend push events for
++    // this camera and reconcile once on mount / camera switch. The worker can
++    // exit on its own (~1.5 s after a stream drop, or instantly on missing CV
++    // deps) — the backend broadcasts AUTOTRACK_STOPPED and this flips the
++    // button off instead of leaving it green over a dead worker.
++    React.useEffect(() => {
++        if (!cam) return;
++        let alive = true;
++        const off = window.electronAPI?.on
++            ? window.electronAPI.on('backend-event', (_err, evt) => {
++                if (!evt || !evt.data || evt.data.camera_id !== cam.id) return;
++                if (evt.type === 'AUTOTRACK_STOPPED') {
++                    clearAiTrackTimer(cam.id);
++                    setAiTrackFor(cam.id, 'idle');
++                    if (evt.data.error && window.showToast) {
++                        window.showToast({
++                            type: 'warning',
++                            title: 'AI Track stopped',
++                            message: String(evt.data.error),
++                        });
++                    }
++                } else if (evt.type === 'AUTOTRACK_STARTED') {
++                    clearAiTrackTimer(cam.id);
++                    setAiTrackFor(cam.id, 'active');
++                }
++            })
++            : null;
++        // One-shot reconcile for events missed while unmounted / before mount.
++        Promise.resolve(onSendCommand('AUTOTRACK_STATUS', { camera_id: cam.id }))
++            .then((resp) => {
++                if (alive && resp && typeof resp.running === 'boolean') {
++                    clearAiTrackTimer(cam.id);
++                    setAiTrackFor(cam.id, resp.running ? 'active' : 'idle');
++                }
++            })
++            .catch(() => {});
++        return () => { alive = false; if (off) off(); };
++    }, [cam?.id]);
+ 
+     const selectAfMode = (mode) => {
+         if (!cam) return;
+@@ -407,9 +527,35 @@ function V1PTZCard({
+         if (!cam) return;
+         const next = !trackingEnabled;
+         setTrackingEnabled(next);
++        if (next) {
++            // Mutual exclusion: onboard tracking and AI Track are two writers
++            // to the same pan/tilt head — never let both fight it.
++            const aiState = aiTrackByCam[cam.id] || 'idle';
++            if (aiState === 'active' || aiState === 'starting') {
++                beginStopAiTrack(cam.id);
++            }
++        }
+         onSendCommand('PTZ_TRACKING', { camera_id: cam.id, enabled: next });
+     };
+ 
++    const toggleAiTrack = () => {
++        if (!cam) return;
++        const state = aiTrackByCam[cam.id] || 'idle';
++        // Treat the transient states as "heading toward" their target: a click
++        // while 'starting' cancels into a stop, a click while 'stopping'
++        // restarts. 'idle'/'stopping' -> start; 'active'/'starting' -> stop.
++        if (state === 'idle' || state === 'stopping') {
++            if (trackingEnabled) {
++                // Mutual exclusion with the camera's onboard tracking.
++                setTrackingEnabled(false);
++                onSendCommand('PTZ_TRACKING', { camera_id: cam.id, enabled: false });
++            }
++            beginStartAiTrack(cam.id);
++        } else {
++            beginStopAiTrack(cam.id);
++        }
++    };
++
+     // 8 total slots fills exactly 2 pages of 4 at the new paged layout.
+     // The visible grid only shows one page at a time so tiles stay large and
+     // the preset-area's vertical footprint stays compact; the user pages
+@@ -590,6 +736,22 @@ function V1PTZCard({
+                             <span>Auto-track</span>
+                         </button>
+                     </div>
++                    <div className="tracking-row" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
++                        <button
++                            className={`focus-btn${aiTrackState === 'active' || aiTrackState === 'starting' ? ' ai-active' : ''}`}
++                            onClick={toggleAiTrack}
++                            type="button"
++                            title="AI autotrack (Supervision person tracking — software, runs on the backend)"
++                            style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
++                        >
++                            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
++                                <path d="M6 1.5a2 2 0 1 1 0 4 2 2 0 0 1 0-4Z" />
++                                <path d="M2 10.5c0-2 1.8-3.2 4-3.2s4 1.2 4 3.2" />
++                            </svg>
++                            <span>{aiTrackState === 'starting' ? 'Starting…' : aiTrackState === 'stopping' ? 'Stopping…' : 'AI Track'}</span>
++                            {aiTrackState === 'active' && <span className="ai-track-dot" />}
++                        </button>
++                    </div>
+                 </div>
+             </div>
+ 

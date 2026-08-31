@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const http = require('http');
 const zmq = require('zeromq');
 
 const WebSocket = require('ws');
@@ -893,6 +894,92 @@ function restartPythonBackend() {
     }, delay);
 }
 
+// ────────────────────── Backend event stream (local mode) ──────────────────────
+// The Python backend pushes events (AUTOTRACK_STARTED/STOPPED, device status,
+// scene recalls, …) via publish_event → SSE on 127.0.0.1:8080/api/events and
+// the WS bridge. Remote operators already receive them over WS; the LOCAL
+// renderer previously had no subscription at all, so optimistic UI state (the
+// AI Track button, most visibly) could silently drift from backend reality.
+// Here the main process subscribes to the local SSE stream and forwards every
+// event to the renderer over IPC as 'backend-event' { type, data, timestamp }.
+
+let backendEventReq = null;
+let backendEventRetryTimer = null;
+const BACKEND_EVENT_PORT = 8080;
+
+function forwardBackendEvent(eventType, eventData, timestamp) {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('backend-event', {
+        type: eventType,
+        data: eventData,
+        timestamp: timestamp || Date.now() / 1000,
+    });
+}
+
+function startBackendEventStream() {
+    stopBackendEventStream();
+    const req = http.get({
+        host: '127.0.0.1',
+        port: BACKEND_EVENT_PORT,
+        path: '/api/events',
+        headers: { Accept: 'text/event-stream' },
+    }, (res) => {
+        if (res.statusCode !== 200) {
+            safeLog(`📡 Backend event stream HTTP ${res.statusCode} — will retry`, true);
+            res.resume();
+            scheduleBackendEventRetry();
+            return;
+        }
+        safeLog('📡 Subscribed to backend event stream (SSE 127.0.0.1:8080/api/events)');
+        res.setEncoding('utf8');
+        let buffer = '';
+        res.on('data', (chunk) => {
+            buffer += chunk;
+            // SSE frames are separated by a blank line; ignore ': keepalive'
+            // comments and 'event:' labels — the JSON payload is in 'data:'.
+            let idx;
+            while ((idx = buffer.indexOf('\n\n')) !== -1) {
+                const block = buffer.slice(0, idx);
+                buffer = buffer.slice(idx + 2);
+                for (const line of block.split('\n')) {
+                    if (!line.startsWith('data:')) continue;
+                    try {
+                        const evt = JSON.parse(line.slice(5).trim());
+                        if (evt && evt.type) forwardBackendEvent(evt.type, evt.data, evt.timestamp);
+                    } catch (e) {
+                        // Non-JSON data line — skip rather than kill the stream.
+                    }
+                }
+            }
+        });
+        res.on('end', () => scheduleBackendEventRetry());
+        res.on('error', () => scheduleBackendEventRetry());
+    });
+    req.on('error', () => scheduleBackendEventRetry());
+    backendEventReq = req;
+}
+
+function scheduleBackendEventRetry() {
+    if (_quitting || remoteBridgeMode) return; // no local backend to listen to
+    if (backendEventRetryTimer) return;
+    backendEventRetryTimer = setTimeout(() => {
+        backendEventRetryTimer = null;
+        if (_quitting || remoteBridgeMode || !pythonProcess) return;
+        startBackendEventStream();
+    }, 3000);
+}
+
+function stopBackendEventStream() {
+    if (backendEventRetryTimer) {
+        clearTimeout(backendEventRetryTimer);
+        backendEventRetryTimer = null;
+    }
+    if (backendEventReq) {
+        try { backendEventReq.destroy(); } catch (e) {}
+        backendEventReq = null;
+    }
+}
+
 // 2. Setup ZMQ Request Socket (To talk to Python)
 function setupZMQConnection(port) {
     port = port || 5555;
@@ -919,6 +1006,8 @@ function setupZMQConnection(port) {
             safeLog(`🔌 ZMQ socket connected to Python backend on port ${port}`);
             // Reset restart counter on successful connection
             pythonRestartAttempts = 0;
+            // Local backend is up — subscribe to its push events for the renderer.
+            startBackendEventStream();
         } else {
             // Retry connection
             setTimeout(() => setupZMQConnection(port), 2000);
@@ -935,6 +1024,7 @@ function setupZMQConnection(port) {
 function connectRemoteBridge(url, authToken) {
     return new Promise((resolve, reject) => {
         remoteBridgeMode = true;
+        stopBackendEventStream(); // events now arrive over the WS bridge
 
         // Stop local Python if running
         if (pythonProcess) {
@@ -1002,6 +1092,9 @@ function connectRemoteBridge(url, authToken) {
                     const eventType = msg.event;
                     const eventData = msg.data;
 
+                    // Generic channel — same shape as the local SSE forwarder,
+                    // so components subscribe once regardless of transport.
+                    forwardBackendEvent(eventType, eventData, msg.timestamp);
                     if (eventType === 'DEVICE_STATUS') {
                         mainWindow.webContents.send('device-status-update', eventData);
                     } else if (eventType === 'PROJECT_CONNECTED') {
@@ -1196,6 +1289,7 @@ function doRelayJoin() {
             if (msg.type === 'event' && msg.event && mainWindow && !mainWindow.isDestroyed()) {
                 const eventType = msg.event;
                 const eventData = msg.data;
+                forwardBackendEvent(eventType, eventData, msg.timestamp);
                 if (eventType === 'DEVICE_STATUS') {
                     mainWindow.webContents.send('device-status-update', eventData);
                 } else if (eventType === 'PROJECT_CONNECTED') {
@@ -1234,6 +1328,7 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode,
         relayReconnectAttempt = 0;
         if (relayReconnectTimer) { clearTimeout(relayReconnectTimer); relayReconnectTimer = null; }
         relayOperatorParams = { relayUrl, token, bridgeId, operatorName, joinCode, persistentId };
+        stopBackendEventStream(); // events now arrive over the relay WS
 
         // Stop local Python if running
         if (pythonProcess) {
@@ -1352,6 +1447,7 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode,
                     const eventType = msg.event;
                     const eventData = msg.data;
 
+                    forwardBackendEvent(eventType, eventData, msg.timestamp);
                     if (eventType === 'DEVICE_STATUS') {
                         mainWindow.webContents.send('device-status-update', eventData);
                     } else if (eventType === 'PROJECT_CONNECTED') {
@@ -2644,6 +2740,7 @@ app.on('before-quit', async (event) => {
     _quitting = true;
     event.preventDefault(); // hold the quit while we do async cleanup
 
+    stopBackendEventStream();
     safeLog('🛑 before-quit: requesting clean shutdown from Python backend...');
 
     // Only send SHUTDOWN if we have a live local backend (not relay mode).
