@@ -7016,6 +7016,216 @@ select option { background: var(--card-2); color: var(--fg); }
   gap: 8px;
 }
 
+/* ── Scenes Step ─────────────────────────────────────────────────── */
+/* The slot grid mirrors the workspace SceneRecall tiles so what the
+   operator names here is recognisable once they get to the console. */
+.fls-scene-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.fls-scene-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 10px 4px;
+  min-height: 56px;
+  background: var(--card);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.fls-scene-slot.named {
+  border-color: var(--program-mid);
+  background: var(--program-soft);
+}
+
+.fls-scene-slot-key {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.fls-scene-slot.named .fls-scene-slot-key { color: var(--program); }
+
+.fls-scene-slot-name {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+.fls-scene-slot.named .fls-scene-slot-name { color: var(--text); }
+
+/* Hotkey callout — Ctrl/Cmd + 1-8 */
+.fls-callout {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  margin-bottom: 18px;
+}
+
+.fls-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--metal-border);
+  border-bottom-width: 2px;
+  border-radius: var(--radius);
+}
+
+/* The ⌘ glyph (U+2318) is absent from the mono stack and renders as tofu —
+   the modifier chip uses the sans stack, which has it. */
+.fls-kbd-mod {
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.fls-callout-plus,
+.fls-callout-dash {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.fls-callout-text {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  margin-left: 4px;
+  flex: 1;
+  min-width: 180px;
+}
+
+/* Scene name inputs */
+.fls-scene-names { margin-bottom: 4px; }
+
+.fls-scene-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.fls-scene-name-num {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--raised);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+}
+
+/* ── Relay Step ──────────────────────────────────────────────────── */
+.fls-code-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--void);
+  border: 1px solid var(--metal-border);
+  border-radius: var(--radius);
+  margin-bottom: 18px;
+}
+
+.fls-code-box-pending {
+  padding: 12px 14px;
+}
+
+.fls-code {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fls-copy-btn { flex-shrink: 0; }
+
+.fls-copy-btn.copied {
+  color: var(--ok-green);
+  border-color: rgba(34, 197, 94, 0.4);
+  background: var(--ok-green-dim);
+}
+
+.fls-relay-status {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.fls-relay-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.fls-relay-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.fls-relay-step-num {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--glow);
+  background: var(--water-faint);
+  border: 1px solid var(--water-subtle);
+  border-radius: 50%;
+}
+
+.fls-relay-step-text {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+  padding-top: 2px;
+}
+
+.fls-relay-step-text strong { color: var(--text); font-weight: 600; }
+
 /* ─── AI Production Panel (Phase 5a) ─────────────────────────── */
 
 .panel-ai-production {

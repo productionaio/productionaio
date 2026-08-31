@@ -6,15 +6,39 @@ const ipcRenderer = window.electronAPI;
  * Shown automatically on first launch (flag absent in userData).
  * Also accessible via File → Setup Wizard... for reconfiguration.
  *
- * Steps: Welcome → ATEM → Cameras → Done
+ * Steps: Welcome → ATEM → Cameras → Scenes → Relay → Done
  */
 
 const FLS_STEPS = [
     { id: 'welcome', label: 'Welcome',  num: 1 },
     { id: 'atem',    label: 'Switcher', num: 2 },
     { id: 'cameras', label: 'Cameras',  num: 3 },
-    { id: 'done',    label: 'Done',     num: 4 },
+    { id: 'scenes',  label: 'Scenes',   num: 4 },
+    { id: 'relay',   label: 'Relay',    num: 5 },
+    { id: 'done',    label: 'Done',     num: 6 },
 ];
+
+// Scene slots the workspace exposes (SceneRecall.jsx) and the hotkeys that
+// recall them (App.jsx keydown handler: Ctrl/Cmd + 1-8).
+const FLS_SCENE_SLOTS = [1, 2, 3, 4, 5, 6, 7, 8];
+
+// Only the first three are named during setup — enough to teach the idea
+// without turning onboarding into a data-entry chore.
+const FLS_NAMED_SLOTS = [1, 2, 3];
+
+const FLS_SCENE_PLACEHOLDERS = {
+    1: 'Opening Worship',
+    2: 'Sermon',
+    3: 'Baptism',
+};
+
+// SceneRecall caps names at 12 characters; match it so a name entered here
+// still fits its tile in the workspace.
+const FLS_SCENE_NAME_MAX = 12;
+
+const FLS_MOD_KEY = (typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || ''))
+    ? '\u2318'
+    : 'Ctrl';
 
 function FirstLaunchSetup({ onComplete, onSkip }) {
     const [step, setStep] = React.useState(0);
@@ -35,7 +59,16 @@ function FirstLaunchSetup({ onComplete, onSkip }) {
     const [cameraTesting, setCameraTesting] = React.useState({});
     const [camerasSkipped, setCamerasSkipped] = React.useState(false);
 
-    // Step 4 — Done
+    // Step 4 — Scenes
+    const [sceneNames, setSceneNames] = React.useState({ 1: '', 2: '', 3: '' });
+    const [scenesSkipped, setScenesSkipped] = React.useState(false);
+
+    // Step 5 — Relay
+    const [joinCode, setJoinCode] = React.useState(null);
+    const [relayState, setRelayState] = React.useState('idle'); // idle | polling | ready | unavailable
+    const [codeCopied, setCodeCopied] = React.useState(false);
+
+    // Step 6 — Done
     const [saving, setSaving] = React.useState(false);
 
     // ─── Device Testing ────────────────────────────────────────────────
@@ -90,6 +123,58 @@ function FirstLaunchSetup({ onComplete, onSkip }) {
         setCameras(prev => prev.filter((_, j) => j !== i));
     };
 
+    // ─── Scenes ────────────────────────────────────────────────────────
+
+    const updateSceneName = (slot, value) => {
+        setSceneNames(prev => ({ ...prev, [slot]: value }));
+    };
+
+    // ─── Relay ─────────────────────────────────────────────────────────
+
+    // The relay bridge is started at app launch (App.jsx startup), but on a
+    // cold first run the handshake can still be in flight when the operator
+    // reaches this step — poll a few times before declaring it unavailable.
+    React.useEffect(() => {
+        if (FLS_STEPS[step].id !== 'relay' || joinCode) return;
+
+        let cancelled = false;
+        let timer = null;
+        setRelayState('polling');
+
+        const poll = async (retries) => {
+            if (cancelled) return;
+            try {
+                const resp = await ipcRenderer.invoke('send-command', {
+                    type: 'GET_JOIN_CODE', data: {}
+                });
+                if (cancelled) return;
+                if (resp?.status === 'ok' && resp.join_code) {
+                    setJoinCode(resp.join_code);
+                    setRelayState('ready');
+                    return;
+                }
+            } catch (e) { /* backend not up yet — fall through and retry */ }
+            if (cancelled) return;
+            if (retries > 0) {
+                timer = setTimeout(() => poll(retries - 1), 1500);
+            } else {
+                setRelayState('unavailable');
+            }
+        };
+
+        poll(6);
+        return () => { cancelled = true; if (timer) clearTimeout(timer); };
+    }, [step, joinCode]);
+
+    const copyJoinCode = async () => {
+        if (!joinCode) return;
+        try {
+            await navigator.clipboard.writeText(joinCode);
+            setCodeCopied(true);
+            setTimeout(() => setCodeCopied(false), 1800);
+        } catch (e) { /* no clipboard — the code is on screen to read out */ }
+    };
+
     // ─── Profile Builder ───────────────────────────────────────────────
 
     const buildProfile = () => ({
@@ -105,6 +190,11 @@ function FirstLaunchSetup({ onComplete, onSkip }) {
                 label: c.label || c.id,
                 rtsp_url: '',
             })),
+        scene_names: scenesSkipped ? {} : Object.fromEntries(
+            Object.entries(sceneNames)
+                .map(([slot, name]) => [slot, name.trim()])
+                .filter(([, name]) => name.length > 0)
+        ),
     });
 
     // ─── Navigation ────────────────────────────────────────────────────
@@ -275,12 +365,156 @@ function FirstLaunchSetup({ onComplete, onSkip }) {
         </div>
     );
 
+
+    const renderScenes = () => {
+        const filled = FLS_NAMED_SLOTS.filter(n => (sceneNames[n] || '').trim().length > 0).length;
+
+        return (
+            <div className="fls-step">
+                <h2 className="fls-step-title">Scenes</h2>
+                <p className="fls-step-desc">
+                    A scene is one look for your service — which camera is live, where it's
+                    pointed, what the switcher is doing — saved to a single slot. On Sunday you
+                    press one key and all of it happens at once.
+                </p>
+
+                <div className="fls-scene-grid">
+                    {FLS_SCENE_SLOTS.map(slot => {
+                        const name = (sceneNames[slot] || '').trim();
+                        const named = !scenesSkipped && name.length > 0;
+                        return (
+                            <div key={slot} className={`fls-scene-slot ${named ? 'named' : ''}`}>
+                                <span className="fls-scene-slot-key">{slot}</span>
+                                <span className="fls-scene-slot-name">
+                                    {named ? name : 'Empty'}
+                                </span>
+                            </div>
+                        );
+                    })}
+                </div>
+
+                <div className="fls-callout">
+                    <span className="fls-kbd fls-kbd-mod">{FLS_MOD_KEY}</span>
+                    <span className="fls-callout-plus">+</span>
+                    <span className="fls-kbd">1</span>
+                    <span className="fls-callout-dash">–</span>
+                    <span className="fls-kbd">8</span>
+                    <span className="fls-callout-text">
+                        recalls a scene from anywhere in the app — no mouse, no menu.
+                    </span>
+                </div>
+
+                {!scenesSkipped && (
+                    <div className="fls-scene-names">
+                        <label className="fls-label">Name your first scenes</label>
+                        {FLS_NAMED_SLOTS.map(slot => (
+                            <div key={slot} className="fls-scene-name-row">
+                                <span className="fls-scene-name-num">{slot}</span>
+                                <input
+                                    className="fls-input"
+                                    type="text"
+                                    placeholder={FLS_SCENE_PLACEHOLDERS[slot]}
+                                    value={sceneNames[slot] || ''}
+                                    onChange={e => updateSceneName(slot, e.target.value)}
+                                    maxLength={FLS_SCENE_NAME_MAX}
+                                />
+                            </div>
+                        ))}
+                        <span className="fls-hint">
+                            Naming them now just gives you somewhere to aim. You capture the actual
+                            shot later: set the cameras and switcher the way you want them, then
+                            press <strong>Store</strong> on the slot in the workspace.
+                            {filled > 0 && ` ${filled} named so far.`}
+                        </span>
+                    </div>
+                )}
+
+                <button
+                    className={`fls-skip-btn ${scenesSkipped ? 'fls-skip-btn-active' : ''}`}
+                    onClick={() => setScenesSkipped(prev => !prev)}
+                >
+                    {scenesSkipped ? '+ Name Scenes' : "Skip — I'll build scenes later"}
+                </button>
+            </div>
+        );
+    };
+
+    const renderRelay = () => (
+        <div className="fls-step">
+            <h2 className="fls-step-title">Remote Operators</h2>
+            <p className="fls-step-desc">
+                You don't have to run Sunday alone. Anyone with your session code can join from
+                another computer running ProductionAIO and drive the same cameras, scenes, and
+                switcher you see here.
+            </p>
+
+            <label className="fls-label">Your session code</label>
+
+            {relayState === 'ready' && joinCode && (
+                <div className="fls-code-box">
+                    <span className="fls-code">{joinCode}</span>
+                    <button
+                        className={`fls-btn fls-btn-secondary fls-copy-btn ${codeCopied ? 'copied' : ''}`}
+                        onClick={copyJoinCode}
+                    >
+                        {codeCopied ? '✓ Copied' : 'Copy'}
+                    </button>
+                </div>
+            )}
+
+            {relayState === 'polling' && (
+                <div className="fls-code-box fls-code-box-pending">
+                    <span className="fls-spinner" />
+                    <span className="fls-relay-status">Connecting to the relay…</span>
+                </div>
+            )}
+
+            {relayState === 'unavailable' && (
+                <div className="fls-code-box fls-code-box-pending">
+                    <span className="fls-relay-status">
+                        The relay hasn't connected yet — this needs internet access. Your code
+                        appears in the top bar and in Settings → Connections as soon as it does.
+                    </span>
+                </div>
+            )}
+
+            <div className="fls-relay-steps">
+                <div className="fls-relay-step">
+                    <span className="fls-relay-step-num">1</span>
+                    <span className="fls-relay-step-text">
+                        Install ProductionAIO on the other operator's computer.
+                    </span>
+                </div>
+                <div className="fls-relay-step">
+                    <span className="fls-relay-step-num">2</span>
+                    <span className="fls-relay-step-text">
+                        On their home screen, click <strong>Join another session</strong>.
+                    </span>
+                </div>
+                <div className="fls-relay-step">
+                    <span className="fls-relay-step-num">3</span>
+                    <span className="fls-relay-step-text">
+                        They enter their name and this code — and they're on your cameras.
+                    </span>
+                </div>
+            </div>
+
+            <div className="fls-skip-note">
+                Nothing to set up now — the code lives in the top bar and in
+                Settings → Connections, so you can share it whenever your team is ready.
+            </div>
+        </div>
+    );
+
     const renderDone = () => {
         const profile = buildProfile();
         const items = [];
         if (profile.atem_ip) items.push({ label: 'ATEM Switcher', detail: profile.atem_ip, ok: !!atemResult?.reachable });
         const camCount = profile.cameras.length;
         if (camCount > 0) items.push({ label: `${camCount} PTZ Camera${camCount > 1 ? 's' : ''}`, detail: profile.cameras.map(c => c.label || c.id).join(', '), ok: profile.cameras.some(c => cameraResults[c.id]?.reachable) });
+        const namedScenes = Object.values(profile.scene_names || {});
+        if (namedScenes.length > 0) items.push({ label: `${namedScenes.length} Scene${namedScenes.length > 1 ? 's' : ''} Named`, detail: namedScenes.join(', '), ok: true });
+        if (joinCode) items.push({ label: 'Session Code', detail: joinCode, ok: true });
 
         return (
             <div className="fls-step">
@@ -321,6 +555,8 @@ function FirstLaunchSetup({ onComplete, onSkip }) {
             case 'welcome': return renderWelcome();
             case 'atem':    return renderAtem();
             case 'cameras': return renderCameras();
+            case 'scenes':  return renderScenes();
+            case 'relay':   return renderRelay();
             case 'done':    return renderDone();
             default:        return null;
         }
