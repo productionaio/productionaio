@@ -161,10 +161,49 @@ productionaio/
 ├── relay/
 │   └── server.js                    # Relay server (VPS — bridges operators to clients)
 ├── build/                           # App icons (png, icns, ico)
+├── scripts/
+│   └── prune-updates.js             # Update-mirror retention (runs on the VPS)
 └── .github/workflows/
     ├── release.yml                  # Release: PyInstaller + electron-builder
-    └── sync-mirror.yml              # Push update manifests to mirror VPS
+    └── sync-mirror.yml              # Push update manifests to mirror VPS + prune
 ```
+
+## Update Mirror Retention
+
+`updates.productionaio.com` serves auto-updates from `/var/www/updates` on the
+VPS. `update-mirror.js` on that box only ever *adds* files — it mirrors GitHub's
+`/releases/latest` and never deletes — so the directory grew to 26 GB and filled
+the 38 GB root disk.
+
+`scripts/prune-updates.js` is the delete half. `sync-mirror.yml` runs it after
+every release, in this order:
+
+1. Push the new `latest*.yml` feeds and trigger the mirror sync.
+2. **Verify** the new version is live: both feeds return HTTP 200 and name the
+   new version, *and* every binary they reference is downloadable. The feeds are
+   pushed before the binaries finish mirroring, so checking the feed alone is not
+   enough.
+3. **Only then** prune.
+
+Retention keeps the version the feeds point at, the 2 prior stable versions, and
+the 2 most recent betas.
+
+A version is deleted only when **every one of its files exists as a GitHub
+release asset with an identical byte size** — blockmaps go with their base
+binary. Anything that fails that check is *quarantined*: reported, never
+deleted, and the script exits 2 (a warning, not a release failure). This is not
+hypothetical — releases before v1.2.0 were never uploaded to GitHub Releases, so
+~14 GB on the mirror is currently unrecoverable and permanently quarantined
+until it is backfilled.
+
+```bash
+# on the VPS, in /opt/productionaio-updates
+node prune-updates.js                          # dry run (default)
+node prune-updates.js --apply                  # actually delete
+node prune-updates.js --apply --expect-version 1.4.20   # gate on the live feed
+```
+
+Dry run is the default; `--apply` is required to delete anything.
 
 ## Building from Source
 
