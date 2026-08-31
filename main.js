@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const http = require('http');
 const zmq = require('zeromq');
 
 const WebSocket = require('ws');
@@ -141,7 +142,7 @@ const safeLog = (message, isError = false) => {
 // defense is the purchase flow, not unbreakable cryptography.
 const LICENSE_SECRET = 'paio-LK-2f9a4d7c1b8e5630aabd9e5f3104872e';
 const LICENSE_APP_ID = 'com.productionaio.app';
-const LICENSE_CONTACT_EMAIL = 'admin@maybeimdreaming.com';
+const LICENSE_CONTACT_EMAIL = 'admin@productionaio.com';
 
 function getLicenseFilePath() {
     return path.join(app.getPath('userData'), 'license.json');
@@ -763,15 +764,28 @@ function startPythonBackend() {
             return;
         }
     } else {
-        // ── Development mode: use venv or system Python ──
+        // ── Development mode: resolve a Python interpreter ──
+        // Priority: explicit PYTHON env override → repo-root venvs (.venv-dev,
+        // .venv) → legacy py_backend/venv → system python3. The repo-root venvs
+        // matter because a plain spawn('python3') does NOT inherit the shell's
+        // activated venv — Electron launches with its own environment, so the
+        // venv's site-packages (cv2, ultralytics, supervision) are invisible
+        // unless we point at the venv's interpreter explicitly.
         const pyBackendDir = path.join(__dirname, 'py_backend');
-        const venvPython = process.platform === 'win32'
-            ? path.join(pyBackendDir, 'venv', 'Scripts', 'python.exe')
-            : path.join(pyBackendDir, 'venv', 'bin', 'python3');
+        const venvBin = process.platform === 'win32' ? 'Scripts' : 'bin';
+        const venvExe = process.platform === 'win32' ? 'python.exe' : 'python3';
         const systemPython = process.platform === 'win32' ? 'python' : 'python3';
-        const pythonPath = fs.existsSync(venvPython) ? venvPython : systemPython;
+
+        const candidates = [
+            process.env.PYTHON,                                                  // explicit override (absolute path)
+            path.join(__dirname, '.venv-dev', venvBin, venvExe),                 // dev integration venv
+            path.join(__dirname, '.venv', venvBin, venvExe),                     // generic repo-root venv
+            path.join(pyBackendDir, 'venv', venvBin, venvExe),                   // legacy backend venv
+        ];
+        const pythonPath = candidates.find(p => p && fs.existsSync(p)) || systemPython;
         const scriptPath = path.join(pyBackendDir, 'main.py');
 
+        safeLog(`🐍 Using Python: ${pythonPath}`);
         safeLog(`🐍 Launching dev backend: ${pythonPath} ${scriptPath}`);
         pythonProcess = spawn(pythonPath, ['-u', scriptPath], {
             cwd: pyBackendDir,
@@ -893,6 +907,92 @@ function restartPythonBackend() {
     }, delay);
 }
 
+// ────────────────────── Backend event stream (local mode) ──────────────────────
+// The Python backend pushes events (AUTOTRACK_STARTED/STOPPED, device status,
+// scene recalls, …) via publish_event → SSE on 127.0.0.1:8080/api/events and
+// the WS bridge. Remote operators already receive them over WS; the LOCAL
+// renderer previously had no subscription at all, so optimistic UI state (the
+// AI Track button, most visibly) could silently drift from backend reality.
+// Here the main process subscribes to the local SSE stream and forwards every
+// event to the renderer over IPC as 'backend-event' { type, data, timestamp }.
+
+let backendEventReq = null;
+let backendEventRetryTimer = null;
+const BACKEND_EVENT_PORT = 8080;
+
+function forwardBackendEvent(eventType, eventData, timestamp) {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('backend-event', {
+        type: eventType,
+        data: eventData,
+        timestamp: timestamp || Date.now() / 1000,
+    });
+}
+
+function startBackendEventStream() {
+    stopBackendEventStream();
+    const req = http.get({
+        host: '127.0.0.1',
+        port: BACKEND_EVENT_PORT,
+        path: '/api/events',
+        headers: { Accept: 'text/event-stream' },
+    }, (res) => {
+        if (res.statusCode !== 200) {
+            safeLog(`📡 Backend event stream HTTP ${res.statusCode} — will retry`, true);
+            res.resume();
+            scheduleBackendEventRetry();
+            return;
+        }
+        safeLog('📡 Subscribed to backend event stream (SSE 127.0.0.1:8080/api/events)');
+        res.setEncoding('utf8');
+        let buffer = '';
+        res.on('data', (chunk) => {
+            buffer += chunk;
+            // SSE frames are separated by a blank line; ignore ': keepalive'
+            // comments and 'event:' labels — the JSON payload is in 'data:'.
+            let idx;
+            while ((idx = buffer.indexOf('\n\n')) !== -1) {
+                const block = buffer.slice(0, idx);
+                buffer = buffer.slice(idx + 2);
+                for (const line of block.split('\n')) {
+                    if (!line.startsWith('data:')) continue;
+                    try {
+                        const evt = JSON.parse(line.slice(5).trim());
+                        if (evt && evt.type) forwardBackendEvent(evt.type, evt.data, evt.timestamp);
+                    } catch (e) {
+                        // Non-JSON data line — skip rather than kill the stream.
+                    }
+                }
+            }
+        });
+        res.on('end', () => scheduleBackendEventRetry());
+        res.on('error', () => scheduleBackendEventRetry());
+    });
+    req.on('error', () => scheduleBackendEventRetry());
+    backendEventReq = req;
+}
+
+function scheduleBackendEventRetry() {
+    if (_quitting || remoteBridgeMode) return; // no local backend to listen to
+    if (backendEventRetryTimer) return;
+    backendEventRetryTimer = setTimeout(() => {
+        backendEventRetryTimer = null;
+        if (_quitting || remoteBridgeMode || !pythonProcess) return;
+        startBackendEventStream();
+    }, 3000);
+}
+
+function stopBackendEventStream() {
+    if (backendEventRetryTimer) {
+        clearTimeout(backendEventRetryTimer);
+        backendEventRetryTimer = null;
+    }
+    if (backendEventReq) {
+        try { backendEventReq.destroy(); } catch (e) {}
+        backendEventReq = null;
+    }
+}
+
 // 2. Setup ZMQ Request Socket (To talk to Python)
 function setupZMQConnection(port) {
     port = port || 5555;
@@ -919,6 +1019,8 @@ function setupZMQConnection(port) {
             safeLog(`🔌 ZMQ socket connected to Python backend on port ${port}`);
             // Reset restart counter on successful connection
             pythonRestartAttempts = 0;
+            // Local backend is up — subscribe to its push events for the renderer.
+            startBackendEventStream();
         } else {
             // Retry connection
             setTimeout(() => setupZMQConnection(port), 2000);
@@ -935,6 +1037,7 @@ function setupZMQConnection(port) {
 function connectRemoteBridge(url, authToken) {
     return new Promise((resolve, reject) => {
         remoteBridgeMode = true;
+        stopBackendEventStream(); // events now arrive over the WS bridge
 
         // Stop local Python if running
         if (pythonProcess) {
@@ -1002,6 +1105,9 @@ function connectRemoteBridge(url, authToken) {
                     const eventType = msg.event;
                     const eventData = msg.data;
 
+                    // Generic channel — same shape as the local SSE forwarder,
+                    // so components subscribe once regardless of transport.
+                    forwardBackendEvent(eventType, eventData, msg.timestamp);
                     if (eventType === 'DEVICE_STATUS') {
                         mainWindow.webContents.send('device-status-update', eventData);
                     } else if (eventType === 'PROJECT_CONNECTED') {
@@ -1196,6 +1302,7 @@ function doRelayJoin() {
             if (msg.type === 'event' && msg.event && mainWindow && !mainWindow.isDestroyed()) {
                 const eventType = msg.event;
                 const eventData = msg.data;
+                forwardBackendEvent(eventType, eventData, msg.timestamp);
                 if (eventType === 'DEVICE_STATUS') {
                     mainWindow.webContents.send('device-status-update', eventData);
                 } else if (eventType === 'PROJECT_CONNECTED') {
@@ -1234,6 +1341,7 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode,
         relayReconnectAttempt = 0;
         if (relayReconnectTimer) { clearTimeout(relayReconnectTimer); relayReconnectTimer = null; }
         relayOperatorParams = { relayUrl, token, bridgeId, operatorName, joinCode, persistentId };
+        stopBackendEventStream(); // events now arrive over the relay WS
 
         // Stop local Python if running
         if (pythonProcess) {
@@ -1352,6 +1460,7 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode,
                     const eventType = msg.event;
                     const eventData = msg.data;
 
+                    forwardBackendEvent(eventType, eventData, msg.timestamp);
                     if (eventType === 'DEVICE_STATUS') {
                         mainWindow.webContents.send('device-status-update', eventData);
                     } else if (eventType === 'PROJECT_CONNECTED') {
@@ -1605,8 +1714,14 @@ function createWindow() {
         title: 'ProductionAIO',
         width: 1400,
         height: 900,
-        minWidth: 1200,
-        minHeight: 700,
+        // The renderer is now responsive down to phone-ish widths (breakpoint
+        // contract at the top of src/styles/workspace.css). The old
+        // minWidth: 1200 was the only thing standing between the fixed grid
+        // and a crushed layout — with the grid stacking at ≤720px / portrait,
+        // the floor drops so the app can dock side-by-side or live on a
+        // narrow secondary monitor. 420×560 keeps every control reachable.
+        minWidth: 420,
+        minHeight: 560,
         // Start hidden so the window isn't shown until the renderer is fully
         // painted. This prevents the GPU compositor initialisation race from
         // being visible — the user never sees the dark-before-bright frame.
@@ -2644,6 +2759,7 @@ app.on('before-quit', async (event) => {
     _quitting = true;
     event.preventDefault(); // hold the quit while we do async cleanup
 
+    stopBackendEventStream();
     safeLog('🛑 before-quit: requesting clean shutdown from Python backend...');
 
     // Only send SHUTDOWN if we have a live local backend (not relay mode).

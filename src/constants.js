@@ -63,6 +63,7 @@ const PAIO = {
         'SAVE_OPERATOR_NAME',
         'LOAD_SCENES',
         'RENAME_SAVED_BRIDGE',
+        'AUTOTRACK_STATUS',
     ],
 
     // ─── Polling Intervals (ms) ──────────────────────────────────
