@@ -18,7 +18,7 @@
     "dist": "npm run build:py && npm run fetch:go2rtc && npm run build"
   },
   "dependencies": {
-    "electron-updater": "^6.1.0",
+    "electron-updater": "^6.8.9",
     "ws": "^8.16.0",
     "zeromq": "^6.0.0"
   },
