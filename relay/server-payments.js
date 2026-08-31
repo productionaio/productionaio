@@ -63,8 +63,8 @@ const EMAIL_FROM = process.env.EMAIL_FROM || 'noreply@productionaio.com';
 const EMAIL_FROM_FALLBACK = 'onboarding@resend.dev';
 // Replies to customer-facing transactional email go here — the live, monitored
 // inbox. `from` stays on the verified productionaio.com domain for
-// deliverability; only the Reply-To points at maybeimdreaming.com.
-const SUPPORT_REPLY_TO = 'admin@maybeimdreaming.com';
+// deliverability; only the Reply-To points at the monitored admin inbox.
+const SUPPORT_REPLY_TO = 'admin@productionaio.com';
 const ISSUED_DIR = process.env.ISSUED_DIR || '/var/lib/paio-payments/issued';
 const CLERK_SECRET_KEY = process.env.CLERK_SECRET_KEY || null;
 // MUST match the DEVICE_TOKEN_SECRET hardcoded in main.js. Sourced from the
@@ -192,7 +192,7 @@ async function resendSend(from, to, subject, html, text, replyTo) {
         throw new Error('RESEND_API_KEY not set');
     }
     // Keep `from` on the verified productionaio.com sending domain (SPF/DKIM),
-    // but route replies to the live admin@maybeimdreaming.com inbox — the
+    // but route replies to the live admin@productionaio.com inbox — the
     // @productionaio.com support inboxes are unmonitored.
     const payload = { from, to, subject, html, text };
     if (replyTo) payload.reply_to = replyTo;
@@ -220,7 +220,7 @@ async function resendSend(from, to, subject, html, text, replyTo) {
 
 function renderLicenseEmail(key) {
     const downloadUrl = 'https://productionaio.com/download.html';
-    const supportEmail = 'admin@maybeimdreaming.com';
+    const supportEmail = 'admin@productionaio.com';
 
     const text = [
         'Hi there,',
@@ -286,7 +286,7 @@ async function sendEmail(toEmail, { subject, html, text }, replyTo = SUPPORT_REP
 // Renewal email — confirms an annual cycle billed and reminds the customer of
 // their key in case they lost the original delivery.
 function renderRenewalEmail(key, nextRenewalDate) {
-    const supportEmail = 'admin@maybeimdreaming.com';
+    const supportEmail = 'admin@productionaio.com';
     const downloadUrl = 'https://productionaio.com/download.html';
     const dateStr = nextRenewalDate
         ? nextRenewalDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
@@ -348,7 +348,7 @@ function renderRenewalEmail(key, nextRenewalDate) {
 // cancellation — don't promise "keep using the version you have," that copy
 // belonged to the old one-time-license model.
 function renderCancellationEmail() {
-    const supportEmail = 'admin@maybeimdreaming.com';
+    const supportEmail = 'admin@productionaio.com';
 
     const text = [
         'PRODUCTION AIO',

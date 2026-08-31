@@ -141,7 +141,7 @@ const safeLog = (message, isError = false) => {
 // defense is the purchase flow, not unbreakable cryptography.
 const LICENSE_SECRET = 'paio-LK-2f9a4d7c1b8e5630aabd9e5f3104872e';
 const LICENSE_APP_ID = 'com.productionaio.app';
-const LICENSE_CONTACT_EMAIL = 'admin@maybeimdreaming.com';
+const LICENSE_CONTACT_EMAIL = 'admin@productionaio.com';
 
 function getLicenseFilePath() {
     return path.join(app.getPath('userData'), 'license.json');
