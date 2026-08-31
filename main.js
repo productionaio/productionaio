@@ -764,15 +764,28 @@ function startPythonBackend() {
             return;
         }
     } else {
-        // ── Development mode: use venv or system Python ──
+        // ── Development mode: resolve a Python interpreter ──
+        // Priority: explicit PYTHON env override → repo-root venvs (.venv-dev,
+        // .venv) → legacy py_backend/venv → system python3. The repo-root venvs
+        // matter because a plain spawn('python3') does NOT inherit the shell's
+        // activated venv — Electron launches with its own environment, so the
+        // venv's site-packages (cv2, ultralytics, supervision) are invisible
+        // unless we point at the venv's interpreter explicitly.
         const pyBackendDir = path.join(__dirname, 'py_backend');
-        const venvPython = process.platform === 'win32'
-            ? path.join(pyBackendDir, 'venv', 'Scripts', 'python.exe')
-            : path.join(pyBackendDir, 'venv', 'bin', 'python3');
+        const venvBin = process.platform === 'win32' ? 'Scripts' : 'bin';
+        const venvExe = process.platform === 'win32' ? 'python.exe' : 'python3';
         const systemPython = process.platform === 'win32' ? 'python' : 'python3';
-        const pythonPath = fs.existsSync(venvPython) ? venvPython : systemPython;
+
+        const candidates = [
+            process.env.PYTHON,                                                  // explicit override (absolute path)
+            path.join(__dirname, '.venv-dev', venvBin, venvExe),                 // dev integration venv
+            path.join(__dirname, '.venv', venvBin, venvExe),                     // generic repo-root venv
+            path.join(pyBackendDir, 'venv', venvBin, venvExe),                   // legacy backend venv
+        ];
+        const pythonPath = candidates.find(p => p && fs.existsSync(p)) || systemPython;
         const scriptPath = path.join(pyBackendDir, 'main.py');
 
+        safeLog(`🐍 Using Python: ${pythonPath}`);
         safeLog(`🐍 Launching dev backend: ${pythonPath} ${scriptPath}`);
         pythonProcess = spawn(pythonPath, ['-u', scriptPath], {
             cwd: pyBackendDir,
@@ -1701,8 +1714,14 @@ function createWindow() {
         title: 'ProductionAIO',
         width: 1400,
         height: 900,
-        minWidth: 1200,
-        minHeight: 700,
+        // The renderer is now responsive down to phone-ish widths (breakpoint
+        // contract at the top of src/styles/workspace.css). The old
+        // minWidth: 1200 was the only thing standing between the fixed grid
+        // and a crushed layout — with the grid stacking at ≤720px / portrait,
+        // the floor drops so the app can dock side-by-side or live on a
+        // narrow secondary monitor. 420×560 keeps every control reachable.
+        minWidth: 420,
+        minHeight: 560,
         // Start hidden so the window isn't shown until the renderer is fully
         // painted. This prevents the GPU compositor initialisation race from
         // being visible — the user never sees the dark-before-bright frame.
