@@ -15,10 +15,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))))))
 
 from modules.audio.frames.x32_osc import (  # noqa: E402
-    AddressError, DYN_RATIO_VALUES, MUTED_ON_WIRE, OscDecodeError,
-    OscEncodeError, UNMUTED_ON_WIRE, UnknownParameterError, WireValueError,
+    AddressError, DYN_RATIO_VALUES, MUTED_ON_WIRE, OUTPUT_POS_NAMES,
+    OUTPUT_SECTIONS, OUTPUT_SRC_NAMES, OscDecodeError, OscEncodeError,
+    SEND_TAP_NAMES, UNMUTED_ON_WIRE, UnknownParameterError, WireValueError,
     decode, dyn_ratio_index, dyn_ratio_value, encode, encode_get,
-    index_segment, meters_request, mute_to_wire, param_type, strip_address,
+    index_segment, meters_request, mute_to_wire, output_address,
+    output_pos_index, output_src_for_bus, output_src_index, param_type,
+    send_tap_address, send_tap_index, strip_address, tap_pair_for_bus,
     validate_param_value, wire_to_mute, xremote,
 )
 
@@ -291,6 +294,94 @@ class ValidationTests(unittest.TestCase):
             validate_param_value("/ch/01/config/name", "Pulpit"), "Pulpit")
         with self.assertRaises(WireValueError):
             validate_param_value("/ch/01/config/name", 3)
+
+
+class OutputPatchTests(unittest.TestCase):
+    """``/outputs`` is the one node whose index is not the second segment."""
+
+    def test_output_address_puts_the_section_first(self):
+        self.assertEqual(output_address("main", 1, "src"),
+                         "/outputs/main/01/src")
+        self.assertEqual(output_address("rec", 2, "pos"),
+                         "/outputs/rec/02/pos")
+
+    def test_strip_address_cannot_build_an_output(self):
+        """Which is why :func:`output_address` exists rather than a special
+        case inside ``strip_address``."""
+        self.assertNotEqual(strip_address("outputs", 1, "src"),
+                            "/outputs/main/01/src")
+
+    def test_unknown_sections_and_indices_are_refused(self):
+        with self.assertRaises(AddressError):
+            output_address("dante", 1, "src")
+        with self.assertRaises(AddressError):
+            output_address("rec", 3, "src")       # rec is [01…02]
+        with self.assertRaises(AddressError):
+            output_address("main", 0, "src")
+
+    def test_every_output_leaf_has_a_parameter_type(self):
+        for section in OUTPUT_SECTIONS:
+            for leaf in ("src", "pos"):
+                with self.subTest(section=section, leaf=leaf):
+                    param_type(output_address(section, 1, leaf))
+
+    def test_the_source_list_expands_to_the_documented_ceiling(self):
+        """The reference gives the source list as prose and the range as
+        ``[0…76]`` separately. Expanding the prose in order yielding exactly
+        77 entries is the only corroboration the document offers — so it is
+        asserted, and every plan step that uses it is marked derived.
+        """
+        self.assertEqual(len(OUTPUT_SRC_NAMES), 77)
+        self.assertEqual(OUTPUT_SRC_NAMES[0], "OFF")
+        self.assertEqual(OUTPUT_SRC_NAMES[-1], "Talkback")
+        self.assertEqual(output_src_index("Main L"), 1)
+        self.assertEqual(output_src_for_bus(1), 4)
+        self.assertEqual(output_src_for_bus(16), 19)
+        self.assertEqual(output_src_index("Matrix 1"), 20)
+        self.assertEqual(output_src_index("DirectOut Ch 01"), 26)
+
+    def test_an_unknown_source_raises_rather_than_defaulting(self):
+        with self.assertRaises(WireValueError):
+            output_src_index("MixBus 17")
+        with self.assertRaises(WireValueError):
+            output_src_for_bus(0)
+
+    def test_the_tap_positions_are_quoted_not_derived(self):
+        self.assertEqual(len(OUTPUT_POS_NAMES), 9)
+        self.assertEqual(output_pos_index("PRE"), 6)
+        self.assertEqual(output_pos_index("POST"), 8)
+        with self.assertRaises(WireValueError):
+            output_pos_index("PREFADE")
+
+
+class SendTapTests(unittest.TestCase):
+    """The tap leaf lives on the odd bus of each pair, and moves both."""
+
+    def test_the_leaf_is_on_the_odd_bus(self):
+        self.assertEqual(send_tap_address("ch", 1, 16), "/ch/01/mix/15/type")
+        self.assertEqual(send_tap_address("ch", 1, 15), "/ch/01/mix/15/type")
+        self.assertEqual(send_tap_address("bus", 3, 2), "/bus/03/mix/01/type")
+
+    def test_the_pair_is_reported_so_a_plan_can_warn_about_it(self):
+        self.assertEqual(tap_pair_for_bus(16), (15, 16))
+        self.assertEqual(tap_pair_for_bus(15), (15, 16))
+        self.assertEqual(tap_pair_for_bus(1), (1, 2))
+        with self.assertRaises(AddressError):
+            tap_pair_for_bus(17)
+
+    def test_tap_indices(self):
+        self.assertEqual(SEND_TAP_NAMES,
+                         ("IN/LC", "<-EQ", "EQ->", "PRE", "POST", "GRP"))
+        self.assertEqual(send_tap_index("PRE"), 3)
+        self.assertEqual(send_tap_index("POST"), 4)
+        with self.assertRaises(WireValueError):
+            send_tap_index("PREFADER")
+
+    def test_the_tap_leaf_is_typed_as_an_enum(self):
+        self.assertEqual(param_type("/ch/01/mix/15/type"), "enum")
+        self.assertEqual(validate_param_value("/ch/01/mix/15/type", 3), 3)
+        with self.assertRaises(WireValueError):
+            validate_param_value("/ch/01/mix/15/type", 3.0)
 
 
 if __name__ == "__main__":
