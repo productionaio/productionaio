@@ -1,0 +1,3 @@
+# Never commit a key here. This process verifies and never signs; the private
+# half belongs on the website host only.
+*.pem
