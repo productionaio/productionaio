@@ -39,10 +39,30 @@ journalctl -u paio-update-mirror -f
 ### TURN Server (WebRTC video relay)
 ```bash
 systemctl status coturn
-systemctl restart coturn
+systemctl reload coturn                       # after a turnserver.conf edit
 # Config: /etc/turnserver.conf
-# Credentials: paio:productionaio-turn
 # Ports: 3478, 5349, 443 (TCP)
+#
+# Auth: use-auth-secret (ephemeral REST credentials) — there is no static
+# user/password any more. `static-auth-secret` in turnserver.conf must equal
+# TURN_STATIC_AUTH_SECRET in /opt/productionaio-relay/.env.
+#
+# Mint a credential to test:
+#   curl -X POST https://bridge.productionaio.com/api/turn-credentials \
+#        -H "Authorization: Bearer $RELAY_SECRET"
+# → {"username":"<unix-expiry>:<label>","credential":"<base64 HMAC-SHA1>", ...}
+# Credentials last 6h (TURN_TTL_SECONDS) and are verified by coturn itself.
+```
+
+### Relay .env permissions
+
+`/opt/productionaio-relay/.env` holds RELAY_SECRET, TURN_STATIC_AUTH_SECRET and
+the Stripe keys. It must be root-only:
+
+```bash
+chown root:root /opt/productionaio-relay/.env
+chmod 600 /opt/productionaio-relay/.env
+stat -c '%a %U:%G %n' /opt/productionaio-relay/.env   # expect: 600 root:root
 ```
 
 ### Nginx

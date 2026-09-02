@@ -1240,10 +1240,16 @@ function doRelayJoin() {
     remoteBridgeMode = true;
 
     remoteBridgeSocket.on('open', () => {
-        const joinMsg = { type: 'join', name: params.operatorName || 'Remote Operator' };
+        // Reconnect path — same rule as the initial join: the token goes on
+        // every shape, not just the bridgeId one.
+        const joinMsg = {
+            type: 'join',
+            name: params.operatorName || 'Remote Operator',
+            token: params.token || '',
+        };
         if (params.joinCode) joinMsg.joinCode = params.joinCode;
         else if (params.persistentId) joinMsg.persistentId = params.persistentId;
-        else { joinMsg.token = params.token; if (params.bridgeId) joinMsg.bridgeId = params.bridgeId; }
+        else if (params.bridgeId) joinMsg.bridgeId = params.bridgeId;
         remoteBridgeSocket.send(JSON.stringify(joinMsg));
     });
 
@@ -1362,17 +1368,21 @@ function connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode,
 
         remoteBridgeSocket.on('open', () => {
             safeLog('🔗 WebSocket connected to relay, sending join...');
+            // The relay secret is REQUIRED on every join shape — join code,
+            // persistent ID and bridge ID alike. It used to be sent only on the
+            // bridgeId path, which is exactly why an anonymous client could
+            // join a church's rig with nothing but a persistent ID.
             const joinMsg = {
                 type: 'join',
                 name: operatorName || 'Remote Operator',
+                token: token || '',
             };
-            // Join by code, persistent ID, or token+bridgeId (legacy)
+            // Then say WHICH bridge: by code, persistent ID, or bridge ID.
             if (joinCode) {
                 joinMsg.joinCode = joinCode;
             } else if (persistentId) {
                 joinMsg.persistentId = persistentId;
             } else {
-                joinMsg.token = token;
                 joinMsg.bridgeId = bridgeId || null;
             }
             remoteBridgeSocket.send(JSON.stringify(joinMsg));

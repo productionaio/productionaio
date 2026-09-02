@@ -2038,7 +2038,10 @@ function App() {
         try {
             const result = await ipcRenderer.invoke('connect-relay', {
                 relayUrl: RELAY.URL,
-                token: '',
+                // The relay now requires the secret on EVERY operator-join
+                // shape, including join-by-code and join-by-persistent-ID.
+                // This used to be '' and the relay let it through anyway.
+                token: RELAY.TOKEN,
                 bridgeId: null,
                 operatorName: operatorName || 'Operator',
                 joinCode: joinCode || null,
