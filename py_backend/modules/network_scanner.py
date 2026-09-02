@@ -4,7 +4,7 @@ Probes the LAN for common audio/video production equipment:
 - Behringer X32/M32 (OSC, UDP 10023)
 - Yamaha QL/CL/TF (OSC, UDP 49280)
 - Allen & Heath SQ (MIDI TCP, port 51325)
-- PTZ Cameras (VISCA TCP, port 52381)
+- PTZ Cameras (VISCA over IP, UDP 52381)
 - ATEM Switchers (TCP, port 9910)
 
 Uses concurrent.futures.ThreadPoolExecutor for fast parallel scanning.
@@ -16,6 +16,35 @@ import ipaddress
 import struct
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Dict, Optional, Any
+
+# ─── VISCA-over-IP probe ─────────────────────────────────────────────
+# Sony VISCA-over-IP is UDP-only. 52381 is a UDP listener on every camera
+# that implements it — PTZOptics, Sony, Lumens, BirdDog, Fomako, and the
+# Datavideo PTC-145 generation onward. Probing it over TCP, as this scanner
+# used to, cannot succeed on any of them: connect() has nothing to handshake
+# with, so every camera on the subnet was reported as absent.
+#
+# An empty UDP datagram gets no reply either, so we send a real inquiry and
+# wait for a real answer:
+#
+#   01 10        payload type = VISCA inquiry
+#   00 05        payload length
+#   00 00 00 01  sequence number
+#   81 09 00 02 FF   CAM_VersionInq — universally implemented, read-only
+#
+# A camera answers with a 0x0111 reply carrying vendor/model/ROM IDs. We only
+# care that *something* answered on 52381 speaking VISCA.
+VISCA_VERSION_INQUIRY = bytes([
+    0x01, 0x10,
+    0x00, 0x05,
+    0x00, 0x00, 0x00, 0x01,
+    0x81, 0x09, 0x00, 0x02, 0xFF,
+])
+
+#: Datavideo's own non-VISCA control port (DVIP). Not a VISCA path — PAIO
+#: cannot drive a camera through it — but a camera answering here and not on
+#: 52381 is almost certainly a PTC-150/150T, which is worth telling the user.
+DVIP_PORT = 5002
 
 # ─── Known Device Signatures ─────────────────────────────────────────
 DEVICE_PROBES = {
@@ -43,8 +72,8 @@ DEVICE_PROBES = {
     'visca': {
         'name': 'PTZ Camera (VISCA)',
         'port': 52381,
-        'protocol': 'tcp',
-        'probe_data': None,  # TCP connect-only check
+        'protocol': 'udp',
+        'probe_data': VISCA_VERSION_INQUIRY,  # CAM_VersionInq — UDP only
         'timeout': 0.5,
     },
     'atem': {
@@ -314,6 +343,45 @@ def test_device(ip: str, port: int = None, device_type: str = None,
     }
 
 
+def probe_ptz_camera(ip: str, port: int = 52381, timeout: float = 0.5,
+                     source_ip: str = None, check_dvip: bool = False) -> Dict[str, Any]:
+    """Single-camera VISCA-over-IP reachability check.
+
+    Answers the one question the camera dialog needs before the operator hits
+    Connect: *is there a VISCA listener at this address?* A plain connect test
+    cannot answer it — VISCA-over-IP is UDP — so this sends a real
+    CAM_VersionInq and waits for a real reply.
+
+    ``check_dvip`` additionally probes Datavideo's proprietary DVIP port on a
+    miss. A camera that answers on 5002 but not on 52381 is a PTC-150-class
+    unit: reachable, powered, on the right subnet, and permanently unusable
+    over VISCA. Distinguishing that from "wrong IP" is the entire point —
+    otherwise the operator retypes an address that was correct all along.
+
+    Returns::
+
+        {'ip', 'port', 'reachable', 'response_time_ms', 'dvip_reachable'}
+
+    ``dvip_reachable`` is None when the DVIP probe wasn't requested or wasn't
+    needed (i.e. VISCA answered).
+    """
+    result = _probe_udp(ip, port, VISCA_VERSION_INQUIRY, timeout, source_ip=source_ip)
+
+    dvip_reachable = None
+    if check_dvip and not result['reachable']:
+        # Shorter budget — this is a refinement of an answer we already have.
+        dvip = _probe_tcp(ip, DVIP_PORT, min(timeout, 0.4), source_ip=source_ip)
+        dvip_reachable = bool(dvip['reachable'])
+
+    return {
+        'ip': ip,
+        'port': port,
+        'reachable': result['reachable'],
+        'response_time_ms': result['response_time_ms'],
+        'dvip_reachable': dvip_reachable,
+    }
+
+
 # ─── Internal Helpers ─────────────────────────────────────────────────
 
 def _probe_device(ip: str, port: int, protocol: str, probe_data: bytes = None,
@@ -362,8 +430,9 @@ def _probe_udp(ip: str, port: int, probe_data: bytes = None,
                timeout: float = 0.5, source_ip: str = None) -> Dict[str, Any]:
     """UDP probe — send a packet and see if we get any response.
 
-    For OSC devices (Behringer, Yamaha), we send an /info query.
-    If the device responds within timeout, it's alive.
+    For OSC devices (Behringer, Yamaha) we send an /info query; for VISCA
+    cameras, a CAM_VersionInq. If the device responds within timeout, it's
+    alive. An empty datagram is only a last resort — most devices ignore it.
     """
     start = time.time()
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

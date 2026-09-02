@@ -7,11 +7,38 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
+from modules import visca_brands
+from modules.visca_brands import BRAND_GENERIC, BrandProfile
+
 logger = logging.getLogger(__name__)
 
 # Global VISCA clients (one per camera)
 _visca_clients = {}
 _visca_lock = threading.Lock()
+
+# Per-camera brand tag, set at connect time from the saved profile. Cameras
+# connected before this field existed — or with no brand chosen — resolve to
+# the generic profile, which sends exactly the frames PAIO always sent.
+_visca_brands: Dict[str, str] = {}
+
+
+def set_camera_brand(camera_id: str, brand: Optional[str]) -> str:
+    """Record the brand tag for a camera. Returns the normalized tag."""
+    tag = visca_brands.normalize(brand)
+    with _visca_lock:
+        _visca_brands[camera_id] = tag
+    return tag
+
+
+def get_camera_brand(camera_id: str) -> str:
+    """Brand tag for a camera, or 'generic' if none was recorded."""
+    with _visca_lock:
+        return _visca_brands.get(camera_id, BRAND_GENERIC)
+
+
+def brand_profile(camera_id: str) -> BrandProfile:
+    """Resolve the dialect profile driving this camera's frames."""
+    return visca_brands.get_profile(get_camera_brand(camera_id))
 
 # Per-camera set of preset slots that have been saved via this app. VISCA
 # doesn't expose an inquiry for "which slots have a stored position", so we
@@ -238,6 +265,9 @@ class ViscaSimulator:
     def set_tracking(self, enabled):
         print(f"  🎯 VISCA [SIM]: Camera {self.camera_id} tracking -> {'ON' if enabled else 'OFF'}")
 
+    def set_tracking_option(self, option, value):
+        print(f"  🎯 VISCA [SIM]: Camera {self.camera_id} tracking {option} -> {value}")
+
     def close_connection(self):
         pass
 
@@ -247,7 +277,7 @@ def _should_use_sim(camera_ip):
     return ip in {'sim', 'simulator', 'localhost'}
 
 
-def initialize_visca_connection(camera_id, camera_ip, camera_port=52381):
+def initialize_visca_connection(camera_id, camera_ip, camera_port=52381, brand=None):
     """
     Initialize VISCA connection to PTZ camera (or simulator).
 
@@ -257,11 +287,18 @@ def initialize_visca_connection(camera_id, camera_ip, camera_port=52381):
         camera_id (str): Unique identifier for this camera
         camera_ip (str): IP address of the PTZ camera
         camera_port (int): VISCA-over-IP port (default 52381)
+        brand (str): Camera brand tag (see modules.visca_brands). Absent or
+            unrecognised values resolve to 'generic', which behaves exactly as
+            this client did before brand tags existed.
 
     Returns:
         bool: True if connection successful
     """
     global _visca_clients
+
+    tag = set_camera_brand(camera_id, brand)
+    if tag != BRAND_GENERIC:
+        print(f"  🏷️  VISCA: Camera {camera_id} brand -> {tag}")
 
     if _should_use_sim(camera_ip):
         with _visca_lock:
@@ -293,8 +330,9 @@ def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed
         camera_id (str): Camera identifier
         direction (str): Movement direction ('left', 'right', 'up', 'down', 'stop', 'zoom_in', 'zoom_out')
         speed (int): Movement speed (1-7, default 5) - used if pan_speed/tilt_speed not specified
-        pan_speed (int): Pan speed (1-24, optional)
-        tilt_speed (int): Tilt speed (1-24, optional)
+        pan_speed (int): Pan speed (1-24, optional — clamped to the brand's
+            documented ceiling, which is 18 on Datavideo)
+        tilt_speed (int): Tilt speed (1-24, optional — same clamping)
     """
     global _visca_clients
     
@@ -304,16 +342,26 @@ def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed
     
     try:
         client = _visca_clients[camera_id]
+        profile = brand_profile(camera_id)
 
         # Use provided speeds or default
         pan = pan_speed if pan_speed is not None else speed
         tilt = tilt_speed if tilt_speed is not None else speed
 
-        direction_lower = direction.lower()
-
         # visca_over_ip pantilt(pan_speed, tilt_speed):
         #   pan_speed: -24 to 24 — negative = left, positive = right
         #   tilt_speed: -24 to 24 — negative = down, positive = up
+        #
+        # The real ceiling is per-brand, though. Datavideo documents both axes
+        # as 01h-12h (1-18) and its own Q-SYS module hard-clamps to 18, so the
+        # top quarter of PAIO's 1-24 slider is out of spec on every PTC model.
+        # We clamp rather than rescale, matching what Datavideo's own control
+        # software does — the operator loses the dead top of the slider, not
+        # the linearity of the part that works.
+        clamp_pan = profile.clamp_pan_speed
+        clamp_tilt = profile.clamp_tilt_speed
+
+        direction_lower = direction.lower()
 
         if direction_lower == 'stop':
             client.pantilt(pan_speed=0, tilt_speed=0)
@@ -325,29 +373,29 @@ def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed
             print(f"  📹 VISCA: Camera {camera_id} ZOOM STOP")
 
         elif direction_lower == 'left':
-            pan_val = max(1, min(24, pan))
+            pan_val = clamp_pan(pan)
             client.pantilt(pan_speed=-pan_val, tilt_speed=0)
             print(f"  📹 VISCA: Camera {camera_id} LEFT at speed {pan_val}")
 
         elif direction_lower == 'right':
-            pan_val = max(1, min(24, pan))
+            pan_val = clamp_pan(pan)
             client.pantilt(pan_speed=pan_val, tilt_speed=0)
             print(f"  📹 VISCA: Camera {camera_id} RIGHT at speed {pan_val}")
 
         elif direction_lower == 'up':
-            tilt_val = max(1, min(24, tilt))
+            tilt_val = clamp_tilt(tilt)
             client.pantilt(pan_speed=0, tilt_speed=tilt_val)
             print(f"  📹 VISCA: Camera {camera_id} UP at speed {tilt_val}")
 
         elif direction_lower == 'down':
-            tilt_val = max(1, min(24, tilt))
+            tilt_val = clamp_tilt(tilt)
             client.pantilt(pan_speed=0, tilt_speed=-tilt_val)
             print(f"  📹 VISCA: Camera {camera_id} DOWN at speed {tilt_val}")
 
         elif direction_lower == 'pantilt':
             # Combined pan+tilt for diagonal movement
-            pan_val = max(1, min(24, pan))
-            tilt_val = max(1, min(24, tilt))
+            pan_val = clamp_pan(pan)
+            tilt_val = clamp_tilt(tilt)
             p = -pan_val if pan_direction == 'left' else pan_val if pan_direction == 'right' else 0
             t = tilt_val if tilt_direction == 'up' else -tilt_val if tilt_direction == 'down' else 0
             client.pantilt(pan_speed=p, tilt_speed=t)
@@ -381,6 +429,43 @@ def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed
                 _handle_visca_drop(camera_id)
         return False
 
+# Sony VISCA-over-IP payload type for a command packet. The 8-byte header is
+# [type:2][payload length:2][sequence:4]; the payload is the bare 8x..FF frame.
+_VISCA_IP_PAYLOAD_TYPE_COMMAND = b'\x01\x00'
+
+
+def _send_raw_datagram(client, cmd_bytes) -> bool:
+    """Wrap a bare ``8x .. FF`` frame in a VISCA-over-IP header and send it.
+
+    ``visca_over_ip.Camera`` builds its own frames from a hex body and always
+    prefixes ``81 01`` (or ``81 09`` for a query), so its public API cannot
+    express the vendor extension frames we need — Datavideo's tracking family
+    starts ``81 0A``. We therefore reach for the camera's UDP socket and
+    sequence counter directly and construct the packet ourselves.
+
+    We reuse the library's sequence number rather than keeping our own: the
+    camera rejects out-of-order sequences, and the library's ``_receive_response``
+    silently drops any reply numbered below its own counter.
+    """
+    sock = getattr(client, '_sock', None)
+    location = getattr(client, '_location', None)
+    if sock is None or location is None:
+        return False
+
+    increment = getattr(client, '_increment_sequence_number', None)
+    if callable(increment):
+        increment()
+    seq = int(getattr(client, 'sequence_number', 0))
+
+    payload = bytes(cmd_bytes)
+    message = (_VISCA_IP_PAYLOAD_TYPE_COMMAND
+               + len(payload).to_bytes(2, 'big')
+               + seq.to_bytes(4, 'big')
+               + payload)
+    sock.sendto(message, location)
+    return True
+
+
 def send_raw_visca(camera_id, cmd_bytes):
     """Send raw VISCA bytes to a camera or simulator."""
     global _visca_clients
@@ -392,7 +477,12 @@ def send_raw_visca(camera_id, cmd_bytes):
         client.send_raw(cmd_bytes)
         return True
     try:
-        # visca_over_ip Camera exposes the underlying socket as .conn
+        if _send_raw_datagram(client, cmd_bytes):
+            print(f"  📹 VISCA: Camera {camera_id} raw {' '.join(f'{b:02X}' for b in cmd_bytes)}")
+            return True
+
+        # Legacy fallback for any client object that exposes a socket-like
+        # .conn instead (kept so a future non-visca_over_ip client still works).
         conn = getattr(client, 'conn', None)
         if conn is not None:
             raw_sock = getattr(conn, 'socket', conn)
@@ -481,9 +571,15 @@ def send_visca_focus_command(camera_id, mode=None, direction=None, speed=4):
 
 def send_visca_tracking_command(camera_id, enabled):
     """
-    Send PTZ auto-tracking on/off command.
-    Uses PTZOptics common pattern: 81 01 04 3F 01 [01=on / 00=off] FF
-    Cameras that don't support this command will silently ignore it.
+    Send the camera's onboard auto-tracking on/off command.
+
+    The frame is brand-specific and there is no common form:
+
+      * PTZOptics / BirdDog / generic — ``81 01 04 3F 01 01|00 FF``
+      * Datavideo — ``81 0A 11 54 02|03 FF`` (PTC-145/285/305/325)
+
+    Cameras without onboard tracking answer with a syntax error, which the
+    UDP transport swallows, so the call stays safe to make defensively.
     """
     global _visca_clients
     if camera_id not in _visca_clients:
@@ -494,11 +590,54 @@ def send_visca_tracking_command(camera_id, enabled):
         client.set_tracking(enabled)
         return True
     try:
-        cmd = bytes([0x81, 0x01, 0x04, 0x3F, 0x01, 0x01 if enabled else 0x00, 0xFF])
+        profile = brand_profile(camera_id)
+        cmd = profile.tracking_frame(enabled)
+        if cmd is None:
+            print(f"  ⚠️  VISCA: {profile.label} has no known tracking command — no-op")
+            return False
         return send_raw_visca(camera_id, cmd)
     except Exception as e:
         print(f"  ❌ VISCA Tracking Error for {camera_id}: {e}")
         return False
+
+
+def send_visca_tracking_option(camera_id, option, value):
+    """
+    Set a vendor tracking parameter (speed / framing / placement / select).
+
+    Only brands with a verified extension set expose these — today that is
+    Datavideo alone, whose bytes come from its own shipped Q-SYS module. Every
+    other brand returns False without sending anything, so the UI can hide the
+    controls rather than offering a button that does nothing.
+
+    Args:
+        camera_id (str): Camera identifier
+        option (str): 'speed' | 'framing' | 'placement' | 'select'
+        value (str): option-specific token, e.g. 'slow', 'closeup', 'next'
+    """
+    global _visca_clients
+    if camera_id not in _visca_clients:
+        print(f"  ⚠️  VISCA: Camera {camera_id} not connected. TRACKING {option} (simulated)")
+        return False
+    client = _visca_clients[camera_id]
+    if isinstance(client, ViscaSimulator):
+        client.set_tracking_option(option, value)
+        return True
+    try:
+        profile = brand_profile(camera_id)
+        cmd = profile.tracking_option_frame(option, value)
+        if cmd is None:
+            print(f"  ⚠️  VISCA: {profile.label} has no tracking '{option}' = '{value}' — no-op")
+            return False
+        return send_raw_visca(camera_id, cmd)
+    except Exception as e:
+        print(f"  ❌ VISCA Tracking Option Error for {camera_id}: {e}")
+        return False
+
+
+def get_tracking_options(camera_id):
+    """Vendor tracking parameters this camera's brand supports (may be empty)."""
+    return list(brand_profile(camera_id).tracking_options)
 
 
 def store_preset(camera_id, preset_id):
@@ -554,19 +693,30 @@ def recall_preset(camera_id, preset_id):
 
 def set_preset_speed(camera_id, speed):
     """
-    Set the speed used for subsequent preset recalls. VISCA standard:
-    81 01 06 01 0p FF  where p is 01-18 (1-24 decimal).
+    Set the speed used for subsequent preset recalls.
 
-    Most PTZOptics / Sony / Lumens cameras honour this; cameras that don't
-    silently ignore it, so this is safe to call defensively before recall.
+    The opcode is brand-specific:
+
+      * Sony / PTZOptics / Lumens / generic — CAM_PresetSpeed
+        ``81 01 06 24 pp FF``.
+      * Datavideo — the proprietary global cap
+        ``81 01 7E 01 0B 7D pp FF``. Datavideo does not implement
+        CAM_PresetSpeed at all, and PAIO's original ``81 01 06 01 0p FF``
+        was worse than useless there: ``01 06 01`` is Pan-tiltDrive, so a
+        malformed five-byte frame risks being parsed as a move rather than
+        rejected.
+
+    Speed is clamped to the brand's ceiling (18 on Datavideo, 24 elsewhere).
+    Brands with no known preset-speed command are an explicit no-op.
 
     Args:
         camera_id (str): Camera identifier
-        speed (int): 1-24 (clamped). Higher = faster.
+        speed (int): Higher = faster; clamped to the brand ceiling.
     """
     global _visca_clients
 
-    speed = max(1, min(24, int(speed)))
+    profile = brand_profile(camera_id)
+    speed = profile.clamp_preset_speed(speed)
 
     if camera_id not in _visca_clients:
         print(f"  ⚠️  VISCA: Camera {camera_id} not connected. Preset speed {speed} (simulated)")
@@ -577,11 +727,10 @@ def set_preset_speed(camera_id, speed):
         if isinstance(client, ViscaSimulator):
             client.set_preset_speed(speed)
             return True
-        # VISCA CAM_PresetSpeed: 8x 01 06 24 pp FF
-        # 0x06 0x24 is the standard preset-recall speed opcode for PTZOptics,
-        # Sony, and most VISCA-compliant cameras. The previous 0x06 0x01 was
-        # the Pan/Tilt Drive command (wrong opcode, and incomplete at 6 bytes).
-        cmd = bytes([0x81, 0x01, 0x06, 0x24, speed, 0xFF])
+        cmd = profile.preset_speed_frame(speed)
+        if cmd is None:
+            print(f"  ⚠️  VISCA: {profile.label} has no preset-speed command — no-op")
+            return False
         return send_raw_visca(camera_id, cmd)
     except Exception as e:
         print(f"  ❌ VISCA Error setting preset speed for {camera_id}: {e}")
@@ -596,11 +745,16 @@ def get_status():
             statuses[cam_id] = {
                 "status": "connected",
                 "sim": is_sim,
+                "brand": _visca_brands.get(cam_id, BRAND_GENERIC),
             }
         # Include cameras registered but currently reconnecting
         for cam_id in _visca_reconnecting:
             if cam_id not in statuses:
-                statuses[cam_id] = {"status": "reconnecting", "sim": False}
+                statuses[cam_id] = {
+                    "status": "reconnecting",
+                    "sim": False,
+                    "brand": _visca_brands.get(cam_id, BRAND_GENERIC),
+                }
     return statuses
 
 
@@ -617,6 +771,7 @@ def disconnect_visca(camera_id=None):
         if camera_id:
             _visca_registered.pop(camera_id, None)
             _visca_reconnecting.discard(camera_id)
+            _visca_brands.pop(camera_id, None)
             if camera_id in _visca_clients:
                 try:
                     _visca_clients[camera_id].close_connection()
@@ -627,6 +782,7 @@ def disconnect_visca(camera_id=None):
         else:
             _visca_registered.clear()
             _visca_reconnecting.clear()
+            _visca_brands.clear()
             for cam_id, client in list(_visca_clients.items()):
                 try:
                     client.close_connection()

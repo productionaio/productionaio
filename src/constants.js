@@ -42,6 +42,31 @@ const PAIO = {
         TOKEN: _envRelayToken || '',
     },
 
+    // ─── PTZ Camera Brands ───────────────────────────────────────
+    // Mirrors py_backend/modules/visca_brands.py. These tag strings are the
+    // on-disk contract in saved profiles, so don't rename them. Profiles
+    // written before this field existed carry no `brand` key at all; the
+    // backend reads that as 'generic' and sends exactly the frames it always
+    // sent, which is what keeps old workspaces working untouched.
+    CAMERA_BRANDS: [
+        { value: 'generic',   label: 'Generic VISCA' },
+        { value: 'ptzoptics', label: 'PTZOptics'     },
+        { value: 'birddog',   label: 'BirdDog'       },
+        { value: 'fomako',    label: 'Fomako'        },
+        { value: 'datavideo', label: 'Datavideo'     },
+    ],
+    CAMERA_BRAND_DEFAULT: 'generic',
+
+    // Datavideo splits by model generation, not by brand: the PTC-150 family
+    // speaks only DVIP (Datavideo's own protocol) and has no VISCA-over-IP
+    // listener to find. Used to explain a failed probe instead of letting the
+    // operator retype an address that was right all along.
+    DATAVIDEO_MODELS: {
+        VISCA: ['PTC-140', 'PTC-145', 'PTC-155', 'PTC-205', 'PTC-280',
+                'PTC-285', 'PTC-300', 'PTC-305', 'PTC-325'],
+        DVIP_ONLY: ['PTC-150', 'PTC-150T'],
+    },
+
     // ─── Device Types ────────────────────────────────────────────
     DEVICE: {
         ATEM:     'atem',
@@ -64,6 +89,7 @@ const PAIO = {
         'LOAD_SCENES',
         'RENAME_SAVED_BRIDGE',
         'AUTOTRACK_STATUS',
+        'PTZ_PROBE',
     ],
 
     // ─── Polling Intervals (ms) ──────────────────────────────────
