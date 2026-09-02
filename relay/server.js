@@ -12,22 +12,31 @@
  * No port-forwarding required at either end.
  *
  * Endpoints:
- *   WS  /bridge       — church bridge registers here (long-lived)
- *   WS  /operate      — remote operator connects here, gets proxied to a bridge
+ *   WS  /bridge       — church bridge registers here (long-lived, needs RELAY_SECRET)
+ *   WS  /operate      — remote operator connects here (long-lived, needs RELAY_SECRET)
  *   GET /             — public splash page (no connection details)
- *   GET /dashboard    — admin dashboard (requires x-relay-secret header)
+ *   GET /dashboard    — admin dashboard (requires relay secret)
  *   GET /join/:code   — join page for operators (shows code + instructions)
- *   GET /api/bridges  — list registered bridges (requires x-relay-secret header)
+ *   GET /api/bridges  — list registered bridges (requires relay secret)
  *   GET /api/bridge/:persistentId/status — check bridge online status (public)
- *   GET /api/known-bridges — list all known bridges from registry (public)
+ *   GET /api/known-bridges — list all known bridges from registry (requires relay secret)
+ *   POST /api/turn-credentials — mint ephemeral TURN creds (requires relay secret)
+ *
+ * Authenticated HTTP routes accept the secret as either
+ *   Authorization: Bearer <RELAY_SECRET>     (preferred)
+ *   x-relay-secret: <RELAY_SECRET>           (legacy, still supported)
+ *
+ * Questions: admin@productionaio.com
  */
 
 const http = require('http');
+const crypto = require('crypto');
 const express = require('express');
 const { WebSocketServer, WebSocket } = require('ws');
 const { v4: uuidv4 } = require('uuid');
 const fs = require('fs');
 const path = require('path');
+const { mintTurnCredential, parseTurnUrls, DEFAULT_TTL_SECONDS } = require('./lib/turn');
 
 // ─── Config ─────────────────────────────────────────────────────────
 const PORT = parseInt(process.env.PORT || '3100', 10);
@@ -43,6 +52,52 @@ if (!RELAY_SECRET || !RELAY_SECRET.trim()) {
 }
 const HEARTBEAT_INTERVAL = 30000;
 const BRIDGE_TIMEOUT = 90000;
+
+// ─── TURN (ephemeral credentials) ───────────────────────────────────
+// coturn's `static-auth-secret` when it runs in `use-auth-secret` mode. Kept
+// separate from RELAY_SECRET so the two can be rotated independently. Unlike
+// RELAY_SECRET this is NOT fail-closed at startup: an unconfigured TURN secret
+// only disables /api/turn-credentials (503), it must not stop churches from
+// connecting their bridges.
+const TURN_STATIC_AUTH_SECRET = process.env.TURN_STATIC_AUTH_SECRET || '';
+const TURN_TTL_SECONDS = parseInt(process.env.TURN_TTL_SECONDS || String(DEFAULT_TTL_SECONDS), 10);
+const TURN_URLS = parseTurnUrls(process.env.TURN_URLS);
+const TURN_REALM = process.env.TURN_REALM || 'bridge.productionaio.com';
+
+// ─── Auth helpers ───────────────────────────────────────────────────
+// Constant-time comparison so a caller can't recover the secret byte-by-byte
+// from response timing. Length is compared first (Buffer.compare on unequal
+// lengths throws), which leaks only the length of the guess, not its content.
+function secretMatches(candidate) {
+  if (typeof candidate !== 'string' || candidate.length === 0) return false;
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(RELAY_SECRET, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+// Pull the relay secret out of a request. `Authorization: Bearer <secret>` is
+// the documented form; `x-relay-secret` is kept because the dashboard and the
+// existing ops runbooks use it.
+function extractRequestSecret(req) {
+  const authz = req.headers['authorization'];
+  if (typeof authz === 'string') {
+    const m = /^Bearer\s+(.+)$/i.exec(authz.trim());
+    if (m) return m[1].trim();
+  }
+  const legacy = req.headers['x-relay-secret'];
+  return typeof legacy === 'string' ? legacy : '';
+}
+
+// Express middleware: 401 unless the caller presented RELAY_SECRET.
+function requireRelaySecret(req, res, next) {
+  if (!secretMatches(extractRequestSecret(req))) {
+    console.warn(`[auth] 401 ${req.method} ${req.originalUrl} from ` +
+      `${req.headers['x-forwarded-for'] || req.socket.remoteAddress}`);
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  next();
+}
 
 // ─── Join Code Helpers ──────────────────────────────────────────────
 // Generates fully random codes like "XKPT-M7WN" — easy to read aloud
@@ -86,7 +141,10 @@ const operators = new Map();
 
 // ─── Persistent Bridge Registry ─────────────────────────────────────
 // Stores known bridges so operators can reconnect after code expires
-const REGISTRY_PATH = path.join(__dirname, 'bridge-registry.json');
+// Overridable so the test harness can point a throwaway relay at a temp file
+// instead of stomping the live registry sitting next to server.js.
+const REGISTRY_PATH = process.env.RELAY_REGISTRY_PATH
+  || path.join(__dirname, 'bridge-registry.json');
 
 let bridgeRegistry = {};  // { persistentId: { name, lastSeen, lastJoinCode } }
 const persistentToBridgeId = new Map();  // persistentId → current bridgeId (online lookup)
@@ -441,8 +499,7 @@ app.get('/', (req, res) => {
 
 // ─── Dashboard — requires RELAY_SECRET to access ─────────────────
 app.get('/dashboard', (req, res) => {
-  const auth = req.headers['x-relay-secret'];
-  if (auth !== RELAY_SECRET) {
+  if (!secretMatches(extractRequestSecret(req))) {
     return res.status(401).send(`<!DOCTYPE html>
 <html><head><title>Unauthorized</title>
 <style>body{font-family:sans-serif;background:#050508;color:#e0e0e0;display:flex;align-items:center;justify-content:center;height:100vh;}
@@ -610,11 +667,7 @@ app.get('/api/join/:code', (req, res) => {
 });
 
 // API: list bridges (requires relay secret)
-app.get('/api/bridges', (req, res) => {
-  const auth = req.headers['x-relay-secret'];
-  if (auth !== RELAY_SECRET) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
+app.get('/api/bridges', requireRelaySecret, (req, res) => {
   const list = [];
   for (const [id, b] of bridges) {
     list.push({
@@ -646,8 +699,13 @@ app.get('/api/bridge/:persistentId/status', (req, res) => {
   });
 });
 
-// API: list all known bridges from registry (no auth needed, public info only)
-app.get('/api/known-bridges', (req, res) => {
+// API: list all known bridges from registry.
+//
+// This used to be unauthenticated ("public info only"). It is not public info:
+// it enumerates every church's persistentId, which combined with the old
+// unauthenticated operator-join path was a direct route from an anonymous HTTP
+// GET to full command control of a live rig. Requires the relay secret now.
+app.get('/api/known-bridges', requireRelaySecret, (req, res) => {
   const result = [];
   for (const [pid, entry] of Object.entries(bridgeRegistry)) {
     const currentBridgeId = persistentToBridgeId.get(pid);
@@ -660,6 +718,50 @@ app.get('/api/known-bridges', (req, res) => {
     });
   }
   res.json({ bridges: result });
+});
+
+// API: mint ephemeral TURN credentials (requires relay secret)
+//
+// Replaces the hardcoded `paio` / `productionaio-turn` pair that used to be
+// embedded in client-side JavaScript — i.e. public, i.e. free relay bandwidth
+// for anyone who read the page source. Clients now fetch a short-lived
+// credential on demand and hand it straight to RTCPeerConnection.
+//
+//   curl -X POST https://bridge.productionaio.com/api/turn-credentials \
+//        -H "Authorization: Bearer $RELAY_SECRET" \
+//        -H 'Content-Type: application/json' -d '{"label":"operator"}'
+app.post('/api/turn-credentials', requireRelaySecret, (req, res) => {
+  if (!TURN_STATIC_AUTH_SECRET.trim()) {
+    console.warn('[turn] /api/turn-credentials called but TURN_STATIC_AUTH_SECRET is unset');
+    return res.status(503).json({
+      error: 'TURN is not configured on this relay',
+      detail: 'Set TURN_STATIC_AUTH_SECRET in the relay .env and put coturn in use-auth-secret mode.',
+    });
+  }
+
+  const body = req.body || {};
+  let creds;
+  try {
+    creds = mintTurnCredential({
+      secret: TURN_STATIC_AUTH_SECRET,
+      ttlSeconds: body.ttl != null ? body.ttl : TURN_TTL_SECONDS,
+      label: body.label,
+    });
+  } catch (e) {
+    console.error('[turn] mint failed:', e.message);
+    return res.status(500).json({ error: 'Failed to mint TURN credential' });
+  }
+
+  res.json({
+    username: creds.username,
+    credential: creds.credential,
+    ttl: creds.ttl,
+    expiresAt: creds.expiresAt,
+    realm: TURN_REALM,
+    urls: TURN_URLS,
+    // Ready to drop straight into `new RTCPeerConnection({ iceServers })`
+    iceServers: [{ urls: TURN_URLS, username: creds.username, credential: creds.credential }],
+  });
 });
 
 // ─── HTTP Server + WebSocket Servers ────────────────────────────────
@@ -705,7 +807,9 @@ bridgeWss.on('connection', (ws, req) => {
       // Validate against: https://sound-turkey-21.clerk.accounts.dev/.well-known/jwks.json
       // Until then, the relay secret + join code is the auth gate.
 
-      if (msg.token !== RELAY_SECRET) {
+      // Bridge registration already required the secret — keep it, but compare
+      // in constant time like every other secret check in this file.
+      if (!secretMatches(msg.token)) {
         ws.send(JSON.stringify({ type: 'error', message: 'Invalid token' }));
         ws.close(); return;
       }
@@ -895,18 +999,40 @@ operatorWss.on('connection', (ws, req) => {
     if (!authenticated && msg.type === 'join') {
       clearTimeout(authTimeout);
 
-      // Support join by code OR by token+bridgeId
+      // ─────────────────────────────────────────────────────────────
+      // AUTH GATE — runs before any join path is considered.
+      //
+      // This check used to live inside the `msg.token` branch only, which
+      // meant `{type:'join', persistentId:'…'}` or `{type:'join',
+      // joinCode:'…'}` reached full command control with no secret at all.
+      // Combined with the (previously public) /api/known-bridges listing,
+      // that was an anonymous internet path to a church's console, cameras
+      // and switcher. The secret is now mandatory on EVERY join shape.
+      //
+      // The error is deliberately generic — "Invalid credentials" for both a
+      // missing and a wrong token — so it doesn't tell a prober which half
+      // they got wrong. Do not split this back into per-case messages.
+      // ─────────────────────────────────────────────────────────────
+      if (!secretMatches(msg.token)) {
+        console.warn(`[operator] join REJECTED from ${ip} — ` +
+          `${msg.token ? 'bad' : 'missing'} token ` +
+          `(joinCode:${msg.joinCode ? 'y' : 'n'} persistentId:${msg.persistentId ? 'y' : 'n'})`);
+        ws.send(JSON.stringify({ type: 'error', message: 'Invalid credentials' }));
+        ws.close(); return;
+      }
+
+      // Token verified. Now resolve WHICH bridge: by code, persistent ID,
+      // or explicit bridgeId (legacy).
       let resolvedBridgeId = null;
 
       if (msg.joinCode) {
-        // Join by code — no token needed, code is the auth
         resolvedBridgeId = findBridgeByCode(msg.joinCode);
         if (!resolvedBridgeId) {
           ws.send(JSON.stringify({ type: 'error', message: 'Invalid or expired join code' }));
           ws.close(); return;
         }
       } else if (msg.persistentId) {
-        // Join by persistent bridge ID — no token needed
+        // Join by persistent bridge ID
         resolvedBridgeId = persistentToBridgeId.get(msg.persistentId);
         if (!resolvedBridgeId) {
           const known = bridgeRegistry[msg.persistentId];
@@ -921,25 +1047,19 @@ operatorWss.on('connection', (ws, req) => {
           }
           ws.close(); return;
         }
-      } else if (msg.token) {
-        // Legacy: join by token + optional bridgeId
-        if (msg.token !== RELAY_SECRET) {
-          ws.send(JSON.stringify({ type: 'error', message: 'Invalid token' }));
-          ws.close(); return;
-        }
-        if (msg.bridgeId) {
-          resolvedBridgeId = msg.bridgeId;
-        } else if (bridges.size === 1) {
-          resolvedBridgeId = bridges.keys().next().value;
-        } else {
-          const available = [];
-          for (const [id, b] of bridges) available.push({ id, name: b.name, joinCode: b.joinCode, operators: b.operators.size });
-          ws.send(JSON.stringify({ type: 'bridge_list', bridges: available, message: 'Choose a bridge to connect to' }));
-          return;
-        }
+      } else if (msg.bridgeId) {
+        // Explicit bridge ID (token already verified above)
+        resolvedBridgeId = msg.bridgeId;
+      } else if (bridges.size === 1) {
+        // Single bridge connected — unambiguous, pick it
+        resolvedBridgeId = bridges.keys().next().value;
       } else {
-        ws.send(JSON.stringify({ type: 'error', message: 'Provide a join code, persistent ID, or token' }));
-        ws.close(); return;
+        // Authenticated but no target given and more than one to choose from.
+        // Note this path stays open (no ws.close()) so the client can pick.
+        const available = [];
+        for (const [id, b] of bridges) available.push({ id, name: b.name, joinCode: b.joinCode, operators: b.operators.size });
+        ws.send(JSON.stringify({ type: 'bridge_list', bridges: available, message: 'Choose a bridge to connect to' }));
+        return;
       }
 
       const targetBridge = bridges.get(resolvedBridgeId);
@@ -1081,7 +1201,11 @@ server.listen(PORT, () => {
   console.log(`  Join by code:  http://localhost:${PORT}/join/CODE`);
   console.log(`  Web Operator:  http://localhost:${PORT}/operator/`);
   console.log(`  API:           http://localhost:${PORT}/api/bridges`);
-  console.log(`  Known bridges: http://localhost:${PORT}/api/known-bridges`);
+  console.log(`  Known bridges: http://localhost:${PORT}/api/known-bridges  (auth)`);
+  console.log(`  TURN creds:    POST http://localhost:${PORT}/api/turn-credentials  (auth)`);
   console.log(`\n  RELAY_SECRET: ✅ set`);
+  console.log(`  TURN secret:  ${TURN_STATIC_AUTH_SECRET.trim()
+    ? `✅ set (ttl ${TURN_TTL_SECONDS}s, realm ${TURN_REALM})`
+    : '⚠️  unset — /api/turn-credentials will return 503'}`);
   console.log(`  Registry:    ${Object.keys(bridgeRegistry).length} known bridges\n`);
 });

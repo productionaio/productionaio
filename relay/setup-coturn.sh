@@ -16,8 +16,25 @@ if [[ -z "$VPS_IP" ]]; then
     echo "      VPS_IP=\$(curl -s https://api.ipify.org) bash setup-coturn.sh"
     exit 1
 fi
-TURN_USER="paio"
-TURN_PASS="productionaio-turn"
+# Shared secret for coturn's REST API ("use-auth-secret") mode. This replaces
+# the old long-lived static user/password pair (paio / productionaio-turn),
+# which shipped inside client-side JavaScript and was therefore public — free
+# relay bandwidth for anyone who read the page source.
+#
+# It must match TURN_STATIC_AUTH_SECRET in the relay's .env: the relay mints
+# `username = <unix-expiry>[:label]` / `credential = base64(HMAC-SHA1(secret,
+# username))` at POST /api/turn-credentials, and coturn recomputes the same
+# HMAC to verify. No user database, no long-lived credential.
+#
+# Generate with: openssl rand -hex 32
+TURN_STATIC_AUTH_SECRET="${TURN_STATIC_AUTH_SECRET:-}"
+if [[ -z "$TURN_STATIC_AUTH_SECRET" ]]; then
+    echo "  ✗ TURN_STATIC_AUTH_SECRET not set. Generate one and export it, e.g.:"
+    echo "      TURN_STATIC_AUTH_SECRET=\$(openssl rand -hex 32) bash setup-coturn.sh"
+    echo "    Then put the SAME value in /opt/productionaio-relay/.env as"
+    echo "    TURN_STATIC_AUTH_SECRET= and restart productionaio-relay."
+    exit 1
+fi
 REALM="bridge.productionaio.com"
 
 echo ""
@@ -54,9 +71,12 @@ external-ip=$VPS_IP
 # Realm
 realm=$REALM
 
-# Static credentials (matching go2rtc config)
-user=$TURN_USER:$TURN_PASS
-lt-cred-mech
+# Ephemeral credentials (coturn REST API). The relay mints time-limited
+# username/credential pairs from this same secret; coturn verifies the HMAC and
+# the expiry itself, so there is no user list here and nothing long-lived.
+# Must match TURN_STATIC_AUTH_SECRET in the relay .env.
+use-auth-secret
+static-auth-secret=$TURN_STATIC_AUTH_SECRET
 
 # Security
 no-multicast-peers
@@ -106,7 +126,10 @@ if [[ "$STATUS" == "active" ]]; then
     echo "    turn:$VPS_IP:443   (TCP, firewall-friendly)"
     echo "    turns:$VPS_IP:5349 (TLS)"
     echo ""
-    echo "  Credentials: $TURN_USER / $TURN_PASS"
+    echo "  Auth: use-auth-secret (ephemeral REST credentials)"
+    echo "  Mint one with:"
+    echo "    curl -X POST https://bridge.productionaio.com/api/turn-credentials \\"
+    echo "      -H \"Authorization: Bearer \$RELAY_SECRET\""
     echo ""
 else
     echo ""
