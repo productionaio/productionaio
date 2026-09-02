@@ -53,7 +53,7 @@ function FirstLaunchSetup({ onComplete, onSkip }) {
 
     // Step 3 — Cameras
     const [cameras, setCameras] = React.useState([
-        { id: 'camera_1', label: 'Wide', ip: '' },
+        { id: 'camera_1', label: 'Wide', ip: '', brand: PAIO.CAMERA_BRAND_DEFAULT },
     ]);
     const [cameraResults, setCameraResults] = React.useState({});
     const [cameraTesting, setCameraTesting] = React.useState({});
@@ -95,11 +95,24 @@ function FirstLaunchSetup({ onComplete, onSkip }) {
         setAtemTesting(false);
     };
 
+    // Brand-aware VISCA-over-IP pre-flight. Goes through PTZ_PROBE rather than
+    // the generic TEST_DEVICE so a Datavideo miss comes back with the DVIP
+    // explanation attached instead of a bare "unreachable".
     const testCamera = async (cam) => {
         if (!cam.ip.trim()) return;
         setCameraTesting(prev => ({ ...prev, [cam.id]: true }));
         setCameraResults(prev => ({ ...prev, [cam.id]: null }));
-        const result = await testDevice(cam.ip.trim(), 52381, 'visca');
+        let result;
+        try {
+            const response = await ipcRenderer.invoke('send-command', {
+                type: 'PTZ_PROBE',
+                data: { ip: cam.ip.trim(), port: 52381, brand: cam.brand || PAIO.CAMERA_BRAND_DEFAULT, timeout: 0.5 }
+            });
+            result = (response && response.probe)
+                || { reachable: false, response_time_ms: -1, error: response && response.message };
+        } catch (e) {
+            result = { reachable: false, response_time_ms: -1, error: e.message };
+        }
         setCameraResults(prev => ({ ...prev, [cam.id]: result }));
         setCameraTesting(prev => ({ ...prev, [cam.id]: false }));
     };
@@ -108,7 +121,7 @@ function FirstLaunchSetup({ onComplete, onSkip }) {
 
     const addCamera = () => {
         const idx = cameras.length + 1;
-        setCameras(prev => [...prev, { id: `camera_${idx}`, label: '', ip: '' }]);
+        setCameras(prev => [...prev, { id: `camera_${idx}`, label: '', ip: '', brand: PAIO.CAMERA_BRAND_DEFAULT }]);
     };
 
     const updateCamera = (i, field, value) => {
@@ -187,6 +200,7 @@ function FirstLaunchSetup({ onComplete, onSkip }) {
                 id: c.id,
                 ip: c.ip.trim(),
                 port: 52381,
+                brand: c.brand || PAIO.CAMERA_BRAND_DEFAULT,
                 label: c.label || c.id,
                 rtsp_url: '',
             })),
@@ -337,6 +351,18 @@ function FirstLaunchSetup({ onComplete, onSkip }) {
                                         onChange={e => { updateCamera(i, 'ip', e.target.value); setCameraResults(prev => ({ ...prev, [cam.id]: null })); }}
                                     />
                                 </div>
+                                <div className="fls-form-group fls-flex-1">
+                                    <label className="fls-label">Brand</label>
+                                    <select
+                                        className="fls-input"
+                                        value={cam.brand || PAIO.CAMERA_BRAND_DEFAULT}
+                                        onChange={e => { updateCamera(i, 'brand', e.target.value); setCameraResults(prev => ({ ...prev, [cam.id]: null })); }}
+                                    >
+                                        {PAIO.CAMERA_BRANDS.map(b => (
+                                            <option key={b.value} value={b.value}>{b.label}</option>
+                                        ))}
+                                    </select>
+                                </div>
                             </div>
                             <div className="fls-camera-test-row">
                                 <button
@@ -348,6 +374,9 @@ function FirstLaunchSetup({ onComplete, onSkip }) {
                                 </button>
                                 <StatusBadge result={cameraResults[cam.id]} testing={cameraTesting[cam.id]} />
                             </div>
+                            {cameraResults[cam.id] && !cameraResults[cam.id].reachable && cameraResults[cam.id].hint && (
+                                <div className="fls-camera-hint">{cameraResults[cam.id].hint}</div>
+                            )}
                         </div>
                     ))}
                     {cameras.length < 4 && (

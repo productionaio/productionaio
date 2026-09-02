@@ -9,7 +9,7 @@ const DEVICE_TYPES = [
 // ── Main Drawer ────────────────────────────────────────────────────────────
 
 function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnected, editProfile, onSaved }) {
-    const { MODE } = PAIO;
+    const { MODE, CAMERA_BRANDS, CAMERA_BRAND_DEFAULT } = PAIO;
     const [formData, setFormData] = React.useState({
         name: '',
         cameras: [],
@@ -31,6 +31,9 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const [loading, setLoading]                     = React.useState(false);
     const [showNetworkSelector, setShowNetworkSelector] = React.useState(false);
     const [selectedNetworkInterface, setSelectedNetworkInterface] = React.useState(null);
+    // Per-camera VISCA reachability pre-flight, keyed by row index.
+    // { status: 'probing' | 'ok' | 'fail', hint?, ms? }
+    const [cameraProbes, setCameraProbes] = React.useState({});
 
     // Load profile data when drawer opens
     React.useEffect(() => {
@@ -40,7 +43,12 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                 setFormData({
                     name: editProfile.name || '',
                     persistent_id: editProfile.persistent_id || undefined,
-                    cameras: (editProfile.cameras || []).map(c => ({ ...c, atem_input: c.atem_input || '' })),
+                    cameras: (editProfile.cameras || []).map(c => ({
+                        ...c,
+                        atem_input: c.atem_input || '',
+                        // Absent on profiles saved before brand tags existed.
+                        brand: c.brand || CAMERA_BRAND_DEFAULT,
+                    })),
                     atem_ip: editProfile.atem_ip || '',
                     atem_id: editProfile.atem_id || 'atem1',
                     switcher_type: editProfile.switcher_type || 'atem',
@@ -71,6 +79,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
             }
             setExpandedSection(null);
             setShowAddDevice(false);
+            setCameraProbes({});
         }
     }, [isOpen, editProfile]);
 
@@ -132,11 +141,61 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     const addCamera = () =>
         setFormData(prev => ({
             ...prev,
-            cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381, atem_input: '', stream_url: '', rtsp_user: '', rtsp_password: '' }]
+            cameras: [...prev.cameras, { id: `cam${prev.cameras.length + 1}`, ip: '', port: 52381, brand: CAMERA_BRAND_DEFAULT, atem_input: '', stream_url: '', rtsp_user: '', rtsp_password: '' }]
         }));
 
-    const removeCamera = (index) =>
+    const removeCamera = (index) => {
         setFormData(prev => ({ ...prev, cameras: prev.cameras.filter((_, i) => i !== index) }));
+        setCameraProbes({});
+    };
+
+    // Pre-flight a camera address over VISCA-over-IP (UDP 52381). Worth doing
+    // for every brand — the old TCP probe could never succeed — but it earns
+    // its place on Datavideo, where "no answer" usually means the operator
+    // owns a PTC-150 and no amount of retyping the IP will help.
+    const probeCamera = async (index, override = {}) => {
+        const camera = { ...(formData.cameras[index] || {}), ...override };
+        const ip = (camera.ip || '').trim();
+        if (!ip) {
+            setCameraProbes(prev => ({ ...prev, [index]: null }));
+            return;
+        }
+        setCameraProbes(prev => ({ ...prev, [index]: { status: 'probing' } }));
+        try {
+            const response = await ipcRenderer.invoke('send-command', {
+                type: 'PTZ_PROBE',
+                data: {
+                    ip,
+                    port: camera.port || 52381,
+                    brand: camera.brand || CAMERA_BRAND_DEFAULT,
+                    timeout: 0.5,
+                }
+            });
+            const probe = (response && response.probe) || null;
+            if (!probe) {
+                setCameraProbes(prev => ({ ...prev, [index]: null }));
+                return;
+            }
+            setCameraProbes(prev => ({
+                ...prev,
+                [index]: probe.reachable
+                    ? { status: 'ok', ms: probe.response_time_ms }
+                    : { status: 'fail', hint: probe.hint || '' },
+            }));
+        } catch (e) {
+            setCameraProbes(prev => ({ ...prev, [index]: null }));
+        }
+    };
+
+    const handleBrandChange = (index, value) => {
+        handleCameraChange(index, 'brand', value);
+        setCameraProbes(prev => ({ ...prev, [index]: null }));
+        // Datavideo is the brand where a silent timeout is actively
+        // misleading, so choosing it triggers the check straight away.
+        if (value === 'datavideo' && (formData.cameras[index] || {}).ip) {
+            probeCamera(index, { brand: value });
+        }
+    };
 
     const handleAddDevice = (deviceType) => {
         setVisibleSections(prev => ({ ...prev, [deviceType]: true }));
@@ -145,7 +204,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         if (deviceType === 'cameras' && formData.cameras.length === 0) {
             setFormData(prev => ({
                 ...prev,
-                cameras: [{ id: 'cam1', ip: '', port: 52381, atem_input: '', stream_url: '', rtsp_user: '', rtsp_password: '' }]
+                cameras: [{ id: 'cam1', ip: '', port: 52381, brand: CAMERA_BRAND_DEFAULT, atem_input: '', stream_url: '', rtsp_user: '', rtsp_password: '' }]
             }));
         }
     };
@@ -397,13 +456,51 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                                             <React.Fragment key={idx}>
                                                 <div className="camera-input-group">
                                                     <input type="text" placeholder="cam1" value={camera.id} onChange={(e) => handleCameraChange(idx, 'id', e.target.value)} />
-                                                    <input type="text" placeholder="192.168.1.50" value={camera.ip} onChange={(e) => handleCameraChange(idx, 'ip', e.target.value)} />
+                                                    <input
+                                                        type="text"
+                                                        placeholder="192.168.1.50"
+                                                        value={camera.ip}
+                                                        onChange={(e) => { handleCameraChange(idx, 'ip', e.target.value); setCameraProbes(prev => ({ ...prev, [idx]: null })); }}
+                                                        onBlur={() => { if ((camera.brand || CAMERA_BRAND_DEFAULT) === 'datavideo' && (camera.ip || '').trim()) probeCamera(idx); }}
+                                                    />
                                                     <input type="number" placeholder="52381" value={camera.port} onChange={(e) => handleCameraChange(idx, 'port', parseInt(e.target.value))} className="camera-port-input" />
                                                     <input type="number" placeholder="#" value={camera.atem_input} onChange={(e) => handleCameraChange(idx, 'atem_input', e.target.value ? parseInt(e.target.value) : '')} min="1" max="8" className="camera-atem-input" title="ATEM input number (1-8)" />
                                                     {formData.cameras.length > 1 && (
                                                         <button className="btn-remove" onClick={() => removeCamera(idx)} type="button">&times;</button>
                                                     )}
                                                 </div>
+                                                <div className="camera-brand-row">
+                                                    <select
+                                                        className="camera-brand-select"
+                                                        value={camera.brand || CAMERA_BRAND_DEFAULT}
+                                                        onChange={(e) => handleBrandChange(idx, e.target.value)}
+                                                        title="Camera brand — picks the right VISCA dialect for speed limits, preset speed, and tracking"
+                                                    >
+                                                        {CAMERA_BRANDS.map(b => (
+                                                            <option key={b.value} value={b.value}>{b.label}</option>
+                                                        ))}
+                                                    </select>
+                                                    <button
+                                                        className="btn-secondary btn-small"
+                                                        type="button"
+                                                        onClick={() => probeCamera(idx)}
+                                                        disabled={!(camera.ip || '').trim() || cameraProbes[idx]?.status === 'probing'}
+                                                        title="Check for a VISCA-over-IP response at this address"
+                                                    >
+                                                        {cameraProbes[idx]?.status === 'probing' ? 'Testing…' : 'Test'}
+                                                    </button>
+                                                    {cameraProbes[idx]?.status === 'ok' && (
+                                                        <span className="camera-probe-status camera-probe-ok">
+                                                            VISCA OK{cameraProbes[idx].ms >= 0 ? ` · ${cameraProbes[idx].ms}ms` : ''}
+                                                        </span>
+                                                    )}
+                                                    {cameraProbes[idx]?.status === 'fail' && (
+                                                        <span className="camera-probe-status camera-probe-fail">No VISCA response</span>
+                                                    )}
+                                                </div>
+                                                {cameraProbes[idx]?.status === 'fail' && cameraProbes[idx].hint && (
+                                                    <div className="camera-probe-hint">{cameraProbes[idx].hint}</div>
+                                                )}
                                                 <div className="camera-stream-row">
                                                     <input
                                                         type="text"

@@ -572,6 +572,11 @@ function V1PTZCard({
                         )}
                     </div>
                     {/* Removed in v1.4.15 — hardware Auto Track never worked reliably; AI Track replaces it in a future release. See https://github.com/productionaio/productionaio/pull/39
+                        Root cause since found: send_raw_visca looked for a `.conn` attribute the
+                        VISCA library has never had, so every frame this button sent was dropped
+                        before it hit the wire. That is fixed, and the tracking opcode is now
+                        brand-routed (Datavideo uses 81 0A 11 54, not the PTZOptics 81 01 04 3F).
+                        Re-enabling this needs a hardware pass on a camera that actually tracks.
                     <div className="tracking-row" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
                         <button
                             className={`focus-btn${trackingEnabled ? ' active' : ''}`}

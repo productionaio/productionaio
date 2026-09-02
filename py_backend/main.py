@@ -137,11 +137,12 @@ except ImportError as e:
     sys.exit(1)
 
 try:
-    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status, send_visca_focus_command, send_visca_tracking_command, set_visca_notify_fn, get_saved_presets, clear_saved_preset, set_preset_speed
+    from modules.visca_client import send_visca_command, initialize_visca_connection, disconnect_visca, store_preset, recall_preset, get_status as visca_get_status, send_visca_focus_command, send_visca_tracking_command, send_visca_tracking_option, get_tracking_options, set_visca_notify_fn, get_saved_presets, clear_saved_preset, set_preset_speed
+    from modules import visca_brands
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status, get_atem_labels, set_atem_notify_fn
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
     from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
-    from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces
+    from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces, probe_ptz_camera
     from modules.go2rtc_manager import ensure_hls_url, stop_go2rtc
     from modules.gostream_client import (
         initialize_gostream_connection, send_gostream_command,
@@ -346,6 +347,21 @@ def dispatch_command(cmd_type, data):
         success = send_visca_tracking_command(camera_id, enabled)
         response["message"] = f"PTZ tracking {'on' if enabled else 'off'}"
         response["success"] = success
+        # Which vendor tracking extras this camera's brand exposes, so the UI
+        # can reveal them only where they actually do something.
+        response["tracking_options"] = get_tracking_options(camera_id)
+
+    elif cmd_type == 'PTZ_TRACKING_OPTION':
+        # Vendor tracking parameters — Datavideo only today (speed / framing /
+        # subject placement / subject select). Brands without a verified
+        # extension set return success=False and send nothing.
+        camera_id = data.get('camera_id', 'default')
+        option = data.get('option', '')
+        value = data.get('value', '')
+        print(f"🎯 PTZ Tracking Option: Camera {camera_id} {option} -> {value}")
+        success = send_visca_tracking_option(camera_id, option, value)
+        response["message"] = f"PTZ tracking {option} {value}"
+        response["success"] = success
 
     elif cmd_type == 'AUTOTRACK_START':
         # Supervision-powered AI person tracking (software CV) — distinct from
@@ -445,8 +461,12 @@ def dispatch_command(cmd_type, data):
             cam_id = camera.get('id', f"camera_{len(visca_successes)}")
             cam_ip = camera.get('ip', '').strip()
             cam_port = camera.get('port', 52381)
+            # Absent on every profile saved before brand tags existed —
+            # normalize() turns that into 'generic', i.e. today's behaviour.
+            cam_brand = camera.get('brand')
             if _is_valid_ip(cam_ip):
-                visca_successes[cam_id] = initialize_visca_connection(cam_id, cam_ip, cam_port)
+                visca_successes[cam_id] = initialize_visca_connection(cam_id, cam_ip, cam_port,
+                                                                     brand=cam_brand)
             else:
                 visca_successes[cam_id] = None  # null = not configured (vs False = failed)
                 print(f"  ⏭️  Camera {cam_id}: IP blank — skipping")
@@ -1110,13 +1130,42 @@ def dispatch_command(cmd_type, data):
         dev_ip = data.get('ip', '').strip()
         dev_port = data.get('port')
         dev_type = data.get('device_type')
+        dev_timeout = float(data.get('timeout') or 1.0)
         try:
             test_result = scanner_test_device(ip=dev_ip, port=dev_port, device_type=dev_type,
-                                              source_ip=_device_bind_ip)
+                                              timeout=dev_timeout, source_ip=_device_bind_ip)
             response["test"] = test_result
             response["message"] = f"Device {'reachable' if test_result.get('reachable') else 'unreachable'}"
         except Exception as e:
             response = {"status": "error", "message": f"Device test failed: {str(e)}"}
+
+    elif cmd_type == 'PTZ_PROBE':
+        # Pre-flight for the camera dialog: does anything speak VISCA-over-IP
+        # at this address? Brand-aware, because "no answer" means something
+        # very specific on Datavideo — the PTC-150 generation has no VISCA
+        # listener at all and never will, so the honest message is "wrong
+        # model", not "check your cabling".
+        dev_ip = data.get('ip', '').strip()
+        dev_port = int(data.get('port') or 52381)
+        brand = visca_brands.normalize(data.get('brand'))
+        probe_timeout = float(data.get('timeout') or 0.5)
+        is_datavideo = brand == visca_brands.BRAND_DATAVIDEO
+        try:
+            probe = probe_ptz_camera(ip=dev_ip, port=dev_port, timeout=probe_timeout,
+                                     source_ip=_device_bind_ip, check_dvip=is_datavideo)
+            probe['brand'] = brand
+            if not probe['reachable'] and is_datavideo:
+                probe['hint'] = visca_brands.DATAVIDEO_DVIP_HINT
+                probe['hint_code'] = ('datavideo_dvip_detected' if probe.get('dvip_reachable')
+                                      else 'datavideo_no_visca')
+                probe['visca_models'] = list(visca_brands.DATAVIDEO_VISCA_MODELS)
+                probe['dvip_models'] = list(visca_brands.DATAVIDEO_DVIP_ONLY_MODELS)
+            response["probe"] = probe
+            response["message"] = (f"VISCA camera responded at {dev_ip}:{dev_port}"
+                                   if probe['reachable']
+                                   else f"No VISCA response at {dev_ip}:{dev_port}")
+        except Exception as e:
+            response = {"status": "error", "message": f"PTZ probe failed: {str(e)}"}
 
     elif cmd_type == 'GET_JOIN_CODE':
         bridge_status = bridge_get_status()
