@@ -48,5 +48,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // ── Build-time secrets ──────────────────────────────────────────────────
     // PAIO_RELAY_TOKEN is written into the environment by CI before packaging.
     // Exposing it here avoids the renderer needing process.env access.
+    //
+    // LEGACY. This is the single shared secret every install ships, and Phase 1
+    // of the relay redesign is retiring it. Prefer getRelayToken() below for
+    // anything new; this stays only so the app keeps working against a relay
+    // that has not been upgraded yet.
     relayToken: _relayToken,
+
+    // ── Relay session token (relay redesign, Phase 1) ───────────────────────
+    // A round trip rather than a value captured at preload time, because a
+    // session token expires: anything injected once at window creation would be
+    // stale within fifteen minutes. The main process owns the cache and the
+    // refresh timer; the renderer just asks for whatever is current.
+    //
+    // Always resolves with a usable token — in `auto` mode a failed mint
+    // returns the legacy shared secret rather than nothing, so a church can
+    // still connect while the backend catches up.
+    getRelayToken: () => ipcRenderer.invoke('relay:get-token'),
+    getRelayAuthStatus: () => ipcRenderer.invoke('relay:auth-status'),
 });

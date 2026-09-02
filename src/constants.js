@@ -82,6 +82,9 @@ const PAIO = {
         'GET_JOIN_CODE',
         'START_RELAY_BRIDGE',
         'UPDATE_RELAY_METADATA',
+        // Fires every ~13 minutes on its own; an operator mid-service should
+        // never see a toast because one credential rollover was slow.
+        'REFRESH_RELAY_TOKEN',
         'GET_NETWORK_INTERFACES',
         'SAVE_OPERATOR_BRIDGE',
         'LOAD_OPERATOR_BRIDGES',

@@ -7,6 +7,7 @@ const http = require('http');
 const zmq = require('zeromq');
 
 const WebSocket = require('ws');
+const { makeRelayCredential } = require('./src/relay-credential');
 
 // Inject relay token from bundled secrets.js into process.env so preload.js
 // can expose it via contextBridge without needing nodeIntegration.
@@ -256,6 +257,51 @@ function clearAuthCache() {
         return false;
     }
 }
+
+// ── Relay credentials (relay redesign, Phase 1) ──────────────────────────────
+// The relay is moving off the single shared secret baked into every binary and
+// onto short-lived, tenant-scoped JWTs minted by productionaio.com. This holds
+// one in memory (never on disk — it lives 15 minutes and dies with the process)
+// and rolls it over at T−2min.
+//
+// Authenticated by the device token, not by a Clerk session: this process has
+// no Clerk-JS (only the auth-gate renderer loads it), and the device token is
+// the same credential the 6-hour entitlement recheck already presents.
+//
+// RELAY_AUTH_MODE=auto (default) tries the JWT and falls back to the shared
+// secret on any failure, because the relay accepts both throughout the
+// migration and a church that cannot connect is worse than a church connecting
+// the way it always has. `secret` forces the old path; `jwt` disables the
+// fallback and is what the cut-over will make the default.
+const relayCredential = makeRelayCredential({
+    getDeviceToken: () => {
+        const cache = readAuthCache();
+        return cache && cache.token ? cache.token : null;
+    },
+    getLegacySecret: () => process.env.PAIO_RELAY_TOKEN || '',
+    log: (msg, isError) => safeLog(msg, isError),
+});
+
+// Every refreshed token is pushed down whatever sockets are live, in-band, so
+// nothing reconnects: the operator socket carries an active join and the bridge
+// socket carries the church's registration.
+relayCredential.onRefresh((token) => {
+    if (remoteBridgeSocket && remoteBridgeSocket.readyState === WebSocket.OPEN) {
+        try {
+            remoteBridgeSocket.send(JSON.stringify({ type: 'refresh', token }));
+            if (relayOperatorParams) relayOperatorParams.token = token;
+        } catch (e) {
+            safeLog(`⚠️  could not push refreshed relay token to the operator socket: ${e.message}`, true);
+        }
+    }
+    // The bridge half lives in the Python backend, which owns its own relay
+    // socket. Fire-and-forget: a failed push is not fatal, the current token is
+    // valid for another two minutes and the next refresh will try again.
+    if (pythonProcess && zmqSocket) {
+        sendToPython('REFRESH_RELAY_TOKEN', { relay_token: token })
+            .catch((e) => safeLog(`⚠️  could not push refreshed relay token to the bridge: ${e.message}`, true));
+    }
+});
 
 // Verify the HMAC produced by relay/server-payments.js signDeviceToken().
 // Returns the decoded payload on success or null on failure. Constant-time
@@ -1932,12 +1978,42 @@ ipcMain.handle('disconnect-remote-bridge', async () => {
 // Relay operator connection
 ipcMain.handle('connect-relay', async (event, { relayUrl, token, bridgeId, operatorName, joinCode, persistentId }) => {
     try {
-        const result = await connectRelayOperator(relayUrl, token, bridgeId, operatorName, joinCode, persistentId);
+        // The renderer no longer chooses the credential. It used to pass
+        // RELAY.TOKEN — the shared secret read out of the preload — which is
+        // exactly the thing Phase 1 is retiring. Ask for a session JWT here
+        // instead; `auto` mode falls back to that same shared secret if the
+        // mint fails, so a caller still passing one loses nothing.
+        const credential = await relayCredential.getToken();
+        const effective = credential.token || token || '';
+        safeLog(`🔗 relay operator auth: ${credential.mode}` +
+            (credential.reason ? ` (${credential.reason})` : ''));
+        const result = await connectRelayOperator(relayUrl, effective, bridgeId, operatorName, joinCode, persistentId);
         return result;
     } catch (error) {
         return { status: 'error', message: error.message || String(error) };
     }
 });
+
+// The credential the renderer should hand to START_RELAY_BRIDGE. Kept as an
+// explicit round trip rather than a value injected at preload time (the way
+// window.electronAPI.relayToken works for the shared secret) because a session
+// token expires — a value captured once at window creation would be stale
+// within fifteen minutes.
+ipcMain.handle('relay:get-token', async () => {
+    try {
+        const credential = await relayCredential.getToken();
+        return { status: 'ok', token: credential.token, mode: credential.mode, reason: credential.reason || null };
+    } catch (error) {
+        // Never leave the renderer with nothing: the legacy secret still
+        // authenticates against the relay for the whole parallel-run window.
+        safeLog(`⚠️  relay token fetch threw (${error.message}) — falling back to the shared secret`, true);
+        return { status: 'ok', token: process.env.PAIO_RELAY_TOKEN || '', mode: 'secret', reason: 'exception' };
+    }
+});
+
+// Diagnostics for the settings drawer and for support calls — "which auth path
+// is this install actually on?" is the first question during the migration.
+ipcMain.handle('relay:auth-status', async () => relayCredential.status());
 
 // Push config from operator to bridge via relay
 ipcMain.handle('push-config', async (event, { config }) => {
@@ -1992,6 +2068,10 @@ ipcMain.handle('auth:get-status', async () => {
 // NOT wipe offline license keys (that heavier reset is auth:sign-out-device).
 function performSignOut() {
     clearAuthCache();
+    // The relay token outlives the device token it was minted from unless it is
+    // dropped explicitly. Signing out must not leave a live, tenant-scoped
+    // credential sitting in memory for the next fifteen minutes.
+    relayCredential.clear();
     authState = null;
     // Relaunch so we land back on the gate cleanly (avoids dealing with
     // partially-torn-down workspace state).
@@ -2547,6 +2627,11 @@ app.whenReady().then(() => {
         startPythonBackend();
         createWindow();
         startAuthRecheckTimer();
+        // Warm the relay session token now that the device token is known good,
+        // so the first bridge-start or operator-join doesn't pay a round trip to
+        // productionaio.com. Fire-and-forget: every failure inside falls back to
+        // the legacy shared secret and is already logged.
+        relayCredential.prime().catch(() => {});
     } else {
         createAuthGateWindow();
     }
