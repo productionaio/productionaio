@@ -180,6 +180,28 @@ except Exception as e:
     _AUTOTRACK_AVAILABLE = False
     print(f"  ⚠️  Autotrack module unavailable: {e} (feature disabled)", flush=True)
 
+# Audio consoles (X32/M32 today; SQ, Qu and Yamaha behind the same contract).
+# Stdlib-only, but guarded the way autotrack is: it is a new package with a
+# subpackage, and a packaging miss must disable one feature rather than take
+# the whole backend down on a Sunday morning.
+try:
+    # ConsoleError is the base of the whole family — ConsoleBusy,
+    # ConsoleUnreachable, UnsupportedOperation, WriteRejected,
+    # ConfigurationRequired and NotSynced all descend from it, and each
+    # carries its own to_json() that _mixer_error folds into the reply.
+    from modules.audio import (
+        ConsoleError, ConsoleRuntime, ConsoleUnreachable, MonitorBusConfig,
+        SyncConsole, Tap, Target, create_console, describe_adapters,
+        release_console, to_json_safe,
+    )
+    _AUDIO_AVAILABLE = True
+    print("  ✅ Audio console module loaded", flush=True)
+except Exception as e:
+    _AUDIO_AVAILABLE = False
+    print(f"  ⚠️  Audio console module unavailable: {e} (mixers disabled)",
+          flush=True)
+
+
 # Setup ZeroMQ Context (Listening for Electron)
 context = zmq.Context()
 socket = context.socket(zmq.REP)
@@ -255,6 +277,309 @@ def _is_safe_project_path(path):
         if real == real_dir or real.startswith(real_dir + os.sep):
             return True
     return False
+
+
+# ── Audio console plumbing ────────────────────────────────────────────────────
+# The abstraction is async; this REP loop is not, and REP cannot be made to
+# await anything. So the audio subsystem owns one asyncio loop on a daemon
+# thread — the shape ws_bridge.py already established — and dispatch_command
+# reaches into it through SyncConsole, which blocks briefly and never for a
+# whole WAN round trip. Reads do not enter the loop at all: they are mirror
+# lookups, and hopping threads for a dict access would add latency to the one
+# path that has none.
+_console_runtime = None
+#: mixer_id -> SyncConsole
+_mixers = {}
+#: mixer_id -> {"kind", "ip", "port"} — what MIXER_CONNECT was told.
+_mixer_meta = {}
+#: mixer_id -> {bank tuple: SubscriptionHandle}
+_meter_handles = {}
+#: mixer_id -> monotonic timestamp of the last METER_UPDATE we published.
+_meter_last_publish = {}
+#: Meters arrive as fast as the desk sends them. The bridge is bandwidth
+#: sensitive over a church's uplink, so the fan-out is throttled here at
+#: ~15 fps — the tiering PR #62 worked out and the one part of it worth
+#: keeping verbatim.
+_METER_PUBLISH_INTERVAL_S = 1.0 / 15.0
+
+
+def _ensure_console_runtime():
+    """Start the audio-io loop on first use. Idempotent."""
+    global _console_runtime
+    if _console_runtime is None:
+        _console_runtime = ConsoleRuntime()
+        _console_runtime.start()
+    elif not _console_runtime.is_running():
+        _console_runtime.start()
+    return _console_runtime
+
+
+def _mixer_event_sink(mixer_id):
+    """Adapter events → the MIXER_* names the Electron side already speaks."""
+    def _sink(event, payload):
+        try:
+            if event == "console_state":
+                path = payload.get("path") or []
+                reading = payload.get("reading") or {}
+                leaf = str(path[-1]) if path else ""
+                name = {
+                    "fader": "MIXER_FADER_CHANGE",
+                    "mute": "MIXER_MUTE_CHANGE",
+                }.get(leaf, "MIXER_STATE")
+                publish_event(name, {
+                    "mixer_id": mixer_id,
+                    "path": "/".join(str(part) for part in path),
+                    "value": reading.get("value"),
+                    "confidence": reading.get("confidence"),
+                })
+                return
+            body = {"mixer_id": mixer_id, "event": event}
+            body.update(to_json_safe(payload))
+            publish_event("MIXER_STATE", body)
+        except Exception:
+            # An event sink must never be able to fail a console operation.
+            pass
+    return _sink
+
+
+def _meter_sink(mixer_id):
+    def _sink(frame):
+        now = time.monotonic()
+        if now - _meter_last_publish.get(mixer_id, 0.0) < _METER_PUBLISH_INTERVAL_S:
+            return
+        _meter_last_publish[mixer_id] = now
+        try:
+            publish_event("METER_UPDATE", {"mixer_id": mixer_id,
+                                           **frame.to_json()})
+        except Exception:
+            pass
+    return _sink
+
+
+def _mixer(mixer_id):
+    console = _mixers.get(mixer_id)
+    if console is None:
+        raise ConsoleUnreachable(
+            f"mixer {mixer_id!r} is not connected — send MIXER_CONNECT first")
+    return console
+
+
+def _target(raw, field="target"):
+    """``"ch/3"`` → ``Target("ch", 3)``, with a message a UI can show."""
+    if raw is None:
+        raise ValueError(f"{field} is required, e.g. 'ch/3', 'dca/2', 'main'")
+    if isinstance(raw, dict):
+        return Target(str(raw.get("kind")), int(raw.get("index", 0)))
+    return Target.parse(str(raw))
+
+
+def _db(raw):
+    """``None`` is −∞ on the wire out of JSON, because JSON has no −Infinity."""
+    return float("-inf") if raw is None else float(raw)
+
+
+def _mixer_error(exc):
+    """Console errors → an error response the renderer can act on.
+
+    ``UnsupportedOperation`` in particular carries the capability name and,
+    where one is provisioned, the vendor app that *can* do the job — so the UI
+    renders "open advanced controls" rather than an error toast. Flattening
+    every console failure to a bare string is how the send_raw_visca bug read
+    from the outside.
+    """
+    body = {"status": "error", "message": str(exc)}
+    detail = getattr(exc, "to_json", None)
+    if callable(detail):
+        try:
+            body.update(detail())
+        except Exception:
+            pass
+    body["error"] = body.get("error") or type(exc).__name__
+    return body
+
+
+def _disconnect_all_mixers():
+    for mixer_id in list(_mixers):
+        console = _mixers.pop(mixer_id, None)
+        _mixer_meta.pop(mixer_id, None)
+        _meter_handles.pop(mixer_id, None)
+        _meter_last_publish.pop(mixer_id, None)
+        if console is None:
+            continue
+        try:
+            console.disconnect()
+        except Exception:
+            pass
+        try:
+            release_console(console.console)
+        except Exception:
+            pass
+    global _console_runtime
+    if _console_runtime is not None:
+        try:
+            _console_runtime.stop()
+        except Exception:
+            pass
+        _console_runtime = None
+
+
+def _dispatch_mixer_command(cmd_type, data):
+    """Every ``MIXER_*`` command. Split out because dispatch_command is long
+    enough already, and because these all share one error contract."""
+    response = {"status": "ok"}
+    mixer_id = data.get('mixer_id', 'mixer1')
+
+    if cmd_type == 'MIXER_LIST_ADAPTERS':
+        response["adapters"] = list(describe_adapters())
+        response["connected"] = {
+            mid: dict(meta, connected=_mixers[mid].is_connected())
+            for mid, meta in _mixer_meta.items() if mid in _mixers
+        }
+        response["message"] = f"{len(response['adapters'])} adapter(s)"
+        return response
+
+    if cmd_type == 'MIXER_CONNECT':
+        kind = (data.get('kind') or 'x32').strip().lower()
+        ip = (data.get('ip') or '').strip()
+        port = data.get('port')
+        if not _is_valid_ip(ip):
+            return {"status": "error", "message": "Valid ip required"}
+        runtime = _ensure_console_runtime()
+        existing = _mixers.get(mixer_id)
+        if existing is not None and existing.is_connected():
+            # A re-issued connect is a no-op, not a second socket: the desk
+            # has four /xremote slots and X32-Edit already wants one.
+            response["message"] = f"Mixer {mixer_id} already connected"
+            response["device"] = existing.device_info().to_json()
+            response["capabilities"] = existing.capabilities()
+            return response
+        adapter = create_console(kind, ip, port)
+        adapter.set_event_sink(_mixer_event_sink(mixer_id))
+        console = SyncConsole(adapter, runtime)
+        info = console.connect()
+        _mixers[mixer_id] = console
+        _mixer_meta[mixer_id] = {"kind": kind, "ip": ip,
+                                 "port": int(port or 10023)}
+        print(f"🎚️  Mixer {mixer_id}: {info.vendor} {info.model} "
+              f"firmware {info.firmware} at {ip}", flush=True)
+        response["message"] = f"Mixer {mixer_id} connected to {ip}"
+        response["device"] = info.to_json()
+        response["capabilities"] = console.capabilities()
+        response["required_config"] = console.required_config()
+        response["missing_config"] = console.missing_config()
+        # What the adapter still owes a real desk. Surfaced rather than buried
+        # in a docstring, so the install engineer sees it while they are
+        # standing in front of the console.
+        questions = getattr(adapter, "hardware_questions", None)
+        if callable(questions):
+            response["hardware_questions"] = list(questions())
+        return response
+
+    if cmd_type == 'MIXER_DISCONNECT':
+        console = _mixers.pop(mixer_id, None)
+        _mixer_meta.pop(mixer_id, None)
+        _meter_handles.pop(mixer_id, None)
+        _meter_last_publish.pop(mixer_id, None)
+        if console is not None:
+            console.disconnect()
+            release_console(console.console)
+        response["message"] = f"Mixer {mixer_id} disconnected"
+        return response
+
+    if cmd_type in ('QUERY_MIXER_STATE', 'MIXER_STATE'):
+        console = _mixer(mixer_id)
+        # A mirror read. No wire traffic, no thread hop, no await.
+        response["mixer_state"] = console.state_snapshot()
+        response["device"] = console.device_info().to_json()
+        response["capabilities"] = console.capabilities()
+        response["connected"] = console.is_connected()
+        response["message"] = f"Mixer state for {mixer_id}"
+        return response
+
+    console = _mixer(mixer_id)
+
+    if cmd_type == 'MIXER_SET_FADER':
+        receipt = console.set_fader(_target(data.get('target')),
+                                    _db(data.get('db')))
+    elif cmd_type == 'MIXER_SET_MUTE':
+        receipt = console.set_mute(_target(data.get('target')),
+                                   bool(data.get('muted')))
+    elif cmd_type == 'MIXER_SET_SEND':
+        tap = data.get('tap')
+        receipt = console.set_send(
+            _target(data.get('src'), 'src'),
+            _target(data.get('dst'), 'dst'),
+            db=_db(data['db']) if 'db' in data else None,
+            on=bool(data['on']) if 'on' in data else None,
+            tap=Tap(tap) if tap else None)
+    elif cmd_type == 'MIXER_SET_GAIN':
+        receipt = console.set_gain(_target(data.get('target')),
+                                   float(data.get('db', 0.0)))
+    elif cmd_type == 'MIXER_SET_NAME':
+        receipt = console.set_channel_name(_target(data.get('target')),
+                                           str(data.get('name', '')))
+    elif cmd_type == 'MIXER_RECALL_SCENE':
+        # confirm is the caller's, deliberately: a recall resets every
+        # unsafed parameter on the desk, our monitor bus included.
+        receipt = console.recall_scene(int(data.get('scene', 1)),
+                                       confirm=bool(data.get('confirm')))
+    elif cmd_type == 'MIXER_REFRESH':
+        console.refresh(mode=str(data.get('mode', 'staggered')))
+        response["message"] = f"Mixer {mixer_id} refreshing"
+        return response
+    elif cmd_type == 'MIXER_PLAN_MONITOR':
+        plan = console.plan_monitor_source(_monitor_config(data))
+        response["plan"] = plan.to_json()
+        response["message"] = plan.describe()
+        return response
+    elif cmd_type == 'MIXER_APPLY_MONITOR':
+        plan = console.plan_monitor_source(_monitor_config(data))
+        receipt = console.apply_monitor_plan(plan)
+        response["plan"] = plan.to_json()
+    elif cmd_type == 'MIXER_SUBSCRIBE_METERS':
+        banks = tuple(data.get('banks') or ('ch',))
+        rate = float(data.get('rate_hz', 15.0))
+        handle = _console_runtime.call(
+            console.console.subscribe_meters(banks, rate, _meter_sink(mixer_id)),
+            timeout=5.0)
+        _meter_handles.setdefault(mixer_id, {})[banks] = handle
+        response["handle"] = handle.to_json()
+        response["message"] = f"Metering {', '.join(str(b) for b in banks)}"
+        return response
+    elif cmd_type == 'MIXER_UNSUBSCRIBE_METERS':
+        for handle in list(_meter_handles.get(mixer_id, {}).values()):
+            _console_runtime.call(console.console.unsubscribe(handle),
+                                  timeout=5.0)
+        _meter_handles.pop(mixer_id, None)
+        _meter_last_publish.pop(mixer_id, None)
+        response["message"] = f"Metering stopped for {mixer_id}"
+        return response
+    else:
+        return {"status": "error",
+                "message": f"Unknown mixer command: {cmd_type}"}
+
+    # Every write answers with a receipt, never a bool: on UDP a lost command
+    # is indistinguishable from a rejected one, and "accepted" and "verified"
+    # are different questions.
+    response["receipt"] = receipt.to_json()
+    response["accepted"] = receipt.accepted
+    response["verified"] = receipt.verified
+    response["message"] = receipt.reason or f"{cmd_type} accepted"
+    return response
+
+
+def _monitor_config(data):
+    """The remote-operator monitor bus, as the install UI describes it."""
+    tap = data.get('tap') or 'pre_fader'
+    dest_index = data.get('dest_index') or [1, 2]
+    return MonitorBusConfig(
+        source=str(data.get('source', 'mix_bus')),
+        index=int(data.get('index', 16)),
+        tap=Tap(tap),
+        destination=str(data.get('destination', 'analog_out')),
+        dest_index=tuple(int(i) for i in dest_index),
+        name=str(data.get('name', 'REMOTE')),
+    )
 
 
 def dispatch_command(cmd_type, data):
@@ -679,6 +1004,20 @@ def dispatch_command(cmd_type, data):
         response["tc_state"] = state
         response["message"] = f"TriCaster state for {tc_id}"
 
+    # ── Audio consoles (X32/M32 today) ────────────────────────────────────────
+    elif cmd_type.startswith('MIXER_') or cmd_type == 'QUERY_MIXER_STATE':
+        if not _AUDIO_AVAILABLE:
+            response = {"status": "error",
+                        "message": "audio console support is not available in "
+                                   "this build"}
+        else:
+            try:
+                response = _dispatch_mixer_command(cmd_type, data)
+            except ConsoleError as e:
+                response = _mixer_error(e)
+            except (ValueError, KeyError) as e:
+                response = {"status": "error", "message": str(e)}
+
     elif cmd_type == 'DISCONNECT_CHURCH':
         print("🔌 Disconnecting from church...")
         disconnect_visca()
@@ -691,6 +1030,11 @@ def dispatch_command(cmd_type, data):
             disconnect_tricaster()
         except Exception:
             pass
+        if _AUDIO_AVAILABLE:
+            try:
+                _disconnect_all_mixers()
+            except Exception:
+                pass
         _active_atem_id = None
         response["message"] = "Disconnected"
         update_state("connected", False)
@@ -1287,6 +1631,11 @@ def dispatch_command(cmd_type, data):
         if _AUTOTRACK_AVAILABLE:
             try:
                 stop_all_autotrack()
+            except Exception:
+                pass
+        if _AUDIO_AVAILABLE:
+            try:
+                _disconnect_all_mixers()
             except Exception:
                 pass
         _shutdown_event.set()

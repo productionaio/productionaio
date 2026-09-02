@@ -36,6 +36,9 @@ from modules.audio import (  # noqa: E402
     WriteRejected, json_dumps,
 )
 from modules.audio.mock import MockConsole  # noqa: E402
+from modules.audio.x32 import X32Adapter  # noqa: E402
+
+from .stubs.x32_stub import X32Stub, instant, stub_factory  # noqa: E402
 
 
 class FakeClock:
@@ -493,6 +496,42 @@ class TestTfLikeConformance(ConsoleConformanceTests,
 
     def make_console(self, **kwargs):
         return MockConsole.tf(**kwargs)
+
+
+class TestX32AdapterConformance(ConsoleConformanceTests,
+                                unittest.IsolatedAsyncioTestCase):
+    """The real X32 adapter, against a socket-level double.
+
+    Not a mock of the adapter — the adapter is the shipping one, pacer and
+    ``/xremote`` renewal and read-back included. Only the socket is replaced,
+    by :class:`~tests.audio.stubs.x32_stub.X32Stub`.
+
+    ``sleep_fn=instant`` fakes the *waiting*, never the interval: the pacer
+    still asks for 20 ms between frames, and ``test_x32_adapter.py`` asserts
+    it does. The periodic timers keep the real ``asyncio.sleep`` — at 5 and
+    8 seconds they never fire inside a test, and making them instant would
+    turn the keepalive into an unbounded loop.
+    """
+
+    def setUp(self):
+        self.stub = X32Stub()
+        self.transports = []
+
+    def make_console(self, **kwargs):
+        kwargs.setdefault("endpoint", "127.0.0.1:10023")
+        kwargs.setdefault("transport_factory",
+                          stub_factory(self.stub, self.transports))
+        kwargs.setdefault("sleep_fn", instant)
+        return X32Adapter(**kwargs)
+
+    def test_the_double_never_saw_an_undocumented_leaf(self):
+        """The stub types its cold replies from ``PARAM_TYPES``.
+
+        So an address the adapter builds that the reference does not document
+        — ``dyn/gain`` being the one that shipped in PR #62 — lands in
+        ``stub.errors`` instead of being answered with a plausible zero.
+        """
+        self.assertEqual(self.stub.errors, [])
 
 
 class TestConformanceSuiteIsNotVacuous(unittest.TestCase):

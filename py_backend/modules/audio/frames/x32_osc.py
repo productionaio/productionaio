@@ -68,6 +68,17 @@ __all__ = [
     "validate_param_value",
     "dyn_ratio_index",
     "dyn_ratio_value",
+    "OUTPUT_SECTIONS",
+    "output_address",
+    "OUTPUT_SRC_NAMES",
+    "OUTPUT_POS_NAMES",
+    "output_src_index",
+    "output_src_for_bus",
+    "output_pos_index",
+    "SEND_TAP_NAMES",
+    "send_tap_index",
+    "send_tap_address",
+    "tap_pair_for_bus",
 ]
 
 #: The console's OSC port. Fixed; the X32 does not let you move it.
@@ -340,6 +351,157 @@ def strip_address(node: str, index: Any, *leaf: str) -> str:
     return "/" + "/".join(parts)
 
 
+#: Output sections and how many outputs each carries, from the reference's
+#: "Output sets (/output) data" tables. ``/outputs`` is the one node whose
+#: index is *not* the second segment — the section name comes first — so
+#: :func:`strip_address` cannot build it and :func:`output_address` exists.
+OUTPUT_SECTIONS: Dict[str, int] = {
+    "main": 16,
+    "aux": 6,
+    "p16": 16,
+    "aes": 2,
+    "rec": 2,
+}
+
+
+def output_address(section: str, index: int, *leaf: str) -> str:
+    """``("main", 1, "src")`` → ``"/outputs/main/01/src"``.
+
+    Refuses an unknown section and an out-of-range index for the same reason
+    :func:`index_segment` does: the console answers a wrong output address
+    with silence, and a monitor feed patched to nowhere sounds exactly like a
+    monitor feed nobody turned up.
+    """
+    if section not in OUTPUT_SECTIONS:
+        raise AddressError(
+            f"unknown output section {section!r}; known: "
+            f"{', '.join(sorted(OUTPUT_SECTIONS))}"
+        )
+    if not isinstance(index, int) or isinstance(index, bool):
+        raise AddressError(f"output index must be an int, got {index!r}")
+    ceiling = OUTPUT_SECTIONS[section]
+    if not 1 <= index <= ceiling:
+        raise AddressError(
+            f"outputs/{section} index {index} out of range [1, {ceiling}]")
+    parts = ["outputs", section, f"{index:02d}"]
+    for segment in leaf:
+        if not segment or "/" in segment:
+            raise AddressError(f"bad address segment {segment!r}")
+        parts.append(segment)
+    return "/" + "/".join(parts)
+
+
+def _output_src_names() -> Tuple[str, ...]:
+    """Expand the reference's ``/outputs/*/src`` enumeration in printed order.
+
+    The reference gives the source list as prose — ``{OFF, Main L, Main R,
+    M/C, MixBus 01…16, Matrix 1…6, DirectOut Ch 01…32, DirectOut Aux 1…8,
+    DirectOut FX 1L…4R, Monitor L, Monitor R, Talkback}`` — and separately
+    states the value range is ``[0…76]``. Expanded in order this produces
+    exactly 77 entries, and that arithmetic agreeing with the stated ceiling
+    is the only corroboration the document offers. It is therefore *derived*,
+    not quoted, and every plan step that uses it is marked ``derived=True`` so
+    an install engineer checks it against the desk surface once rather than
+    discovering it wrong mid-service.
+    """
+    names = ["OFF", "Main L", "Main R", "M/C"]
+    names += [f"MixBus {i:02d}" for i in range(1, 17)]
+    names += [f"Matrix {i}" for i in range(1, 7)]
+    names += [f"DirectOut Ch {i:02d}" for i in range(1, 33)]
+    names += [f"DirectOut Aux {i}" for i in range(1, 9)]
+    names += [f"DirectOut FX {n}{s}" for n in range(1, 5) for s in ("L", "R")]
+    names += ["Monitor L", "Monitor R", "Talkback"]
+    return tuple(names)
+
+
+#: Ordered source names for ``/outputs/*/src``. Index into this *is* the wire
+#: value. 77 entries, matching the reference's stated ``[0…76]``.
+OUTPUT_SRC_NAMES: Tuple[str, ...] = _output_src_names()
+
+#: ``/outputs/*/pos`` — where in the source's chain the output is tapped.
+#: Quoted directly: ``int [0…8] representing {IN/LC, IN/LC+M, <-EQ, <-EQ+M,
+#: EQ->, EQ->+M, PRE, PRE+M, POST}``. ``PRE`` is index 6, and it is the one
+#: that makes a broadcast feed independent of the bus master fader.
+OUTPUT_POS_NAMES: Tuple[str, ...] = (
+    "IN/LC", "IN/LC+M", "<-EQ", "<-EQ+M", "EQ->", "EQ->+M", "PRE", "PRE+M",
+    "POST",
+)
+
+
+def output_src_index(name: str) -> int:
+    """``"MixBus 16"`` → ``19``. Raises for a source the console has no slot for."""
+    try:
+        return OUTPUT_SRC_NAMES.index(name)
+    except ValueError:
+        raise WireValueError(
+            f"{name!r} is not an X32 output source; see OUTPUT_SRC_NAMES"
+        ) from None
+
+
+def output_src_for_bus(bus: int) -> int:
+    """MixBus number → its ``/outputs/*/src`` value. ``16`` → ``19``."""
+    if not isinstance(bus, int) or isinstance(bus, bool) or not 1 <= bus <= 16:
+        raise WireValueError(f"MixBus {bus!r} out of range [1, 16]")
+    return output_src_index(f"MixBus {bus:02d}")
+
+
+def output_pos_index(name: str) -> int:
+    """``"PRE"`` → ``6``."""
+    try:
+        return OUTPUT_POS_NAMES.index(name)
+    except ValueError:
+        raise WireValueError(
+            f"{name!r} is not an X32 output tap position; valid: "
+            f"{', '.join(OUTPUT_POS_NAMES)}"
+        ) from None
+
+
+# =====================================================================
+#  Send tap — the leaf that only exists on odd buses
+# =====================================================================
+
+#: ``/<strip>/mix/[01,03,…15]/type`` — ``enum int [0…5]`` over these. ``PRE``
+#: is 3 and ``POST`` is 4.
+SEND_TAP_NAMES: Tuple[str, ...] = ("IN/LC", "<-EQ", "EQ->", "PRE", "POST", "GRP")
+
+
+def send_tap_index(name: str) -> int:
+    """``"PRE"`` → ``3``."""
+    try:
+        return SEND_TAP_NAMES.index(name)
+    except ValueError:
+        raise WireValueError(
+            f"{name!r} is not an X32 send tap; valid: "
+            f"{', '.join(SEND_TAP_NAMES)}"
+        ) from None
+
+
+def tap_pair_for_bus(bus: int) -> Tuple[int, int]:
+    """The bus pair whose tap moves together. ``16`` → ``(15, 16)``.
+
+    X32 buses are linked odd/even for the pre/post tap, and only the *odd*
+    member carries the ``type`` leaf. So setting Bus 16 pre-fader also sets
+    Bus 15 pre-fader, on every strip. There is no address that moves one
+    without the other, which is why the monitor plan warns about it rather
+    than pretending the choice is free.
+    """
+    if not isinstance(bus, int) or isinstance(bus, bool) or not 1 <= bus <= 16:
+        raise AddressError(f"bus {bus!r} out of range [1, 16]")
+    odd = bus if bus % 2 else bus - 1
+    return (odd, odd + 1)
+
+
+def send_tap_address(node: str, index: int, bus: int) -> str:
+    """Address of the tap leaf governing `bus` on one strip.
+
+    ``("ch", 1, 16)`` → ``"/ch/01/mix/15/type"`` — note the **15**. Building
+    ``/ch/01/mix/16/type`` instead is not an error the console reports; it is
+    a write into a leaf that does not exist.
+    """
+    odd, _even = tap_pair_for_bus(bus)
+    return strip_address(node, index, "mix", f"{odd:02d}", "type")
+
+
 # =====================================================================
 #  Mute inversion
 # =====================================================================
@@ -436,6 +598,8 @@ PARAM_TYPES: Dict[str, str] = {
     "config/color": "enum",
     # Pan is linf, not a bipolar float.
     "mix/pan": "linf",
+    # Send tap. Present on odd buses only — see send_tap_address.
+    "mix/type": "enum",
     # Gate.
     "gate/on": "enum",
     "gate/mode": "enum",
@@ -482,6 +646,19 @@ PARAM_TYPES: Dict[str, str] = {
     # Identity.
     "config/name": "string",
     "config/source": "int",
+    # Output patching — what the monitor bus needs and nothing more. ``src``
+    # is documented as a plain ``int`` over an ordered name list rather than
+    # as an ``enum``, so it is typed here the way the reference types it.
+    "outputs/main/src": "int",
+    "outputs/main/pos": "enum",
+    "outputs/aux/src": "int",
+    "outputs/aux/pos": "enum",
+    "outputs/p16/src": "int",
+    "outputs/p16/pos": "enum",
+    "outputs/aes/src": "int",
+    "outputs/aes/pos": "enum",
+    "outputs/rec/src": "int",
+    "outputs/rec/pos": "enum",
 }
 
 #: Leaves people reach for that do not exist, mapped to what they meant. The
