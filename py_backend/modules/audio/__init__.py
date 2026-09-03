@@ -2,9 +2,9 @@
 families that have nothing in common but a fader.
 
 ``base``, ``capabilities``, ``mirror``, ``runtime`` and ``mock`` are the
-contract; ``frames/`` is the wire layer; ``x32`` is the first real adapter and
-``registry`` is how ``main.py`` reaches it by name. SQ, Qu and Yamaha land in
-their own PRs behind the same contract.
+contract; ``frames/`` is the wire layer; ``x32`` and ``qu`` are the real
+adapters and ``registry`` is how ``main.py`` reaches them by name. SQ and
+Yamaha land in their own PRs behind the same contract.
 
 Typical use from ``main.py``'s ``dispatch_command``::
 
@@ -104,6 +104,16 @@ from .runtime import (
     ConsoleRuntime,
     SyncConsole,
 )
+from .qu import (
+    ACTIVE_SENSE_INTERVAL_S,
+    END_SYNC_TIMEOUT_S,
+    INBOUND_SILENCE_S,
+    QU_DENY_RULES,
+    HARDWARE_QUESTIONS as QU_HARDWARE_QUESTIONS,
+    QuAdapter,
+    QuTransport,
+    TcpQuTransport,
+)
 from .x32 import (
     MIN_SEND_INTERVAL_S,
     X32_DENY_RULES,
@@ -127,6 +137,9 @@ from .registry import (
 )
 
 __all__ = [
+    "ACTIVE_SENSE_INTERVAL_S", "END_SYNC_TIMEOUT_S", "INBOUND_SILENCE_S",
+    "QU_DENY_RULES", "QU_HARDWARE_QUESTIONS", "QuAdapter", "QuTransport",
+    "TcpQuTransport",
     "ADAPTERS", "AdapterInfo", "FirmwareTooOld", "MIN_SEND_INTERVAL_S",
     "UdpX32Transport", "X32Adapter", "X32Transport", "X32_DENY_RULES",
     "XREMOTE_EXPIRY_S", "XREMOTE_INTERVAL_S", "adapter_names",

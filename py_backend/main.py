@@ -180,7 +180,8 @@ except Exception as e:
     _AUTOTRACK_AVAILABLE = False
     print(f"  ⚠️  Autotrack module unavailable: {e} (feature disabled)", flush=True)
 
-# Audio consoles (X32/M32 today; SQ, Qu and Yamaha behind the same contract).
+# Audio consoles (X32/M32 and A&H Qu today; SQ and Yamaha behind the same
+# contract).
 # Stdlib-only, but guarded the way autotrack is: it is a new package with a
 # subpackage, and a packaging miss must disable one feature rather than take
 # the whole backend down on a Sunday morning.
@@ -439,6 +440,9 @@ def _dispatch_mixer_command(cmd_type, data):
         return response
 
     if cmd_type == 'MIXER_CONNECT':
+        # No default board. 'x32' stays the fallback only because every
+        # existing install config predates the registry having more than one
+        # entry; a church with a Qu sends kind='qu'.
         kind = (data.get('kind') or 'x32').strip().lower()
         ip = (data.get('ip') or '').strip()
         port = data.get('port')
@@ -447,8 +451,10 @@ def _dispatch_mixer_command(cmd_type, data):
         runtime = _ensure_console_runtime()
         existing = _mixers.get(mixer_id)
         if existing is not None and existing.is_connected():
-            # A re-issued connect is a no-op, not a second socket: the desk
-            # has four /xremote slots and X32-Edit already wants one.
+            # A re-issued connect is a no-op, not a second socket. The X32
+            # has four /xremote slots and X32-Edit already wants one; the Qu
+            # has exactly one MIDI connection mixer-wide, so a second attempt
+            # there is refused by the desk rather than merely wasteful.
             response["message"] = f"Mixer {mixer_id} already connected"
             response["device"] = existing.device_info().to_json()
             response["capabilities"] = existing.capabilities()
@@ -458,8 +464,12 @@ def _dispatch_mixer_command(cmd_type, data):
         console = SyncConsole(adapter, runtime)
         info = console.connect()
         _mixers[mixer_id] = console
+        # The port comes off the adapter, never from a constant here: the X32
+        # is fixed at 10023 and the Qu at 51325, and a registry that already
+        # knows each board's default is the only place that should.
         _mixer_meta[mixer_id] = {"kind": kind, "ip": ip,
-                                 "port": int(port or 10023)}
+                                 "port": int(port or getattr(adapter, "port", 0)
+                                             or 10023)}
         print(f"🎚️  Mixer {mixer_id}: {info.vendor} {info.model} "
               f"firmware {info.firmware} at {ip}", flush=True)
         response["message"] = f"Mixer {mixer_id} connected to {ip}"
@@ -1004,7 +1014,7 @@ def dispatch_command(cmd_type, data):
         response["tc_state"] = state
         response["message"] = f"TriCaster state for {tc_id}"
 
-    # ── Audio consoles (X32/M32 today) ────────────────────────────────────────
+    # ── Audio consoles (X32/M32, A&H Qu) ──────────────────────────────────────
     elif cmd_type.startswith('MIXER_') or cmd_type == 'QUERY_MIXER_STATE':
         if not _AUDIO_AVAILABLE:
             response = {"status": "error",

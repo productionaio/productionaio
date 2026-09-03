@@ -1,7 +1,7 @@
 """Per-board wire-format builders and parsers. **Nothing here touches a socket.**
 
-One module per protocol family. The X32 set has landed; the rest are still
-skeleton::
+One module per protocol family. The X32 and Qu sets have landed; the rest are
+still skeleton::
 
     x32_osc.py     OSC 1.0 encode/decode, per-node index padding (channels
                    two-digit, DCAs single, headamps three), mute inversion,
@@ -12,8 +12,11 @@ skeleton::
                    linf/logf ⇄ engineering units and meter float ⇄ dBFS
     x32_meters.py  the mixed-endian meter blob (BE outer size, LE count, LE
                    float32), headroom to 8.0, no clamp at unity
-    qu_midi.py     NRPN/SysEx builders, the All-Call handshake, capability
-                   profiles per BoxID
+    qu_midi.py     MIDI-on-TCP: the NRPN quartet, mute-as-Note-On, the 7-bit
+                   audio-taper fader, the All-Call handshake and its BoxID
+                   capability profiles, a running-status- and realtime-aware
+                   stream parser, and a SysEx opcode *allow-list* that blocks
+                   remote shutdown without naming its opcode
     sq_midi.py     NRPN calculators and a running-status-aware tokenizer
     yamaha_scp.py  line protocol encode/parse for TCP 49280
 
