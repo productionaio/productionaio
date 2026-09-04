@@ -525,6 +525,38 @@ async def _default_sleep(seconds: float) -> None:
     await asyncio.sleep(seconds)
 
 
+class _ReplyWaiter:
+    """One awaited GET, and the reply it is allowed to accept.
+
+    OSC over UDP carries no request id, so the only correlation available is
+    time: a reply may answer *our* GET only if it arrived after that GET was
+    actually put on the wire. ``armed`` is what records that, and the pacer
+    sets it in the same synchronous breath as :meth:`X32Transport.send` — not
+    on a later turn of the loop, which would let the reply overtake the arming
+    and strand the future until it timed out.
+
+    Without this, any datagram at the address resolved the oldest waiter, so a
+    reply to the connect-time reconcile sweep — a GET issued *before* the write
+    the read-back is verifying — satisfied the read-back and confirmed the
+    pre-write value. That is the ``set_mute(False)`` → ``get_mute() is True``
+    defect: a read-back that verified a stale reading as CONFIRMED.
+    """
+
+    __slots__ = ("future", "armed")
+
+    def __init__(self, future: "asyncio.Future") -> None:
+        self.future = future
+        self.armed = False
+
+    def arm(self) -> None:
+        """Called by the pacer once this waiter's GET has reached the wire."""
+        self.armed = True
+
+    def claims(self) -> bool:
+        """True if this waiter may take the datagram now being dispatched."""
+        return self.armed and not self.future.done()
+
+
 # =====================================================================
 #  The adapter
 # =====================================================================
@@ -599,12 +631,15 @@ class X32Adapter(AudioConsole):
         # Two lanes, one pacer. An operator's mute must not queue behind a
         # 250-datagram reconcile sweep — at the wire budget that is five
         # seconds, which is five seconds of a hot mic.
-        self._urgent: "deque[bytes]" = deque()
-        self._bulk: "deque[bytes]" = deque()
+        # Each entry is (frame, on_sent) — ``on_sent`` is the hook a read-back
+        # uses to learn its GET is genuinely on the wire; bulk sweep frames
+        # and fire-and-forget writes carry ``None``.
+        self._urgent: "deque[Tuple[bytes, Optional[Callable[[], None]]]]" = deque()
+        self._bulk: "deque[Tuple[bytes, Optional[Callable[[], None]]]]" = deque()
         self._wake: Optional[asyncio.Event] = None
         self._last_send_at = float("-inf")
         self._tasks: Dict[str, "asyncio.Task"] = {}
-        self._pending: Dict[str, List["asyncio.Future"]] = {}
+        self._pending: Dict[str, List[_ReplyWaiter]] = {}
         self._meter_subs: Dict[int, Tuple[Tuple[int, ...], float,
                                           Callable[[MeterFrame], None]]] = {}
         self._closing = False
@@ -713,19 +748,25 @@ class X32Adapter(AudioConsole):
     # =================================================================
     #  Transport plumbing and the send pacer
     # =================================================================
-    def _transmit(self, frame: bytes, bulk: bool = False) -> None:
+    def _transmit(self, frame: bytes, bulk: bool = False,
+                  on_sent: Optional[Callable[[], None]] = None) -> None:
         """Hand a built frame to the pacer. Never blocks, never sends inline.
 
         ``bulk=True`` is for reconcile sweeps — everything an operator or a
         read-back is waiting on goes in the urgent lane and overtakes them.
+
+        ``on_sent`` runs synchronously the instant the frame leaves for the
+        transport, and never if it does not. A read-back uses it to arm its
+        waiter, which is the difference between correlating a reply to a
+        request and taking whichever datagram happens to land first.
         """
         wake = self._wake
         if wake is None:
             raise ConsoleUnreachable(f"{self.name} has no open transport")
-        (self._bulk if bulk else self._urgent).append(frame)
+        (self._bulk if bulk else self._urgent).append((frame, on_sent))
         wake.set()
 
-    async def _next_frame(self) -> bytes:
+    async def _next_frame(self) -> Tuple[bytes, Optional[Callable[[], None]]]:
         """Urgent lane first, then bulk, then wait. Single consumer by design."""
         while True:
             if self._urgent:
@@ -746,7 +787,7 @@ class X32Adapter(AudioConsole):
         of commands that were accepted by the socket and applied by nobody.
         """
         while True:
-            frame = await self._next_frame()
+            frame, on_sent = await self._next_frame()
             gap = self._pace_clock() - self._last_send_at
             if gap < self._min_send_interval:
                 await self._sleep(self._min_send_interval - gap)
@@ -757,6 +798,11 @@ class X32Adapter(AudioConsole):
             try:
                 transport.send(frame)
                 self.sent_frames.append(frame)
+                if on_sent is not None:
+                    # Synchronous, and after the send: a reply cannot be
+                    # dispatched before this returns, so a waiter is never
+                    # armed too late to claim its own answer.
+                    on_sent()
             except Exception as exc:            # pragma: no cover - see below
                 # A send error on a datagram socket means the desk is gone;
                 # there is nothing to retry against and nothing to raise to.
@@ -917,9 +963,9 @@ class X32Adapter(AudioConsole):
         self._urgent.clear()
         self._bulk.clear()
         for waiters in list(self._pending.values()):
-            for future in waiters:
-                if not future.done():
-                    future.cancel()
+            for waiter in waiters:
+                if not waiter.future.done():
+                    waiter.future.cancel()
         self._pending.clear()
 
     async def _transport_ping(self) -> float:
@@ -1005,9 +1051,13 @@ class X32Adapter(AudioConsole):
             return
         waiters = self._pending.get(address)
         if waiters:
-            for future in waiters:
-                if not future.done():
-                    future.set_result(message)
+            # Only a waiter whose own GET is already on the wire may claim
+            # this datagram. One that is still queued behind the pacer is not
+            # waiting for *this* reply — it is waiting for an answer to a
+            # request the desk has not been asked yet.
+            for waiter in waiters:
+                if waiter.claims():
+                    waiter.future.set_result(message)
                     break
         self._ingest(message)
 
@@ -1142,9 +1192,13 @@ class X32Adapter(AudioConsole):
         """
         loop = asyncio.get_event_loop()
         future: "asyncio.Future" = loop.create_future()
-        self._pending.setdefault(address, []).append(future)
+        waiter = _ReplyWaiter(future)
+        self._pending.setdefault(address, []).append(waiter)
         try:
-            self._transmit(self._get_frame(address))
+            # Armed by the pacer, not here: until the GET is actually sent,
+            # every datagram at this address belongs to somebody else's
+            # request — the connect sweep's, or another client's delta.
+            self._transmit(self._get_frame(address), on_sent=waiter.arm)
             return await asyncio.wait_for(future, timeout)
         except asyncio.TimeoutError:
             return None
@@ -1157,8 +1211,8 @@ class X32Adapter(AudioConsole):
         finally:
             waiters = self._pending.get(address)
             if waiters is not None:
-                if future in waiters:
-                    waiters.remove(future)
+                if waiter in waiters:
+                    waiters.remove(waiter)
                 if not waiters:
                     self._pending.pop(address, None)
 
