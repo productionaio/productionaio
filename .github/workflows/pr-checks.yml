@@ -1,12 +1,15 @@
 name: PR checks
 
-# The repo had no test gate before this. `relay/` is the auth boundary in front
-# of every church's console and `py_backend/` is what actually drives their
-# hardware — neither should land on a "looks right" read.
-#
-# Both jobs are the exact commands you run locally:
+# `relay/` is the auth boundary in front of every church's console, and until
+# this file landed on `main` nothing gated it — PRs merged on a "looks right"
+# read. Both jobs are the exact commands you run locally:
 #   cd relay && npm test
-#   cd py_backend && python3 -m unittest discover -s tests
+#   npm test          (desktop, once the root script exists)
+#
+# The Python backend is deliberately NOT gated here. `python-matrix.yml` already
+# runs that suite on 3.11 and 3.14, and its own header asks for exactly one
+# owner of it rather than two workflows running the same tests. This file is
+# that resolution: the matrix keeps the backend, this keeps relay + desktop.
 on:
   pull_request:
     branches: [main]
@@ -51,24 +54,3 @@ jobs:
         # the moment that script exists; the suite itself needs no deps
         # (node --test over injected fakes), hence no npm ci.
         run: npm test --if-present
-
-  backend:
-    name: python backend tests
-    runs-on: ubuntu-latest
-    if: github.actor != 'dependabot[bot]'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Install test deps
-        working-directory: py_backend
-        # The light half of requirements.txt only. The full file pulls the
-        # autotrack stack (ultralytics -> torch, hundreds of MB) that no test
-        # imports and that would dominate every run. See requirements-test.txt.
-        run: pip install -r requirements-test.txt
-      - name: Test
-        working-directory: py_backend
-        # Modules that need hardware or a console on the LAN degrade rather
-        # than raising at import time, so this runs on a bare runner.
-        run: python3 -m unittest discover -s tests
