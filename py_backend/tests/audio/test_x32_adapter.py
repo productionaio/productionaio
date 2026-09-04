@@ -30,7 +30,7 @@ from modules.audio import (  # noqa: E402
 from modules.audio.frames import x32_values as values  # noqa: E402
 from modules.audio.frames.x32_meters import GOLDEN_METERS_6  # noqa: E402
 from modules.audio.frames.x32_osc import (  # noqa: E402
-    UnknownParameterError, WireValueError, dyn_ratio_index,
+    UnknownParameterError, WireValueError, decode, dyn_ratio_index, encode,
 )
 from modules.audio.x32 import (  # noqa: E402
     FADER_QUANTISATION_DB, METER_REARM_S, MINIMUM_FIRMWARE,
@@ -702,6 +702,121 @@ class TestWireValues(X32TestCase):
         # …and the pairs that do exist are fine.
         await console.set_send(Target("ch", 1), Target("bus", 1), db=-6.0)
         await console.set_send(Target("bus", 1), Target("mtx", 1), db=-6.0)
+
+
+# =====================================================================
+#  Read-back reply correlation
+# =====================================================================
+
+class TestReadBackCorrelation(X32TestCase):
+    """A read-back must be answered by *its own* reply, not the next one.
+
+    OSC over UDP has no request id, so a GET and its reply are correlated only
+    by time. The adapter used to ignore even that: any datagram at the address
+    resolved the oldest waiter. The connect-time reconcile sweep issues a GET
+    for every leaf on the desk — including the mute leaf — and at the wire
+    budget those replies are still arriving seconds later. One of them landing
+    between a mute write and that write's read-back GET made the read-back
+    "verify" the value the desk held *before* the write.
+
+    That is a silent, safety-relevant lie: ``set_mute(False)`` returning a
+    CONFIRMED ``muted=True``. It reproduced on CPython 3.11 and not on 3.14 —
+    the two schedule the pacer a different number of loop turns apart — so
+    these tests inject the stale reply by hand rather than trusting either
+    interpreter's ordering to expose it.
+    """
+
+    MUTE_ADDRESS = "/ch/01/mix/on"
+
+    def _inject_stale_reply_on_write(self, console, value):
+        """Land a reply carrying `value` the instant the write hits the wire.
+
+        This is the race window, forced open: the write has just been sent, so
+        the read-back's GET is registered but still queued behind the pacer's
+        20 ms gap, and its waiter has not been armed. A desk answering an
+        earlier GET at that exact moment is ordinary UDP, not a pathology.
+        """
+        transport = self.transports[-1]
+        original_send = transport.send
+        witnessed = []
+
+        def racing_send(data):
+            original_send(data)
+            message = decode(data)
+            if message.address == self.MUTE_ADDRESS and message.args:
+                witnessed.append(bool(console._pending.get(self.MUTE_ADDRESS)))
+                transport.deliver(encode(self.MUTE_ADDRESS, value))
+
+        transport.send = racing_send
+        return witnessed
+
+    async def test_a_stale_reply_cannot_confirm_a_mute_write(self):
+        """The regression. ``set_mute(False)`` must never read back muted."""
+        console = await self.connected()
+        target = Target("ch", 1)
+        await console.set_mute(target, True)
+        await drain(console)
+
+        # 0 is ``mix/on`` off — the desk muted, which is what it held before
+        # the unmute below. This is the reply that used to win.
+        witnessed = self._inject_stale_reply_on_write(console, 0)
+        receipt = await console.set_mute(target, False)
+        await drain(console)
+
+        self.assertEqual(witnessed, [True],
+                         "the stale reply did not land inside the race window "
+                         "— this test is no longer testing anything")
+        self.assertIs(console.get_mute(target).value, False)
+        self.assertIs(console.get_mute(target).confidence, Confidence.CONFIRMED)
+        self.assertTrue(receipt.verified)
+
+    async def test_the_same_holds_for_the_mute_direction(self):
+        """Muting must not be confirmed by a stale *unmuted* reply either."""
+        console = await self.connected()
+        target = Target("ch", 1)
+        await console.set_mute(target, False)
+        await drain(console)
+
+        witnessed = self._inject_stale_reply_on_write(console, 1)
+        receipt = await console.set_mute(target, True)
+        await drain(console)
+
+        self.assertEqual(witnessed, [True])
+        self.assertIs(console.get_mute(target).value, True)
+        self.assertTrue(receipt.verified)
+
+    async def test_an_unarmed_waiter_still_feeds_the_mirror(self):
+        """Refusing to *correlate* a datagram is not refusing to *read* it.
+
+        A delta the adapter declines to treat as its own reply is still news
+        from the desk, and dropping it would trade a read-back bug for a
+        mirror that misses another operator's changes.
+        """
+        console = await self.connected()
+        target = Target("ch", 1)
+        transport = self.transports[-1]
+        transport.deliver(self.stub.delta(self.MUTE_ADDRESS, 0))
+        await drain(console)
+        self.assertIs(console.get_mute(target).value, True)
+        self.assertIs(console.get_mute(target).confidence, Confidence.CONFIRMED)
+
+    async def test_a_read_back_survives_the_sweep_it_overtakes(self):
+        """End to end, with the real sweep still draining underneath it.
+
+        No injection: this is the shipping connect path, where the bug was
+        found. ``connected()`` drains first, so this drives a second console
+        and writes while the sweep is genuinely mid-flight.
+        """
+        console = self.make()
+        await console.connect()
+        self.addAsyncCleanup(console.disconnect)
+        target = Target("ch", 1)
+        self.assertTrue(console._bulk, "the sweep already drained — the race "
+                                       "window this test needs is not open")
+        await console.set_mute(target, True)
+        self.assertIs(console.get_mute(target).value, True)
+        await console.set_mute(target, False)
+        self.assertIs(console.get_mute(target).value, False)
 
 
 # =====================================================================
