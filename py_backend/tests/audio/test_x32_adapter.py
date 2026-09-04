@@ -24,8 +24,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(
     os.path.dirname(os.path.abspath(__file__)))))
 
 from modules.audio import (  # noqa: E402
-    BROKER, Confidence, ConsoleBroker, ConsoleBusy, ConsoleUnreachable,
-    Dynamics, EQBand, MonitorBusConfig, Send, Tap, Target, WriteRejected,
+    BROKER, MINUS_INF, Confidence, ConsoleBroker, ConsoleBusy,
+    ConsoleUnreachable, Dynamics, EQBand, MonitorBusConfig, Send, Tap,
+    Target, WriteRejected,
 )
 from modules.audio.frames import x32_values as values  # noqa: E402
 from modules.audio.frames.x32_meters import GOLDEN_METERS_6  # noqa: E402
@@ -33,9 +34,10 @@ from modules.audio.frames.x32_osc import (  # noqa: E402
     UnknownParameterError, WireValueError, decode, dyn_ratio_index, encode,
 )
 from modules.audio.x32 import (  # noqa: E402
-    FADER_QUANTISATION_DB, METER_REARM_S, MINIMUM_FIRMWARE,
-    MIN_SEND_INTERVAL_S, SEND_QUANTISATION_DB, XREMOTE_EXPIRY_S,
-    XREMOTE_INTERVAL_S, FirmwareTooOld, X32Adapter,
+    FADER_QUANTISATION_DB, GET_REPLY_WINDOW_S, METER_REARM_S,
+    MINIMUM_FIRMWARE, MIN_SEND_INTERVAL_S, SEND_QUANTISATION_DB,
+    XREMOTE_EXPIRY_S, XREMOTE_INTERVAL_S, FirmwareTooOld, X32Adapter,
+    _write_address_of,
 )
 
 from .stubs.x32_stub import X32Stub, instant, stub_factory  # noqa: E402
@@ -817,6 +819,321 @@ class TestReadBackCorrelation(X32TestCase):
         self.assertIs(console.get_mute(target).value, True)
         await console.set_mute(target, False)
         self.assertIs(console.get_mute(target).value, False)
+
+
+# =====================================================================
+#  The connect sweep versus the operator
+# =====================================================================
+
+class TestSweepPrecedence(X32TestCase):
+    """The connect sweep must never revert a write the operator just made.
+
+    ``connect()`` returns with ~240 bulk GETs still queued — five seconds of
+    them at the 20 ms wire budget. Every one of those asked the desk for a
+    value *before* the operator touched anything, and every one of their
+    replies is, on the wire, byte-for-byte a ``/xremote`` delta: same
+    address, same type tag, same float. Nothing in the datagram says which it
+    is.
+
+    So the adapter used to fold them all into the mirror as CONFIRMED, and a
+    fader moved in the first few seconds after connect snapped back to the
+    desk's pre-connect value — at the one confidence the UI does not grey
+    out, so the operator saw a solid, wrong number and no warning. PR #73
+    found this while fixing its sibling and left it: closing it needs an
+    issued-at generation per leaf, and a decision about which datagram wins.
+
+    The decision these tests pin down: **a reply that cannot possibly reflect
+    a write we have already committed to loses.** A datagram we have nothing
+    outstanding to explain still wins, because that one really is another
+    operator — which is the second half of this class and the thing that must
+    not regress to buy the first half.
+    """
+
+    FADER = "/ch/01/mix/fader"
+    MUTE = "/ch/01/mix/on"
+
+    async def _sweeping(self) -> X32Adapter:
+        """A console whose connect sweep is still in flight, as shipped."""
+        console = self.make()
+        await console.connect()
+        self.addAsyncCleanup(console.disconnect)
+        self.assertTrue(console._bulk,
+                        "the sweep already drained — the window these tests "
+                        "need is not open")
+        return console
+
+    def _unanswered_gets(self, address) -> int:
+        """How many bare-address GETs the *desk* has taken and not answered.
+
+        Read off the stub rather than the adapter's own bookkeeping, so the
+        premise of these tests survives being pointed at an adapter that has
+        no such bookkeeping — which is the only way they can fail on the code
+        they are regression tests for.
+        """
+        return sum(1 for m in self.stub.received
+                   if m.address == address and not m.args)
+
+    async def _sweep_gets_stuck_on(self, console, address) -> None:
+        """Let the sweep's GET for `address` reach the desk, and hold the reply.
+
+        A leaf that has been asked and not yet answered is the ordinary state
+        of all ~240 sweep leaves for five seconds after ``connect()``. Held
+        with the stub's ``silent_addresses`` rather than a patched transport,
+        so the GET genuinely went out and genuinely is owed an answer — the
+        test then chooses when that answer lands.
+        """
+        self.stub.silent_addresses.add(address)
+        self.assertTrue(
+            await self.run_until(lambda: self._unanswered_gets(address) == 1),
+            f"the sweep never reached {address} — nothing is outstanding, so "
+            f"there is no race left to lose")
+
+    def _answer_when_the_write_is_sent(self, console, address, value):
+        """Release the held reply as the operator's write reaches the wire.
+
+        Order matters and this is the honest one: the sweep asked first, so
+        the desk answers it first. The reply therefore lands *after* the
+        write is on the wire and *before* the read-back's own GET is — which
+        is a plain in-order exchange, not a reordered one, and is exactly the
+        interleave that used to lose.
+        """
+        transport = self.transports[-1]
+        original_send = transport.send
+        witnessed = []
+
+        def racing_send(data):
+            original_send(data)
+            message = decode(data)
+            if message.address == address and message.args:
+                witnessed.append(self._unanswered_gets(address))
+                transport.deliver(encode(address, value))
+
+        transport.send = racing_send
+        return witnessed
+
+    # ── the regression ──────────────────────────────────────────────
+    async def test_a_sweep_reply_cannot_revert_a_fader_move(self):
+        """The measurement from #73's follow-up list, now an assertion.
+
+            immediately after set_fader:  optimistic -11.99
+            after sweep fully drains:     confirmed  -inf     ← reverted
+
+        No patching at all: the sweep's GET is genuinely outstanding, the
+        operator moves the fader, and the desk answers the older question.
+        """
+        console = await self._sweeping()
+        target = Target("ch", 1)
+        await self._sweep_gets_stuck_on(console, self.FADER)
+
+        await console.set_fader(target, -11.99)
+        self.assertEqual(console.get_fader(target).confidence,
+                         Confidence.OPTIMISTIC)
+
+        # 0.0 is the fader's cold value — ``-inf`` dB, and what the desk
+        # answers a GET issued before anybody wrote to this leaf.
+        self.assertEqual(self._unanswered_gets(self.FADER), 1,
+                         "nothing is outstanding at this leaf — the reply "
+                         "below would be an ordinary delta, not a stale echo")
+        self.transports[-1].deliver(encode(self.FADER, 0.0))
+        await drain(console)
+
+        reading = console.get_fader(target)
+        self.assertNotEqual(reading.value, MINUS_INF,
+                            "the connect sweep reverted the operator's fader")
+        self.assertAlmostEqual(reading.value, -11.99,
+                               delta=FADER_QUANTISATION_DB)
+        self.assertEqual(console.stale_replies_dropped, 1)
+
+    async def test_a_sweep_reply_cannot_revert_a_mute(self):
+        """Same shape, on the leaf where being wrong is a hot mic.
+
+            after verified unmute : False confirmed
+            after late stale reply: True  confirmed   ← flipped back
+
+        The desk is silent on this leaf for the whole test, which is the
+        ordinary UDP case the read-back is written to survive: the reply was
+        lost. So the read-back cannot rescue the mirror here, and what the
+        operator is left looking at is whatever the stale reply did to it.
+        """
+        console = await self._sweeping()
+        target = Target("ch", 1)
+        await self._sweep_gets_stuck_on(console, self.MUTE)
+
+        # 0 is ``mix/on`` off: the desk muted, which is what it held before
+        # the unmute. This is the reply that used to win.
+        witnessed = self._answer_when_the_write_is_sent(console, self.MUTE, 0)
+        receipt = await console.set_mute(target, False)
+        await drain(console)
+
+        self.assertEqual(witnessed, [1],
+                         "the stale reply did not land with the sweep's GET "
+                         "outstanding — this test is no longer testing "
+                         "anything")
+        self.assertIs(console.get_mute(target).value, False,
+                      "the connect sweep re-muted a channel the operator had "
+                      "just unmuted")
+        self.assertTrue(receipt.accepted)
+        self.assertFalse(receipt.verified,
+                         "the desk never answered the read-back, so nothing "
+                         "corroborated this write and the receipt must say so")
+        self.assertEqual(console.stale_replies_dropped, 1)
+
+    async def test_the_whole_sweep_draining_leaves_the_write_standing(self):
+        """No injection: the shipping connect path, all 237 GETs of it.
+
+        The narrow tests above force the one interleave that loses. This one
+        forces nothing and asserts the operator-visible claim end to end —
+        which also makes it the test that catches the cheap wrong fix in the
+        other direction. Suppress a little too eagerly and the sweep stops
+        populating the mirror at all; that shows up here, not above.
+        """
+        console = await self._sweeping()
+        target = Target("ch", 1)
+        await console.set_fader(target, -11.99)
+        await drain(console)
+        self.assertFalse(console._bulk)
+        self.assertAlmostEqual(console.get_fader(target).value, -11.99,
+                               delta=FADER_QUANTISATION_DB)
+        self.assertEqual(console.get_fader(Target("ch", 9)).confidence,
+                         Confidence.CONFIRMED,
+                         "the sweep stopped populating leaves nobody wrote to")
+
+    # ── the half that must not regress ──────────────────────────────
+    async def test_an_external_delta_still_lands_confirmed(self):
+        """Mixing Station moved the fader. That is news, and it wins.
+
+        The cheap way to pass every test above is to stop believing the desk
+        during a sweep. That would trade a revert for a mirror that silently
+        misses every other operator on the network, which is worse: the
+        revert at least eventually reconciles.
+        """
+        console = await self.connected()
+        target = Target("ch", 1)
+        await console.set_fader(target, -11.99)
+        await drain(console)
+
+        self.transports[-1].deliver(self.stub.delta(self.FADER, 0.5))
+        await drain(console)
+
+        reading = console.get_fader(target)
+        self.assertEqual(reading.confidence, Confidence.CONFIRMED)
+        self.assertNotAlmostEqual(reading.value, -11.99,
+                                  delta=FADER_QUANTISATION_DB)
+        self.assertEqual(console.stale_replies_dropped, 0,
+                         "an unsolicited delta was mistaken for our own "
+                         "stale reply")
+
+    async def test_an_external_delta_lands_confirmed_mid_sweep_too(self):
+        """Including while the sweep is still draining underneath it.
+
+        The sweep is the situation the guard exists for, so it is also the
+        situation where suppressing another operator would be easiest to miss.
+        """
+        console = await self._sweeping()
+        target = Target("ch", 2)
+        address = "/ch/02/mix/fader"
+        await console.set_fader(Target("ch", 1), -11.99)   # a write elsewhere
+
+        self.transports[-1].deliver(self.stub.delta(address, 0.5))
+        await drain(console)
+        self.assertEqual(console.get_fader(target).confidence,
+                         Confidence.CONFIRMED)
+
+    async def test_an_external_delta_wins_on_the_very_leaf_we_wrote(self):
+        """Once our own outstanding GETs are accounted for, the desk wins again.
+
+        The guard is not "distrust this leaf for a while". It spends one
+        outstanding GET per datagram, and the moment there is nothing left
+        that could explain a datagram as our own stale echo, the desk is
+        authoritative again — even on a leaf we just wrote.
+        """
+        console = await self._sweeping()
+        target = Target("ch", 1)
+        await self._sweep_gets_stuck_on(console, self.FADER)
+        await console.set_fader(target, -11.99)
+        self.transports[-1].deliver(encode(self.FADER, 0.0))
+        await drain(console)
+        self.assertEqual(console.stale_replies_dropped, 1)
+
+        self.stub.silent_addresses.discard(self.FADER)
+        self.transports[-1].deliver(self.stub.delta(self.FADER, 0.75))
+        await drain(console)
+        reading = console.get_fader(target)
+        self.assertEqual(reading.confidence, Confidence.CONFIRMED)
+        self.assertNotAlmostEqual(reading.value, -11.99,
+                                  delta=FADER_QUANTISATION_DB)
+        self.assertEqual(console.stale_replies_dropped, 1,
+                         "the delta after the stale reply was dropped too — "
+                         "the guard is suppressing the leaf, not the echo")
+
+    # ── the machinery, pinned directly ──────────────────────────────
+    async def test_a_get_is_stamped_when_it_is_sent_not_when_it_is_queued(self):
+        """The generation a GET carries is the desk's, not the queue's.
+
+        The urgent lane overtakes the bulk one and the pacer may already be
+        holding a popped frame, so queue order is not send order. A GET
+        stamped at queue time would claim to have been asked after a write
+        that in fact reaches the desk later.
+        """
+        console = await self.connected()
+        address = self.FADER
+        self.assertEqual(console._wire_generation.get(address, 0), 0)
+
+        await console.set_fader(Target("ch", 1), -11.99)
+        # Queued, therefore committed — but not yet on the wire.
+        self.assertEqual(console._generation[address], 1)
+        self.assertEqual(console._wire_generation.get(address, 0), 0)
+        await drain(console)
+        self.assertEqual(console._wire_generation[address], 1)
+
+    async def test_a_get_that_was_never_answered_stops_suppressing(self):
+        """A reply that never comes must not blind its leaf forever.
+
+        UDP loses datagrams and the desk answers some GETs with silence. An
+        outstanding record with nothing to retire it would make every later
+        datagram at that leaf look like our own echo.
+        """
+        clock = MockClock()
+        console = await self.connected(pace_clock=clock,
+                                       sleep_fn=self.pacer_sleeper)
+        self.pacer_sleeper.clock = clock
+        address = self.FADER
+        console._register_get(address)
+        console._bump_generation(address)
+        self.assertTrue(console._inflight[address])
+
+        clock.advance(GET_REPLY_WINDOW_S + 0.001)
+        self.transports[-1].deliver(self.stub.delta(address, 0.5))
+        await drain(console)
+        self.assertEqual(console.get_fader(Target("ch", 1)).confidence,
+                         Confidence.CONFIRMED)
+        self.assertNotIn(address, console._inflight)
+
+    async def test_a_reconnect_does_not_blind_the_next_sweep(self):
+        """Generations only count up, so a dropped write could strand a leaf.
+
+        A write queued but never sent leaves the committed generation ahead
+        of the wire's. Carried across a reconnect, every reply to the *next*
+        connect sweep would look stale and that leaf would never populate
+        again. Teardown catches the wire generation up for exactly this.
+        """
+        console = await self.connected()
+        address = self.FADER
+        console._bump_generation(address)          # a write that never went out
+        self.assertGreater(console._generation[address],
+                           console._wire_generation.get(address, 0))
+        await console._shutdown_transport()
+        self.assertEqual(console._wire_generation[address],
+                         console._generation[address])
+        self.assertEqual(console._inflight, {})
+
+    async def test_the_frame_classifier_reads_the_console_s_own_rule(self):
+        """Args means write, no args means GET — and only writes bump."""
+        console = await self.connected()
+        self.assertIsNone(_write_address_of(encode(self.FADER)))
+        self.assertEqual(_write_address_of(encode(self.FADER, 0.5)), self.FADER)
+        # ``/xremote`` carries nothing, so it is not a write to anything.
+        self.assertIsNone(_write_address_of(encode("/xremote")))
 
 
 # =====================================================================
