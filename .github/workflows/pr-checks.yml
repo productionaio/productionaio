@@ -1,0 +1,74 @@
+name: PR checks
+
+# The repo had no test gate before this. `relay/` is the auth boundary in front
+# of every church's console and `py_backend/` is what actually drives their
+# hardware — neither should land on a "looks right" read.
+#
+# Both jobs are the exact commands you run locally:
+#   cd relay && npm test
+#   cd py_backend && python3 -m unittest discover -s tests
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  relay:
+    name: relay tests
+    runs-on: ubuntu-latest
+    if: github.actor != 'dependabot[bot]'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install relay deps
+        working-directory: relay
+        # --ignore-scripts: nothing in the relay's dependency tree has a
+        # legitimate install hook, and this job runs on every PR.
+        run: npm ci --ignore-scripts
+      - name: Syntax check
+        working-directory: relay
+        run: find . -name node_modules -prune -o -name '*.js' -print | xargs -n1 node --check
+      - name: Test
+        working-directory: relay
+        run: npm test
+
+  desktop:
+    name: desktop tests
+    runs-on: ubuntu-latest
+    if: github.actor != 'dependabot[bot]'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test
+        # --if-present, because the root `test` script arrives with the desktop
+        # half of relay Phase 1 (feat/relay-phase-1-jwt-client) and this
+        # workflow lands with the relay half. Without it this job would fail on
+        # `main` in the window between the two merges. It becomes a real gate
+        # the moment that script exists; the suite itself needs no deps
+        # (node --test over injected fakes), hence no npm ci.
+        run: npm test --if-present
+
+  backend:
+    name: python backend tests
+    runs-on: ubuntu-latest
+    if: github.actor != 'dependabot[bot]'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test deps
+        working-directory: py_backend
+        # The light half of requirements.txt only. The full file pulls the
+        # autotrack stack (ultralytics -> torch, hundreds of MB) that no test
+        # imports and that would dominate every run. See requirements-test.txt.
+        run: pip install -r requirements-test.txt
+      - name: Test
+        working-directory: py_backend
+        # Modules that need hardware or a console on the LAN degrade rather
+        # than raising at import time, so this runs on a bare runner.
+        run: python3 -m unittest discover -s tests
