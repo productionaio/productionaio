@@ -91,6 +91,7 @@ function makeRelayCredential(opts) {
   const mode = normalizeMode(opts.mode !== undefined ? opts.mode : process.env.RELAY_AUTH_MODE);
 
   // In memory, deliberately. See rule 1 above.
+  let authorizationDenied = false; // Cleared only by a successful fresh grant.
   let cached = null;          // { token, expiresAt (epoch s), tenant, role, jti }
   let refreshTimer = null;
   let fallbackUntil = 0;      // epoch ms; before this, don't attempt the JWT path
@@ -100,6 +101,7 @@ function makeRelayCredential(opts) {
   const stats = { mints: 0, refreshes: 0, failures: 0, fallbacks: 0 };
 
   function legacy(reason) {
+    if (authorizationDenied) return { token: '', mode: 'jwt', reason: 'authorization denied; legacy fallback blocked' };
     return { token: getLegacySecret() || '', mode: 'secret', reason };
   }
 
@@ -136,6 +138,7 @@ function makeRelayCredential(opts) {
       role: body.role || null,
       jti: body.jti || null,
     };
+    authorizationDenied = false;
     consecutiveFailures = 0;
     fallbackUntil = 0;
     return true;
@@ -171,6 +174,11 @@ function makeRelayCredential(opts) {
       noteFailure('mint', e.name === 'AbortError' ? 'timeout' : e.message);
       return null;
     }
+    if (resp.status === 401 || resp.status === 403) {
+      authorizationDenied = true;
+      cached = null;
+      stop();
+    }
     if (!resp.ok) {
       // 503 is the expected, benign case during rollout: the website has no
       // signing key on disk yet. Treated like any other failure so the counter
@@ -199,6 +207,8 @@ function makeRelayCredential(opts) {
       return null;
     }
     if (resp.status === 401 || resp.status === 403) {
+      authorizationDenied = true;
+      stop();
       // The grant itself changed — revoked, demoted, un-tenanted, or the token
       // aged past even the server's grace window. A fresh mint is the correct
       // recovery, and it re-derives the grant from Clerk.
@@ -304,6 +314,7 @@ function makeRelayCredential(opts) {
     return {
       mode,
       hasToken: !!cached,
+      authorizationDenied,
       expiresAt: cached ? cached.expiresAt : null,
       tenant: cached ? cached.tenant : null,
       role: cached ? cached.role : null,
