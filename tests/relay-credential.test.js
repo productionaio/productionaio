@@ -287,3 +287,37 @@ test('status() reports what support needs to ask about during the migration', as
   assert.equal(s.inFallback, false);
   cred.stop();
 });
+
+for (const status of [401, 403]) {
+  test(`mint HTTP ${status} never falls back, even through later outages or clear`, async () => {
+    const fetchImpl = scriptedFetch([{ status }, { status: 503 }]);
+    const cred = build({ fetchImpl });
+    for (let i=0; i<5; i++) {
+      const result = await cred.getToken();
+      assert.equal(result.token, '');
+      assert.equal(result.mode, 'jwt');
+    }
+    cred.clear();
+    assert.equal((await cred.getToken()).token, '');
+    assert.equal(cred.status().authorizationDenied, true);
+    cred.stop();
+  });
+}
+
+test('refused refresh followed by failed remint cannot widen into legacy access', async () => {
+  const cred = build({ fetchImpl: scriptedFetch([{status:200,body:jwtBody()}, {status:403}, {status:503}]) });
+  await cred.getToken();
+  await cred.refresh();
+  assert.equal((await cred.getToken()).token, '');
+  assert.equal(cred.status().hasToken, false);
+  cred.stop();
+});
+
+test('a successful fresh grant restores access after a denial', async () => {
+  const cred = build({ fetchImpl: scriptedFetch([{status:403}, {status:200,body:jwtBody()}]) });
+  assert.equal((await cred.getToken()).token, '');
+  assert.equal((await cred.getToken()).mode, 'jwt');
+  assert.equal(cred.status().hasToken, true);
+  assert.equal(cred.status().authorizationDenied, false);
+  cred.stop();
+});

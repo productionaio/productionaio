@@ -1984,7 +1984,8 @@ ipcMain.handle('connect-relay', async (event, { relayUrl, token, bridgeId, opera
         // instead; `auto` mode falls back to that same shared secret if the
         // mint fails, so a caller still passing one loses nothing.
         const credential = await relayCredential.getToken();
-        const effective = credential.token || token || '';
+        const effective = credential.token || '';
+        if (!effective) return { status: 'error', message: credential.reason || 'Relay authorization required' };
         safeLog(`🔗 relay operator auth: ${credential.mode}` +
             (credential.reason ? ` (${credential.reason})` : ''));
         const result = await connectRelayOperator(relayUrl, effective, bridgeId, operatorName, joinCode, persistentId);
@@ -2004,10 +2005,8 @@ ipcMain.handle('relay:get-token', async () => {
         const credential = await relayCredential.getToken();
         return { status: 'ok', token: credential.token, mode: credential.mode, reason: credential.reason || null };
     } catch (error) {
-        // Never leave the renderer with nothing: the legacy secret still
-        // authenticates against the relay for the whole parallel-run window.
-        safeLog(`⚠️  relay token fetch threw (${error.message}) — falling back to the shared secret`, true);
-        return { status: 'ok', token: process.env.PAIO_RELAY_TOKEN || '', mode: 'secret', reason: 'exception' };
+        safeLog(`Relay token acquisition failed: ${error.message}`, true);
+        return { status: 'error', token: '', mode: 'jwt', reason: 'Relay authorization unavailable' };
     }
 });
 
