@@ -90,6 +90,7 @@ function secretMatches(candidate) {
 // Public keys only. This process cannot sign a token, which is the point: it is
 // the internet-facing half, and a compromise here must not yield the ability to
 // mint credentials for other tenants.
+const session = require('./lib/session');
 const denylist = makeDenylist();
 const auth = makeAuthenticator({ relaySecret: RELAY_SECRET, denylist });
 
@@ -903,7 +904,7 @@ bridgeWss.on('connection', (ws, req) => {
     if (!authenticated) { ws.send(JSON.stringify({ type: 'error', message: 'Registration timeout' })); ws.close(); }
   }, 10000);
 
-  ws.on('message', async (raw) => {
+  session.receive(ws, async (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch {
       ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON' })); return;
@@ -984,6 +985,7 @@ bridgeWss.on('connection', (ws, req) => {
         // shared-secret registration — there was no tenant concept to record —
         // and lib/scopes.js has a documented, temporary allowance for that.
         // Delete the allowance, not this field, at cut-over.
+        sessionIdentity: identity,
         authMode: identity.mode,
         tenant: identity.tenant,
         ownerSub: identity.sub,
@@ -1038,7 +1040,14 @@ bridgeWss.on('connection', (ws, req) => {
         ws.send(JSON.stringify({ type: 'refresh_rejected', message: 'Invalid token' }));
         return;
       }
+      if (!session.permitted(swapped.identity, 'bridge', bridge) ||
+          (identity.mode === 'jwt' && swapped.identity.tenant !== identity.tenant)) {
+        ws.send(JSON.stringify({ type: 'refresh_rejected', message: 'Invalid token' }));
+        ws.close(1008, 'Access changed');
+        return;
+      }
       identity = swapped.identity;
+      bridge.sessionIdentity = identity;
       bridge.authMode = identity.mode;
       bridge.tenant = identity.tenant;
       bridge.ownerSub = identity.sub;
@@ -1047,6 +1056,11 @@ bridgeWss.on('connection', (ws, req) => {
       return;
     }
 
+    if (!(await session.active(identity, denylist)) || !session.permitted(identity, 'bridge', bridge)) {
+      ws.send(JSON.stringify({ type: 'error', message: 'Invalid token' }));
+      ws.close(1008, 'Session expired or access changed');
+      return;
+    }
     if (msg.type === 'heartbeat') {
       bridge.lastHeartbeat = Date.now();
       // Include operator list so bridge can sync state
@@ -1168,7 +1182,7 @@ operatorWss.on('connection', (ws, req) => {
     if (!authenticated) { ws.send(JSON.stringify({ type: 'error', message: 'Join timeout' })); ws.close(); }
   }, 10000);
 
-  ws.on('message', async (raw) => {
+  session.receive(ws, async (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch {
       ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON' })); return;
@@ -1321,6 +1335,7 @@ operatorWss.on('connection', (ws, req) => {
 
       operators.set(operatorId, {
         ws, operatorId, bridgeId: targetBridgeId, name, connectedAt: Date.now(),
+        sessionIdentity: identity,
         authMode: identity.mode,
         tenant: identity.tenant,
         sub: identity.sub,
@@ -1364,6 +1379,11 @@ operatorWss.on('connection', (ws, req) => {
         ws.send(JSON.stringify({ type: 'refresh_rejected', message: 'Invalid token' }));
         return;
       }
+      if (!session.permitted(swapped.identity, 'operator', bridges.get(targetBridgeId))) {
+        ws.send(JSON.stringify({ type: 'refresh_rejected', message: 'Invalid token' }));
+        ws.close(1008, 'Access changed');
+        return;
+      }
       identity = swapped.identity;
       const rec = operators.get(operatorId);
       if (rec) {
@@ -1377,6 +1397,13 @@ operatorWss.on('connection', (ws, req) => {
       return;
     }
 
+    const destination = bridges.get(targetBridgeId);
+    if (!(await session.active(identity, denylist)) || !session.permitted(identity, 'operator', destination) ||
+        (destination && !(await session.active(destination.sessionIdentity, denylist)))) {
+      ws.send(JSON.stringify({ type: 'error', message: 'Invalid credentials' }));
+      ws.close(1008, 'Session expired or access changed');
+      return;
+    }
     // ── Command → bridge ──
     if (msg.type && msg.type !== 'join') {
       const bridge = bridges.get(targetBridgeId);

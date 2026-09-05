@@ -544,3 +544,52 @@ test('a revoked jti is refused when the denylist can answer', async () => {
   assert.equal(after.reason, 'revoked');
   assert.equal(a.counters().revoked, 1);
 });
+
+test('an already joined operator cannot send commands after expiry', async () => {
+  const bridge = await openBridge(mint(), { persistentId: 'expiry-command' }); track(bridge.ws);
+  const exp = Math.floor(Date.now() / 1000) + 2;
+  const joined = await exchange('/operate', { type: 'join', token: mint({ exp }), persistentId: 'expiry-command' }, { keepOpen: true }); track(joined.ws);
+  assert.equal(joined.msg.type, 'joined');
+  let forwarded = false;
+  bridge.ws.on('message', raw => { if (JSON.parse(raw).type === 'TEST_COMMAND') forwarded = true; });
+  await new Promise(r => setTimeout(r, exp * 1000 - Date.now() + 30));
+  const reply = nextMessage(joined.ws);
+  joined.ws.send(JSON.stringify({ type: 'TEST_COMMAND' }));
+  assert.equal((await reply).type, 'error');
+  assert.equal(forwarded, false);
+});
+
+for (const patch of [{ scope: ['bridge:view'] }, { bridges: [] }, { tenant: 'another-church' }]) {
+  test(`refresh cannot preserve a join after grant reduction ${JSON.stringify(patch)}`, async () => {
+    const pid = crypto.randomUUID();
+    const bridge = await openBridge(mint(), { persistentId: pid }); track(bridge.ws);
+    const joined = await exchange('/operate', { type: 'join', token: mint(), persistentId: pid }, { keepOpen: true }); track(joined.ws);
+    assert.equal(joined.msg.type, 'joined');
+    let forwarded = false;
+    bridge.ws.on('message', raw => { if (JSON.parse(raw).type === 'TEST_COMMAND') forwarded = true; });
+    const reply = nextMessage(joined.ws);
+    joined.ws.send(JSON.stringify({ type: 'refresh', token: mint(patch) }));
+    joined.ws.send(JSON.stringify({ type: 'TEST_COMMAND' }));
+    assert.equal((await reply).type, 'refresh_rejected');
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(forwarded, false);
+  });
+}
+
+test('bridge refresh cannot shed register scope or change tenant', async () => {
+  for (const patch of [{ scope: ['bridge:join'] }, { tenant: 'other' }]) {
+    const bridge = await openBridge(mint()); track(bridge.ws);
+    const reply = nextMessage(bridge.ws);
+    bridge.ws.send(JSON.stringify({ type: 'refresh', token: mint(patch) }));
+    assert.equal((await reply).type, 'refresh_rejected');
+  }
+});
+
+test('session checks enforce expiry and revocation while retaining legacy access', async () => {
+  const { active } = require('../lib/session');
+  const identity = { mode: 'jwt', exp: 100, jti: 'revoked-id' };
+  assert.equal(await active(identity, { isRevoked: async () => false }, 99999), true);
+  assert.equal(await active(identity, { isRevoked: async () => false }, 100000), false);
+  assert.equal(await active(identity, { isRevoked: async () => true }, 99999), false);
+  assert.equal(await active({ mode: 'secret' }, { isRevoked: async () => { throw Error('must not query'); } }), true);
+});
