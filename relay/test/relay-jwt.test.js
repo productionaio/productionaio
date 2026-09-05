@@ -593,3 +593,26 @@ test('session checks enforce expiry and revocation while retaining legacy access
   assert.equal(await active(identity, { isRevoked: async () => true }, 99999), false);
   assert.equal(await active({ mode: 'secret' }, { isRevoked: async () => { throw Error('must not query'); } }), true);
 });
+
+test('freshly refreshed operator can still control its original bridge', async () => {
+  const pid = crypto.randomUUID();
+  const bridge = await openBridge(mint(), { persistentId: pid }); track(bridge.ws);
+  const joined = await exchange('/operate', { type: 'join', token: mint(), persistentId: pid }, { keepOpen: true }); track(joined.ws);
+  const refreshed = nextMessage(joined.ws);
+  joined.ws.send(JSON.stringify({ type: 'refresh', token: mint() }));
+  assert.equal((await refreshed).type, 'refresh_ok');
+  const forwarded = new Promise(resolve => bridge.ws.on('message', raw => { const msg = JSON.parse(raw); if (msg.type === 'TEST_COMMAND') resolve(msg); }));
+  joined.ws.send(JSON.stringify({ type: 'TEST_COMMAND', id: 'permitted-command' }));
+  assert.equal((await forwarded).id, 'permitted-command');
+});
+
+test('a fresh operator cannot send control to a bridge whose token expired', async () => {
+  const exp = Math.floor(Date.now() / 1000) + 2;
+  const pid = crypto.randomUUID();
+  const bridge = await openBridge(mint({ exp }), { persistentId: pid }); track(bridge.ws);
+  const joined = await exchange('/operate', { type: 'join', token: mint(), persistentId: pid }, { keepOpen: true }); track(joined.ws);
+  await new Promise(r => setTimeout(r, exp * 1000 - Date.now() + 30));
+  const reply = nextMessage(joined.ws);
+  joined.ws.send(JSON.stringify({ type: 'TEST_COMMAND' }));
+  assert.equal((await reply).type, 'error');
+});
