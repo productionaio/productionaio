@@ -1,0 +1,16 @@
+# Test-only dependency set for `python3 -m unittest discover -s tests`.
+#
+# The light half of requirements.txt, and deliberately NOT `-r requirements.txt`:
+# that file also carries the autotrack stack (ultralytics → torch, hundreds of
+# megabytes) which no test imports and which would dominate every CI run.
+#
+# The autotrack package is import-safe by design — it degrades rather than
+# raising when torch is absent — so the suite runs complete without it. If a
+# test ever needs the heavy stack, install it in that job explicitly rather than
+# adding it here.
+visca-over-ip==0.5.1
+pyzmq==25.1.2
+PyATEMMax
+websockets>=12.0
+psutil>=5.9.0
+certifi

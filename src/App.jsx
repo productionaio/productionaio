@@ -1819,9 +1819,24 @@ function App() {
     const startRelayBridge = React.useCallback(async (bridgeName, persistentId) => {
         try {
             console.log(`🔗 Starting relay bridge: "${bridgeName}"`);
+            // Ask the main process for a relay session token (relay redesign,
+            // Phase 1). It owns the cache and the refresh timer, and in `auto`
+            // mode hands back the legacy shared secret if the mint fails — so
+            // RELAY.TOKEN is only the last resort, for the case where the whole
+            // IPC surface is missing (an older preload after a partial update).
+            let relayToken = RELAY.TOKEN;
+            try {
+                const cred = await window.electronAPI?.getRelayToken?.();
+                if (cred?.token) {
+                    relayToken = cred.token;
+                    console.log(`🔗 Relay bridge auth: ${cred.mode}${cred.reason ? ` (${cred.reason})` : ''}`);
+                }
+            } catch (e) {
+                console.warn('🔗 Relay token fetch failed, using the build-time secret:', e);
+            }
             const bridgeData = {
                 relay_url: RELAY.WS,
-                relay_token: RELAY.TOKEN,
+                relay_token: relayToken,
                 bridge_name: bridgeName || 'ProductionAIO',
                 metadata: {},
             };

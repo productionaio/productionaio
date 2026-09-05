@@ -10,6 +10,7 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron .",
+    "test": "node --test tests/*.test.js",
     "build:py": "cd py_backend && pyinstaller paio-backend.spec --clean --noconfirm",
     "fetch:go2rtc": "bash scripts/download-go2rtc.sh",
     "prebuild:mac": "npm run build:py && npm run fetch:go2rtc",
