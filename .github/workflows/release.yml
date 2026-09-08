@@ -300,14 +300,45 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $exe = Get-ChildItem dist\*.exe | Select-Object -First 1
-          # latest.yml for stable, beta.yml for a prerelease version
-          $yml = Get-ChildItem dist\*.yml -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.blockmap' } | Select-Object -First 1
-          Write-Host "Uploading $($exe.Name) to release $tag"
-          gh release upload $tag $exe.FullName --repo productionaio/productionaio --clobber
-          if ($yml) {
-            gh release upload $tag $yml.FullName --repo productionaio/productionaio --clobber
+
+          $exe = Get-ChildItem dist\*.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) {
+            Write-Host "::error::No .exe found in dist\ — the Windows build produced no installer."
+            exit 1
           }
+
+          # The Windows update feed is named after the channel electron-builder
+          # derives from the app version: latest.yml for a stable version,
+          # beta.yml / alpha.yml for a prerelease like 1.4.20-beta.1.
+          #
+          # Match those names EXACTLY. dist\ also contains electron-builder's
+          # own builder-debug.yml, which sorts before latest.yml alphabetically —
+          # a loose "first *.yml" glob silently picked builder-debug.yml for
+          # v1.4.20, so latest.yml was never attached to the release and
+          # sync-mirror.yml had nothing to promote. Windows customers stayed on
+          # v1.4.19 while Mac moved to v1.4.20.
+          $feeds = @(Get-ChildItem dist\*.yml -ErrorAction SilentlyContinue |
+                     Where-Object { $_.Name -match '^(latest|beta|alpha)\.yml$' })
+          if ($feeds.Count -ne 1) {
+            Write-Host "::error::Expected exactly one Windows update feed (latest/beta/alpha.yml) in dist\, found $($feeds.Count): $($feeds.Name -join ', '). Refusing to publish a release with no usable Windows feed."
+            Get-ChildItem dist\*.yml | ForEach-Object { Write-Host "  dist\$($_.Name)" }
+            exit 1
+          }
+          $yml = $feeds[0]
+
+          Write-Host "Uploading $($exe.Name) and $($yml.Name) to release $tag"
+          gh release upload $tag $exe.FullName $yml.FullName --repo productionaio/productionaio --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Fail the build if the feed did not actually land on the release —
+          # sync-mirror.yml looks it up by exact name and cannot promote what
+          # is not there.
+          $names = @(gh release view $tag --repo productionaio/productionaio --json assets --jq '.assets[].name')
+          if ($names -notcontains $yml.Name) {
+            Write-Host "::error::$($yml.Name) is not attached to release $tag after upload."
+            exit 1
+          }
+          Write-Host "  OK - $($yml.Name) is attached to $tag"
 
   # ── Publish + mirror sync (runs after both builds complete) ───────────────
   publish:
