@@ -27,6 +27,19 @@ jobs:
           echo "latest_mac_yml_id=$LATEST_MAC_YML_ID" >> $GITHUB_OUTPUT
           echo "latest_yml_id=$LATEST_YML_ID" >> $GITHUB_OUTPUT
           echo "Latest stable release: $LATEST_TAG"
+
+          # Both feeds are required. The push step below is guarded by
+          # [ -n "$ID" ], so a missing asset used to be skipped in silence:
+          # v1.4.20 shipped without latest.yml attached and Windows customers
+          # sat on the v1.4.19 feed for nine weeks. Fail here instead, where
+          # the cause ("latest.yml is not on the release") is obvious.
+          MISSING=""
+          [ -n "$LATEST_MAC_YML_ID" ] || MISSING="$MISSING latest-mac.yml"
+          [ -n "$LATEST_YML_ID" ]     || MISSING="$MISSING latest.yml"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Release $LATEST_TAG is missing update feed asset(s):$MISSING — cannot promote to updates.productionaio.com. Re-run the Release workflow's upload step for the affected platform."
+            exit 1
+          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
