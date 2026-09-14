@@ -47,10 +47,4 @@ jobs:
         with:
           node-version: '22'
       - name: Test
-        # --if-present, because the root `test` script arrives with the desktop
-        # half of relay Phase 1 (feat/relay-phase-1-jwt-client) and this
-        # workflow lands with the relay half. Without it this job would fail on
-        # `main` in the window between the two merges. It becomes a real gate
-        # the moment that script exists; the suite itself needs no deps
-        # (node --test over injected fakes), hence no npm ci.
-        run: npm test --if-present
+        run: npm test
