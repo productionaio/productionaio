@@ -1,90 +1,18 @@
-"""Allen & Heath Qu-16 / Qu-24 / Qu-32 adapter — the second real :class:`AudioConsole`.
+"""Allen & Heath Qu adapter over MIDI/TCP 51325.
 
-Built against the contract in :mod:`modules.audio.base`, on top of the pure
-wire layer in :mod:`modules.audio.frames.qu_midi`. Same shape as
-:mod:`modules.audio.x32`: async core, sync facade, local mirror, receipts
-rather than booleans, and a deny list that is a backstop rather than the
-primary defence.
+Corrected against Qu MIDI Protocol V1.9+ ISS.2 on 2026-09-13:
+https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf
+Inputs use strip bytes 20..3F. Mute release velocity zero is ignored; unmute
+uses 3F. Send taps use Pre=1, Post=0. The raw path accepts only complete
+supported messages because the documented remote shutdown is NRPN 5F, which
+cannot be blocked by SysEx-prefix rules.
 
-Three premises worth restating, because all three are the opposite of what a
-first look at this desk suggests
---------------------------------------------------------------------------
-**The protocol is documented.** A&H publish a thirteen-page spec — *Qu Mixer
-MIDI Protocol V1.9+ Iss.2* — for MIDI over TCP on port 51325. This adapter
-speaks that and nothing else. It is not a reverse-engineering exercise.
-
-**Qu-Pad does not block us.** Qu-Pad, Qu-You, Qu-Control and Mixing Station
-share a *different*, undocumented protocol on TCP 51326 with meters over UDP
-51324, and eight client slots between them. The V1.99 release notes say the
-single TCP MIDI connection is "in addition to" those. So this adapter costs
-the church nothing: the volunteer's tablet keeps its slot. We never open
-either app port — see :data:`~modules.audio.frames.qu_midi.QU_APP_PORTS`.
-
-**But there is exactly one MIDI connection, mixer-wide.** Two PAIO clients
-cannot both connect. That is why :class:`~modules.audio.base.ConsoleBroker`
-exists and why :attr:`broker_key` is keyed on the host: the venue holds one
-connection and fans out to N operators over the bridge.
-
-The three coroutines this desk forces on us
--------------------------------------------
-**Active Sense every 3 s.** The mixer emits ``FE`` every ~300 ms when idle.
-Once we have sent one ourselves it expects regular traffic from us forever
-after, and **twelve seconds of our silence closes the socket**. Three seconds
-is a quarter of that window, so three consecutive losses would be needed to
-cost us the connection — and on TCP a loss is a disconnect anyway.
-
-**Inbound watchdog, 12 s.** The other direction. The desk's own ``FE`` every
-300 ms means silence is unambiguous: a TCP connection that is open but has
-said nothing for twelve seconds is a desk that is gone, and a half-open socket
-is otherwise invisible until the next write fails.
-
-**Reconnect backoff.** On loss the mirror is demoted rather than cleared, so
-the operator keeps seeing the last-known desk with every control greyed.
-
-There is deliberately **no reconcile sweep**, unlike the X32. The X32 needs one
-because UDP loses datagrams silently; this is TCP, where a lost byte is a dead
-connection rather than a stale fader. The desk pushes full NRPN state once at
-handshake and deltas thereafter, and both arrive or the socket does not.
-
-What is deliberately not implemented in phase 1, and why
---------------------------------------------------------
-Everything here is gated on being able to *build the frame from a quoted byte
-format*. The protocol document lists more than this adapter drives; the gap is
-addressing detail the research note does not carry, and a plausible wrong NRPN
-address on this desk does not fail — it moves a different strip.
-
-* **Pan.** ``PARAM_PAN`` is quoted; the ``VX`` that selects a strip's own pan
-  is not. Sends state their index rule, pan does not.
-* **The non-input strip map.** Input channels are addressed as ``CH = n − 1``,
-  which is how every A&H desk numbers them and which the SQ document's own
-  worked examples corroborate (``Ip1`` = ``00``, ``Ip40`` = ``27``). The base
-  offsets for Mix, Group, Matrix, LR, DCA and mute-group *masters* are not in
-  the research note, so :meth:`QuAdapter._strip_byte` refuses them loudly
-  rather than guessing. This is hardware question #1 and the single change that
-  would unlock the most surface.
-* **EQ, dynamics, preamp gain, phantom power, channel names.** All documented
-  by A&H, none with a byte format in the research note. Absent from
-  :meth:`capabilities`, so the writes raise instead of landing somewhere
-  plausible.
-* **Meters.** Documented nowhere; they live on the app protocol, and reading
-  them would burn one of the eight slots the church's volunteers need. Phase 2
-  at the earliest, and strictly separate from this control path so it can fail
-  without taking control down.
-* **Scene store, library management, Qu-Drive.** Neither protocol path exposes
-  them.
-
-One capability is advertised ahead of its write path, on purpose:
-:attr:`~modules.audio.capabilities.Capability.MATRIX` on Qu-24/32/Pac/SB. The
-matrix is what the remote-operator monitor feed *should* use — it is a real
-independent mix, so the operator's ears do not go quiet when FOH pulls the
-room — and :meth:`plan_monitor_source` produces a matrix plan on those models
-and refuses on a Qu-16, which has no matrix at all. Addressing a matrix
-*strip* still raises :class:`~modules.audio.base.WriteRejected` naming the
-missing strip map, loudly, and ``test_qu_adapter.py`` pins that so it cannot
-rot into silence.
-
-Hardware verification is owed on several points; see :data:`HARDWARE_QUESTIONS`.
-Contact: admin@productionaio.com.
+This remains a draft adapter without a real-console validation. Non-input
+masters, pan, additional send destinations, metering and processing are
+outside phase 1. Fader taper/model metadata and handshake behavior still
+need full source reconciliation and a Qu-32 bench test; see HARDWARE_QUESTIONS.
+The existing async transport, broker, mirror and optimistic receipt contract
+are preserved. No connection is opened until a caller requests one.
 """
 
 from __future__ import annotations
@@ -174,63 +102,30 @@ RECONNECT_BACKOFF_S: Tuple[float, ...] = (0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0)
 #: surfaced by ``MIXER_CONNECT``, and reproduced in the PR body so they are
 #: tracked rather than forgotten. New Day Sanctuary runs a Qu-32.
 HARDWARE_QUESTIONS: Tuple[str, ...] = (
-    "Is an input channel's NRPN strip byte its number minus one (Ip1 = 0x00)? "
-    "Every A&H desk numbers them that way and the SQ document's examples "
-    "confirm it there, but the Qu note does not state it outright. Move ch/1 "
-    "and ch/16 and check the surface moves the same strips.",
-    "What are the NRPN strip bytes for the Mix, Group, Matrix and LR masters, "
-    "and for DCAs and mute groups? Nothing here can address them and that is "
-    "the single biggest gap — capture them off the desk and most of the rest "
-    "of this adapter follows.",
-    "Are the send VX indices the stated order 'Mix 1…9-10 / Grp / MTX / FX' "
-    "expanded from zero? Set ch/1's send to Mix 1 and to Mix 9-10 and read "
-    "the surface. This is the one derived table on a live write path.",
-    "On PARAM_SEND_TAP (0x50), is 0x00 pre-fade and 0x01 post-fade, or the "
-    "reverse? Post-fade on a remote-operator feed means every FOH move "
-    "changes what the operator is mixing.",
-    "Does the desk echo our own writes back on the same connection, or only "
-    "broadcast other clients' changes? We assume it does not echo, so our "
-    "writes stay OPTIMISTIC until the TTL. If it does echo, they will promote "
-    "to CONFIRMED on their own and nothing needs changing.",
-    "How many bytes is <Version> in the All-Call reply, and how does A&H "
-    "render it? We join the bytes with dots, so V1.90 arrives as '1.90' if it "
-    "is two bytes and '1.9.0' if it is three.",
-    "Does a Qu-24/32 have one stereo Matrix or more? The capability profile "
-    "says one; only the count is affected, not whether the matrix exists.",
-    "With Qu-Pad connected at the same time, does anything here contend? The "
-    "release notes say the MIDI connection is additional, but two humans on "
-    "one fader is a UX problem we should see before a church does.",
+    "Verify input strip byte 0x20 for ch/1 and 0x3F for ch/32 on a Qu-32 bench.",
+    "Verify Mix send VX 00..06, pre/post-fader behavior and unmute on hardware.",
+    "Reconcile the fader taper against the Qu table, not the SQ table; the "
+    "intermediate curve and low-end extrapolation are still unverified.",
+    "Reconcile BoxID profiles, matrix counts and firmware-version format "
+    "against the full Qu protocol and each supported model.",
+    "Validate handshake, initial sync, write echoes and reconnect with a real desk.",
+    "Validate coexistence with Qu-Pad before installation at a venue.",
 )
+
 
 
 # =====================================================================
 #  Safety — tier 1's backstop (design doc §9)
 # =====================================================================
 
-#: Frames this adapter must never emit.
-#:
-#: Tier 1 is that they have **no builder**:
-#: :func:`~modules.audio.frames.qu_midi.sysex` allow-lists the All-Call opcode
-#: and refuses every other, which blocks remote power-off without this package
-#: ever naming its opcode. These rules are the backstop on ``send_raw``, the
-#: one path that could route around a missing builder.
-#:
-#: They are byte-prefix rules because this protocol has no addresses — the
-#: whole safety surface is "which status byte, which opcode".
-#:
-#: **Ordered most-specific-first**, because :meth:`AudioConsole.is_denied`
-#: returns the first rule that matches and the reason it reports is what an
-#: engineer reads. ``qu_sysex_any`` subsumes the two above it; those exist so a
-#: refusal names the actual hazard rather than the catch-all — the same reason
-#: the X32 list spells out ``initall`` and ``initshow`` separately.
+#: SysEx/System Reset are blocked here. NRPN shutdown is separately excluded
+#: by the complete-message allow-list in _send_raw; prefixes alone cannot
+#: protect a stateful MIDI stream. Typed write handlers build supported frames.
 QU_DENY_RULES: Tuple[DenyRule, ...] = (
     DenyRule(
         name="qu_sysex_addressed",
-        reason="Allen & Heath's addressed SysEx block. Remote power-off became "
-               "reachable over MIDI at firmware V1.9 and would drop the desk "
-               "mid-service; its opcode is deliberately not enumerated "
-               "anywhere in this package, because denying the whole block "
-               "blocks it and whatever the next firmware puts beside it",
+        reason="Addressed SysEx is unsupported on the raw path; "
+               "the adapter sends only its internal All-Call handshake",
         byte_prefix=qu.SYSEX_HEADER,
     ),
     DenyRule(
@@ -557,8 +452,8 @@ class QuAdapter(AudioConsole):
         adapter's own code can walk around is not a rule.
 
         ``handshake=True`` is the single exemption, and it exists because
-        :data:`QU_DENY_RULES` denies the whole SysEx space in order to block a
-        remote-shutdown opcode we refuse to enumerate — which necessarily also
+        :data:`QU_DENY_RULES` denies the whole SysEx space to block
+        unsupported SysEx messages — which necessarily also
         catches the one SysEx we legitimately send. The exemption is narrow by
         construction: the only caller is :meth:`_send_all_call`, the only frame
         is :func:`~modules.audio.frames.qu_midi.all_call`, and that builder is
@@ -905,6 +800,9 @@ class QuAdapter(AudioConsole):
 
     # ── mirror ingest ───────────────────────────────────────────────
     def _ingest_mute(self, note: int, velocity: int) -> None:
+        # Qu protocol p.5: Note On velocity zero is a release, not unmute.
+        if velocity == 0:
+            return
         target = self._target_for_strip(note)
         if target is None:
             return
@@ -964,8 +862,8 @@ class QuAdapter(AudioConsole):
         """
         profile = self._profile
         limit = profile.channels if profile is not None else 32
-        if 0 <= strip < limit:
-            return Target("ch", strip + 1)
+        if 0x20 <= strip < 0x20 + limit:
+            return Target("ch", strip - 0x20 + 1)
         return None
 
     def _destination_for_index(self, index: Optional[int]) -> Optional[Target]:
@@ -997,16 +895,8 @@ class QuAdapter(AudioConsole):
     def _strip_byte(self, target: Target) -> int:
         """Normalized target → the NRPN strip byte / mute note.
 
-        **Input channels only.** Every A&H desk numbers ``Ip1`` at ``0x00`` and
-        counts up — the SQ protocol document's worked examples show ``Ip40`` at
-        ``0x27`` — so this one mapping is safe to assume and is hardware
-        question #1 all the same.
-
-        Everything else raises. The base offsets for Mix, Group, Matrix, LR,
-        DCA and mute-group masters are not in the research note, and on this
-        protocol a wrong strip byte is not a failed write: it is a *successful*
-        write to somebody else's channel. Refusing loudly is the only honest
-        option until those are captured off a desk.
+        Qu MIDI Protocol V1.9+ ISS.2 p.3 maps inputs 1..32 to 20..3F.
+        Other strip families remain outside this adapter's phase-1 support.
         """
         profile = self._profile
         if target.kind == "ch":
@@ -1015,13 +905,12 @@ class QuAdapter(AudioConsole):
                 raise WriteRejected(
                     f"{self._model_name()} has input channels 1-{limit}, "
                     f"got {target}")
-            return target.index - 1
+            return 0x20 + target.index - 1
         raise WriteRejected(
             f"{target} has no NRPN strip byte in this adapter's phase-1 map — "
             f"only input channels are addressable. The Mix, Group, Matrix, LR, "
-            f"DCA and mute-group master numbers are not in the protocol notes "
-            f"this adapter was built from, and guessing one would move a "
-            f"different strip on a live desk rather than fail. See "
+            f"DCA and mute-group master support is deferred until model "
+            f"capabilities and bench behavior are validated. See "
             f"HARDWARE_QUESTIONS.")
 
     def _model_name(self) -> str:
@@ -1285,16 +1174,43 @@ class QuAdapter(AudioConsole):
     #  The escape hatch
     # =================================================================
     async def _send_raw(self, payload: Union[str, bytes, bytearray]) -> WriteReceipt:
-        """Only reachable with ``allow_raw=True`` and past the deny list twice.
+        """Accept only complete, stateless messages from the supported subset.
 
-        Once in :meth:`AudioConsole.send_raw`, once in :meth:`_emit_frame`. The
-        second is not redundant — it is the one that also covers every frame
-        this adapter builds for itself.
+        The Qu shutdown command is NRPN parameter 5F (protocol p.8), not
+        SysEx. A prefix deny list misses it, including running-status forms
+        and messages split across calls. Refuse all fragments, concatenations
+        and unknown forms. Each allowed NRPN resets both selectors and both
+        data bytes; it cannot inherit a dangerous selector from a prior call.
         """
         if isinstance(payload, str):
-            raise WriteRejected(
-                "Qu raw frames are MIDI bytes, not text — pass bytes")
+            raise WriteRejected("Qu raw frames are MIDI bytes, not text")
         frame = bytes(payload)
+        if frame == b"\xfe":
+            allowed = True
+        else:
+            channel = self._require_channel()
+            allowed = False
+            if len(frame) == 3:
+                status, strip, velocity = frame
+                allowed = (status == (0x90 | channel)
+                           and self._target_for_strip(strip) is not None
+                           and 1 <= velocity <= 0x7F)
+            elif len(frame) == 12:
+                status = 0xB0 | channel
+                strip, param, value, index = frame[2], frame[5], frame[8], frame[11]
+                allowed = (frame[0::3] == bytes([status] * 4)
+                           and frame[1::3] == bytes.fromhex("63 62 06 26")
+                           and self._target_for_strip(strip) is not None
+                           and value < 0x80
+                           and ((param == 0x17 and index == 0x07)
+                                or (param == 0x20 and index <= 0x06)
+                                or (param in (0x50, 0x55) and index <= 0x06
+                                    and value in (0, 1))))
+        if not allowed:
+            raise WriteRejected("Qu raw MIDI requires one complete supported input "
+                                "fader, mute, Mix send or Active Sense message; "
+                                "fragments, running status and unknown parameters "
+                                "are refused (including shutdown NRPN 5F)")
         self._emit_frame(frame)
         return WriteReceipt(accepted=True, verified=False,
                             reason="raw MIDI — the desk acknowledges nothing "

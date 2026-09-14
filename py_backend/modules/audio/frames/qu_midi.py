@@ -28,45 +28,20 @@ Mutes are **not** NRPN on Qu — they are Note On/Off, velocity ``>= 0x40``
 meaning muted (:func:`velocity_to_mute`). On SQ the same operation is an NRPN.
 Reading across the two families is how you write a mute that unmutes.
 
-Three things this module refuses to build, on purpose
------------------------------------------------------
-Safety tier 1 of the design doc is an *absence*: the dangerous frame has no
-builder, because a deny-list you can bypass by writing bytes yourself is
-theatre.
+Supported scope and provenance
+------------------------------
+Qu MIDI Protocol V1.9+ ISS.2 is the reference:
+https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf
+The 2026-09-13 corrections use its input address base (p.3), nonzero unmute
+velocity (p.5) and send pre/post values (p.6). Mix destination indices 00..06
+are documented; additional destinations remain outside this adapter's scope.
+The intermediate fader taper still needs reconciliation against the Qu table.
 
-1. **Any addressed SysEx but the All-Call handshake.** :func:`sysex` allow-lists
-   :data:`SYSEX_ALLOWED_OPCODES`, and nothing else in this package calls it with
-   anything else. Remote power-off became reachable over MIDI at firmware V1.9
-   and powers the desk down mid-service. Its opcode is deliberately **not
-   enumerated here** — allow-listing the one opcode we need blocks the shutdown
-   without our having to name it, and blocks whatever the next firmware puts
-   beside it. Enumerating a blocklist of opcodes would be a list that has to be
-   maintained against a PDF nobody re-reads.
-2. **A bare Program Change.** :func:`scene_recall` is the only scene builder and
-   it always emits the two Bank Select controllers first; there is no function
-   here that emits ``CN SS`` on its own. The Qu ignores a Program Change unless
-   Bank 1 is selected, silently — an order-of-operations bug, not a bad value,
-   and therefore one that cannot be caught by looking at the byte you sent.
-3. **Meters.** They exist only on the undocumented app protocol
-   (:data:`QU_APP_PORTS`), which would burn one of the desk's eight app slots
-   that the church's volunteers need. Out of scope for phase 1 by decision, not
-   by omission.
-
-What is quoted and what is derived
-----------------------------------
-Quoted from the protocol document, via the research note: the port, the NRPN
-quartet, :data:`PARAM_FADER` with its index :data:`FADER_INDEX`,
-:data:`PARAM_SEND_LEVEL`, :data:`PARAM_SEND_TAP`, :data:`PARAM_SEND_ASSIGN`,
-the mute velocity threshold, the SysEx header, the All-Call and its reply, the
-End-Sync, Active Sense timing, and the three fader anchors ``00 = -inf``,
-``62 = 0 dB``, ``7F = +10 dB``.
-
-Derived, and marked as such everywhere it is used:
-:data:`SEND_DESTINATIONS` (the document states *which* destinations ``VX``
-selects and in what order, but not their numbers) and the interior of
-:data:`FADER_TAPER` between the three quoted anchors. Both are on
-``modules.audio.qu.HARDWARE_QUESTIONS``. Questions to admin@productionaio.com
-belong on the adapter PR.
+SysEx building is limited to discovery. This does NOT block remote shutdown:
+that command uses NRPN 5F (p.8). QuAdapter._send_raw accepts only complete
+supported messages and refuses fragments, concatenation and running status.
+The generic byte builders here must never be treated as authorization.
+Scenes always include Bank Select before Program Change. No meters are read.
 
 .. _companion-module-allenheath-qu:
    https://github.com/bitfocus/companion-module-allenheath-qu
@@ -185,13 +160,7 @@ class QuFrameError(QuMidiError):
 
 
 class QuDeniedOpcode(QuMidiError):
-    """A SysEx opcode outside :data:`SYSEX_ALLOWED_OPCODES`.
-
-    Safety tier 1. The remote-shutdown opcode is reachable over this protocol
-    from firmware V1.9 and is deliberately not enumerated anywhere in this
-    package — the allow-list blocks it, and everything beside it, without our
-    having to name it.
-    """
+    """A SysEx opcode outside the discovery-only allow-list."""
 
 
 class QuHandshakeError(QuMidiError):
@@ -241,19 +210,13 @@ PARAM_SEND_ASSIGN = 0x55
 
 #: ``VX`` for the strip's own fader. Quoted: "Fader is ID=17, VX=07".
 #:
-#: :data:`PARAM_PAN` has no builder in this module even though the document
-#: lists it, because the document states the parameter ID and says nothing
-#: about which ``VX`` selects the strip's own pan. Sends state their index
-#: rule; pan does not. A guessed index on a live write is the
-#: ``send_raw_visca`` failure with a fader attached, so pan is deferred rather
-#: than approximated — ``modules.audio.qu.QuAdapter`` does not advertise
-#: ``Capability.PAN``.
+#: Pan is not implemented in this phase, although the Qu documents its map.
 FADER_INDEX = 0x07
 
 #: Note velocity at or above this means **muted**. Quoted.
 MUTE_VELOCITY_THRESHOLD = 0x40
 MUTE_VELOCITY_ON = 0x7F
-MUTE_VELOCITY_OFF = 0x00
+MUTE_VELOCITY_OFF = 0x3F  # Qu protocol p.5: velocity zero is ignored
 
 #: Scene slots the desk holds. All 100 fit inside Bank 1, which is why
 #: :func:`scene_recall` always selects bank zero rather than computing one.
@@ -479,18 +442,13 @@ def fader_frame(channel: int, strip: int, db: float) -> Tuple[bytes, int]:
 
 
 # =====================================================================
-#  Send destinations — derived, and flagged everywhere it is used
+#  Send destinations — phase-1 Mix subset
 # =====================================================================
 
 #: ``(target kind, index)`` → the ``VX`` that selects it on a send parameter.
 #:
-#: **Derived.** The protocol document states that ``VX`` selects
-#: "Mix 1…9-10 / Grp / MTX / FX" — the destinations and their order, but not
-#: their numbers. This table expands that stated order from zero for the mix
-#: destinations only, and stops there: Groups come before Matrix in the
-#: document's ordering and this module does not know how many entries Groups
-#: occupy, so the Matrix index is not derivable and no entry is invented for
-#: it. A guessed matrix index is a monitor feed patched to a wedge.
+#: Qu MIDI Protocol V1.9+ ISS.2 p.6 maps Mix1..9-10 to VX 00..06.
+#: Only the existing Mix destinations are enabled in this phase.
 #:
 #: Qu's mixes are four mono then three stereo. Both legs of a stereo mix are
 #: one destination, so Mix 5 and Mix 6 share an index — sending "to Mix 6" and
@@ -521,17 +479,13 @@ def send_index(kind: str, index: int) -> int:
         known = ", ".join(f"{k}/{i}" for k, i in sorted(SEND_DESTINATIONS))
         raise QuFrameError(
             f"no Qu send index for {kind}/{index}; this adapter can address "
-            f"{known}. The protocol document orders VX as "
-            f"'Mix 1…9-10 / Grp / MTX / FX' without numbering it, so Group, "
-            f"Matrix and FX sends are not derivable and are deliberately "
-            f"absent rather than guessed") from None
+            f"{known}. Group, Matrix and FX send support is deferred "
+            f"until model-specific capabilities and bench behavior are validated") from None
 
 
-#: Pre/post-fade tap values on :data:`PARAM_SEND_TAP`. Derived from the
-#: parameter being a two-state flag; which of the two is PRE is on the
-#: hardware-verification list.
-TAP_PRE = 0x00
-TAP_POST = 0x01
+#: Qu MIDI Protocol V1.9+ ISS.2 p.6: Post=00, Pre=01.
+TAP_PRE = 0x01
+TAP_POST = 0x00
 
 
 def tap_value(pre_fader: bool) -> int:
@@ -633,12 +587,8 @@ OPCODE_END_SYNC = 0x14
 
 #: The only opcode :func:`sysex` will build. Safety tier 1.
 #:
-#: An allow-list rather than a blocklist, deliberately. Remote power-off
-#: arrived at firmware V1.9; a blocklist would have had to be updated for it,
-#: by someone who re-read the PDF, before the firmware reached a church. This
-#: needs no updating to keep blocking it, and keeps blocking whatever V2.0 adds
-#: beside it. The reply and End-Sync opcodes are *parsed*, never built, so they
-#: are not here.
+#: Only discovery is emitted as SysEx. Remote shutdown is NRPN and is
+#: excluded separately by the adapter's raw-message allow-list.
 SYSEX_ALLOWED_OPCODES = frozenset({OPCODE_ALL_CALL})
 
 
@@ -652,10 +602,7 @@ def sysex(opcode: int, target: int, *payload: int) -> bytes:
         raise QuDeniedOpcode(
             f"SysEx opcode 0x{opcode:02X} is not on the Qu allow-list "
             f"({', '.join(f'0x{o:02X}' for o in sorted(SYSEX_ALLOWED_OPCODES))}). "
-            f"Remote power-off is reachable over this protocol from firmware "
-            f"V1.9 and this package will not build an addressed SysEx it does "
-            f"not need — add a builder and an allow-list entry together, or "
-            f"not at all")
+            f"Only discovery SysEx is supported")
     body = bytes(_data_byte(b, "sysex payload byte") for b in payload)
     return (SYSEX_HEADER + bytes((_data_byte(target, "sysex target"),
                                   _data_byte(opcode, "sysex opcode")))

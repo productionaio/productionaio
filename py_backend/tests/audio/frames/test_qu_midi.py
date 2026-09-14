@@ -93,7 +93,7 @@ class TestMutePolarity(unittest.TestCase):
 
     def test_mute_true_is_the_top_of_the_velocity_range(self):
         self.assertEqual(qu.mute_to_velocity(True), 0x7F)
-        self.assertEqual(qu.mute_to_velocity(False), 0x00)
+        self.assertEqual(qu.mute_to_velocity(False), 0x3F)
 
     def test_velocity_is_read_as_a_threshold_not_an_equality(self):
         """Quoted: velocity ``>= 0x40`` is muted.
@@ -113,7 +113,7 @@ class TestMutePolarity(unittest.TestCase):
         """Not Note On/Note Off — the rule is about the velocity. A Note Off
         would be a key release rather than an unmute."""
         self.assertEqual(qu.mute_frame(0, 0x00, True), hexb("90 00 7f"))
-        self.assertEqual(qu.mute_frame(0, 0x00, False), hexb("90 00 00"))
+        self.assertEqual(qu.mute_frame(0, 0x00, False), hexb("90 00 3f"))
         self.assertEqual(qu.mute_frame(9, 0x0F, True), hexb("99 0f 7f"))
 
 
@@ -228,7 +228,7 @@ class TestSendDestinations(unittest.TestCase):
 
     def test_send_tap_and_assign_frames(self):
         self.assertEqual(qu.send_tap_frame(0, 0x00, "bus", 1, pre_fader=True),
-                         hexb("b0 63 00  b0 62 50  b0 06 00  b0 26 00"))
+                         hexb("b0 63 00  b0 62 50  b0 06 01  b0 26 00"))
         self.assertEqual(qu.send_assign_frame(0, 0x00, "bus", 1, assigned=True),
                          hexb("b0 63 00  b0 62 55  b0 06 01  b0 26 00"))
 

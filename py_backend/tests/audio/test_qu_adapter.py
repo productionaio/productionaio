@@ -171,7 +171,7 @@ class TestHandshake(QuAdapterCase):
                         f"the adapter sent traffic on a channel other than "
                         f"{channel}, which this desk would silently ignore")
                     self.assertEqual(self.stub.scene_recalls, [3])
-                    self.assertIsNotNone(self.stub.fader_byte(0))
+                    self.assertIsNotNone(self.stub.fader_byte(0x20))
                 finally:
                     await console.disconnect()
 
@@ -227,8 +227,8 @@ class TestHandshake(QuAdapterCase):
         End-Sync. That push is the only reason a Qu mirror is warm at all —
         there is no GET on this protocol to sweep with."""
         self.stub.initial_push = {
-            (0, qu.PARAM_FADER, qu.FADER_INDEX): qu.db_to_fader_byte(-6.0),
-            (4, qu.PARAM_FADER, qu.FADER_INDEX): qu.db_to_fader_byte(0.0),
+            (0x20, qu.PARAM_FADER, qu.FADER_INDEX): qu.db_to_fader_byte(-6.0),
+            (0x24, qu.PARAM_FADER, qu.FADER_INDEX): qu.db_to_fader_byte(0.0),
         }
         console = await self.connected()
         await self.drain()
@@ -300,7 +300,7 @@ class TestWrites(QuAdapterCase):
         console = await self.connected()
         await console.set_fader(Target("ch", 1), 0.0)
         await self.drain()
-        self.assertEqual(self.stub.fader_byte(0), 0x62)
+        self.assertEqual(self.stub.fader_byte(0x20), 0x62)
 
     async def test_the_receipt_carries_the_detent_not_the_request(self):
         """A 7-bit fader stores a step. A UI mirroring the request rather than
@@ -325,39 +325,40 @@ class TestWrites(QuAdapterCase):
         receipt = await console.set_fader(Target("ch", 1), MINUS_INF)
         self.assertEqual(receipt.value, MINUS_INF)
         await self.drain()
-        self.assertEqual(self.stub.fader_byte(0), 0x00)
+        self.assertEqual(self.stub.fader_byte(0x20), 0x00)
 
     async def test_mute_true_mutes_on_the_desk(self):
         console = await self.connected()
         await console.set_mute(Target("ch", 4), True)
         await self.drain()
-        self.assertIs(self.stub.mutes[3], True)
+        self.assertIs(self.stub.mutes[0x23], True)
         await console.set_mute(Target("ch", 4), False)
         await self.drain()
-        self.assertIs(self.stub.mutes[3], False)
+        self.assertIs(self.stub.mutes[0x23], False)
 
     async def test_a_send_writes_level_and_assignment_together(self):
         console = await self.connected()
         await console.set_send(Target("ch", 1), Target("bus", 1),
                                db=-10.0, on=True)
         await self.drain()
-        self.assertEqual(self.stub.send_byte(0, 0), qu.db_to_fader_byte(-10.0))
-        self.assertEqual(self.stub.state[(0, qu.PARAM_SEND_ASSIGN, 0)], 1)
+        self.assertEqual(self.stub.send_byte(0x20, 0), qu.db_to_fader_byte(-10.0))
+        self.assertEqual(self.stub.state[(0x20, qu.PARAM_SEND_ASSIGN, 0)], 1)
 
     async def test_a_send_tap_is_written_only_when_asked_for(self):
         console = await self.connected()
         await console.set_send(Target("ch", 1), Target("bus", 1), db=-10.0)
         await self.drain()
-        self.assertNotIn((0, qu.PARAM_SEND_TAP, 0), self.stub.state)
+        self.assertNotIn((0x20, qu.PARAM_SEND_TAP, 0), self.stub.state)
         await console.set_send(Target("ch", 1), Target("bus", 1),
                                tap=Tap.PRE_FADER)
         await self.drain()
-        self.assertEqual(self.stub.state[(0, qu.PARAM_SEND_TAP, 0)], qu.TAP_PRE)
+        self.assertEqual(self.stub.state[(0x20, qu.PARAM_SEND_TAP, 0)], qu.TAP_PRE)
 
     async def test_an_unaddressable_send_destination_is_refused_loudly(self):
-        """Matrix, Group and FX send indices are not derivable from the
-        document's stated ordering. A send that quietly went to Mix 1 instead
-        is a monitor wedge at full level."""
+        """Matrix, Group and FX send support is deferred in this phase.
+
+        A send that silently went to Mix 1 would reach a monitor wedge.
+        """
         console = await self.connected()
         with self.assertRaises(WriteRejected) as ctx:
             await console.set_send(Target("ch", 1), Target("mtx", 1), db=-10.0)
@@ -378,8 +379,8 @@ class TestWrites(QuAdapterCase):
     async def test_a_desk_originated_delta_promotes_the_mirror(self):
         """FOH moved a fader, or a Qu-Pad tablet did."""
         console = await self.connected()
-        self.transport.deliver(self.stub.delta_fader(0, -6.0))
-        self.transport.deliver(self.stub.delta_mute(2, True))
+        self.transport.deliver(self.stub.delta_fader(0x20, -6.0))
+        self.transport.deliver(self.stub.delta_mute(0x22, True))
         await self.drain()
         fader = console.get_fader(Target("ch", 1))
         self.assertIs(fader.confidence, Confidence.CONFIRMED)
@@ -417,13 +418,13 @@ class TestWrites(QuAdapterCase):
 
 class TestStripMap(QuAdapterCase):
 
-    async def test_input_channels_map_to_their_number_minus_one(self):
+    async def test_input_channels_map_to_20_through_3f(self):
         console = await self.connected()
         await console.set_fader(Target("ch", 1), 0.0)
         await console.set_fader(Target("ch", 32), 0.0)
         await self.drain()
-        self.assertIsNotNone(self.stub.fader_byte(0))
-        self.assertIsNotNone(self.stub.fader_byte(31))
+        self.assertIsNotNone(self.stub.fader_byte(0x20))
+        self.assertIsNotNone(self.stub.fader_byte(0x3F))
 
     async def test_master_strips_are_refused_rather_than_guessed(self):
         """**The load-bearing refusal.**
@@ -569,7 +570,7 @@ class TestSafety(QuAdapterCase):
         """Proof the deny rules are not simply refusing everything."""
         console = await self.connected(allow_raw=True)
         receipt = await console.send_raw(
-            qu.control_change(self.midi_channel, qu.CC_NRPN_MSB, 0x00))
+            bytes.fromhex("b5 63 20 b5 62 17 b5 06 62 b5 26 07"))
         self.assertTrue(receipt.accepted)
 
     def test_the_all_call_is_the_only_deny_check_exemption(self):

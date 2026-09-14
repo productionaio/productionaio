@@ -143,7 +143,8 @@ class QuStub:
 
         status = message.status & 0xF0
         if status == qu.STATUS_NOTE_ON and len(message.data) == 2:
-            self.mutes[message.data[0]] = qu.velocity_to_mute(message.data[1])
+            if message.data[1] != 0:  # protocol p.5: releases are ignored
+                self.mutes[message.data[0]] = message.data[1] >= 0x40
             return []
         if status == qu.STATUS_PROGRAM_CHANGE and len(message.data) == 1:
             return self._respond_program_change(message.data[0])
