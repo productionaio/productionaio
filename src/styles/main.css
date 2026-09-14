@@ -3709,30 +3709,25 @@ select option { background: var(--card-2); color: var(--fg); }
   background: var(--card-3);
 }
 
-/* Project list — a dense, continuous list rather than a stack of cards. Each
-   row is one hairline-separated line: name on the left, last-opened on the
-   right, actions revealed on hover. At 32px a row, a dozen projects fit
-   without scrolling; the old 44px carded rows fit five. */
+/* Full-width rows keep dates and actions aligned with the account rail. */
 .home-project-list {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
   padding: 6px 0 10px;
   display: flex;
   flex-direction: column;
-  /* Capped measure — full-bleed rows on a 27" monitor stranded the date a
-     foot away from the name it belongs to. */
   width: 100%;
-  max-width: 780px;
 }
 .home-project-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
   align-items: center;
-  gap: 12px;
-  padding: 0 16px;
-  /* 32px chased density too hard — at a normal working window the name and
-     timestamp were legible but uncomfortable. 50px gives the type room to sit
-     at a readable size while keeping the flat, hairline-separated list. */
-  height: 50px;
+  gap: 20px;
+  padding: 10px 18px;
+  min-height: 56px;
+  flex-shrink: 0;
+  box-sizing: border-box;
   border: none;
   border-bottom: 1px solid var(--line);
   background: transparent;
@@ -3741,9 +3736,7 @@ select option { background: var(--card-2); color: var(--fg); }
   position: relative;
 }
 .home-project-row:last-child { border-bottom: none; }
-.home-project-row:hover { background: var(--card-2); }
-/* Most-recent project gets a quiet neutral marker, not a colored badge —
-   the list is already sorted so it sits first. */
+.home-project-row:hover, .home-project-row:focus-within { background: var(--card-2); }
 .home-project-last::before {
   content: '';
   position: absolute;
@@ -3784,11 +3777,21 @@ select option { background: var(--card-2); color: var(--fg); }
 }
 .home-project-actions {
   display: flex;
-  gap: 4px;
-  opacity: 0;
-  transition: opacity 0.15s;
+  align-items: center;
+  gap: 8px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
 }
-.home-project-row:hover .home-project-actions { opacity: 1; }
+.home-project-actions .btn-row-action {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  color: var(--fg-muted);
+}
+.home-project-actions .btn-row-action:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
 
 .home-project-connecting { pointer-events: none; opacity: 0.6; }
 .home-project-connecting-overlay {
