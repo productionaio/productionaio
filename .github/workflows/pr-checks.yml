@@ -1,0 +1,50 @@
+name: PR checks
+
+# `relay/` is the auth boundary in front of every church's console, and until
+# this file landed on `main` nothing gated it — PRs merged on a "looks right"
+# read. Both jobs are the exact commands you run locally:
+#   cd relay && npm test
+#   npm test          (desktop, once the root script exists)
+#
+# The Python backend is deliberately NOT gated here. `python-matrix.yml` already
+# runs that suite on 3.11 and 3.14, and its own header asks for exactly one
+# owner of it rather than two workflows running the same tests. This file is
+# that resolution: the matrix keeps the backend, this keeps relay + desktop.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  relay:
+    name: relay tests
+    runs-on: ubuntu-latest
+    if: github.actor != 'dependabot[bot]'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install relay deps
+        working-directory: relay
+        # --ignore-scripts: nothing in the relay's dependency tree has a
+        # legitimate install hook, and this job runs on every PR.
+        run: npm ci --ignore-scripts
+      - name: Syntax check
+        working-directory: relay
+        run: find . -name node_modules -prune -o -name '*.js' -print | xargs -n1 node --check
+      - name: Test
+        working-directory: relay
+        run: npm test
+
+  desktop:
+    name: desktop tests
+    runs-on: ubuntu-latest
+    if: github.actor != 'dependabot[bot]'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test
+        run: npm test

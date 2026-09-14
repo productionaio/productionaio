@@ -103,6 +103,31 @@ the app. Its deploy is **`.github/workflows/relay-deploy.yml`** — this is the
 separate repo; see below). Don't confuse it with the website-deploy workflow that
 was removed from the dev tree.
 
+### Relay auth is mid-migration (redesign Phase 1)
+
+Two credentials are accepted, and **both must keep working** until the cut-over:
+
+- **Legacy** — the single shared `RELAY_SECRET`, baked into every binary via
+  the gitignored `src/secrets.js`. Every install ships the same string.
+  **Do not rotate it** while any v1.4.20 client is still out there; rotating
+  kicks every one of them.
+- **Session JWT** — 15-minute, tenant-scoped, RS256, minted by
+  `productionaio.com/api/relay/token`. `src/relay-credential.js` owns the
+  in-memory cache and the T−2min rollover; the relay verifies with public keys
+  only. Format spec lives in the **website** repo at
+  `docs/relay-token-spec.md`.
+
+`RELAY_AUTH_MODE` (env) picks the client behaviour: `auto` (default — JWT with
+fallback to the secret), `jwt` (no fallback; what the cut-over will make the
+default), `secret` (legacy only — the escape hatch if the new path misbehaves
+in front of a customer).
+
+The cut-over is driven by two counters, not a calendar. Check
+`GET /api/auth-stats` on the relay (needs the relay secret): when
+`accepted.legacySecret` and `legacyBridgeJoins` have both read zero for a week,
+the legacy branch in `relay/lib/auth.js` and the un-tenanted-bridge allowance in
+`relay/lib/scopes.js` can be deleted.
+
 ## Critical security notes for future Claude
 
 - **Preserve `sanitizeRelPath`** (`main.js:1979`) — the v1.4.14 path-traversal

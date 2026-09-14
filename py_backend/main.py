@@ -141,7 +141,7 @@ try:
     from modules import visca_brands
     from modules.atem_client import send_atem_command, initialize_atem_connection, disconnect_atem, get_atem_state, get_status as atem_get_status, get_atem_labels, set_atem_notify_fn
     from modules.api_server import start_api_server, stop_api_server, set_dispatch_fn, update_state, publish_event
-    from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state
+    from modules.ws_bridge import start_bridge, stop_bridge, broadcast_event, get_status as bridge_get_status, start_relay_client, stop_relay_client, update_relay_metadata, update_relay_project_state, refresh_relay_token
     from modules.network_scanner import scan_network, test_device as scanner_test_device, get_local_subnet, get_network_interfaces, probe_ptz_camera
     from modules.go2rtc_manager import ensure_hls_url, stop_go2rtc
     from modules.gostream_client import (
@@ -1548,6 +1548,24 @@ def dispatch_command(cmd_type, data):
             response["message"] = f"Relay bridge starting: {bridge_name}"
         except Exception as e:
             response = {"status": "error", "message": f"Failed to start relay bridge: {str(e)}"}
+
+    elif cmd_type == 'REFRESH_RELAY_TOKEN':
+        # In-band relay credential swap (relay redesign, Phase 1). The desktop
+        # main process owns the token cache and pushes a fresh one down at
+        # T-2min; we send it over the already-open relay socket so the church's
+        # bridge registration and join code survive the rollover.
+        #
+        # "No live socket" is reported as ok, not as an error: the new token has
+        # still been stored and the next reconnect will register with it. Only a
+        # missing token is a real failure.
+        new_token = data.get('relay_token', '')
+        if not new_token:
+            response = {"status": "error", "message": "relay_token required"}
+        else:
+            pushed = refresh_relay_token(new_token)
+            response["message"] = ("Relay token refreshed in-band" if pushed
+                                   else "Relay token stored; no live relay socket to push it to")
+            response["pushed"] = pushed
 
     elif cmd_type == 'UPDATE_RELAY_METADATA':
         try:

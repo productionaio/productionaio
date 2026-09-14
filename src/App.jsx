@@ -1819,9 +1819,14 @@ function App() {
     const startRelayBridge = React.useCallback(async (bridgeName, persistentId) => {
         try {
             console.log(`🔗 Starting relay bridge: "${bridgeName}"`);
+            // Main owns both JWT acquisition and permitted migration fallback.
+            // An empty credential is a denial, never permission to reuse a secret.
+            const cred = await window.electronAPI?.getRelayToken?.();
+            if (!cred?.token) throw new Error(cred?.reason || 'Relay authorization required. Sign in and try again.');
+            const relayToken = cred.token;
             const bridgeData = {
                 relay_url: RELAY.WS,
-                relay_token: RELAY.TOKEN,
+                relay_token: relayToken,
                 bridge_name: bridgeName || 'ProductionAIO',
                 metadata: {},
             };
@@ -2378,6 +2383,7 @@ function App() {
                     bridgeStatus={bridgeStatus}
                     savedBridges={savedBridges}
                     connectedOperators={connectedOperators}
+                    authStatus={authStatus}
                 />
             )}
 
@@ -2410,6 +2416,46 @@ function App() {
                     onStoreScene={connectedChurch && !connectedChurch._relay ? handleStoreScene : null}
                     onRecallScene={connectedChurch ? handleRecallScene : null}
                     onSceneNamesChange={connectedChurch && !connectedChurch._relay ? handleSceneNamesChange : null}
+                    hasAtem={!!connectedChurch?.atem_ip}
+                    hasCameras={cameras.length > 0}
+                    tally={(() => {
+                        // ON AIR is derived from the connected switcher's real
+                        // program bus — never faked. ATEM wins when configured,
+                        // otherwise whichever switcher the project uses.
+                        if (connectedChurch?.atem_ip) {
+                            const me = atemState?.mes?.['0'] || {};
+                            const connected = !!atemState && Object.values(deviceStatus.atem || {}).some(v => v.status === 'connected');
+                            return {
+                                connected,
+                                program: me.program ?? null,
+                                label: me.program != null ? (sourceLabels[me.program] || `IN ${me.program}`) : '',
+                                ftb: !!me.ftb,
+                            };
+                        }
+                        if (connectedChurch?.tricaster_ip) {
+                            const tcId = connectedChurch?.tricaster_id || 'tricaster1';
+                            const connected = !!tcState?.connected || deviceStatus.tricaster?.[tcId]?.status === 'connected';
+                            const pgm = tcState?.program ?? null;
+                            return {
+                                connected,
+                                program: pgm,
+                                label: pgm != null ? ((tcState?.labels || {})[String(pgm)] || `Input ${pgm}`) : '',
+                                ftb: false,
+                            };
+                        }
+                        if (connectedChurch?.gostream_ip) {
+                            const gsId = connectedChurch?.gostream_id || 'gostream1';
+                            const connected = !!gsState?.connected || deviceStatus.gostream?.[gsId]?.status === 'connected';
+                            const pgm = gsState?.program ?? null;
+                            return {
+                                connected,
+                                program: pgm,
+                                label: pgm != null ? `Input ${pgm}` : '',
+                                ftb: false,
+                            };
+                        }
+                        return null;
+                    })()}
                 >
                     {/* ─── Remote Project Picker (operator, no project loaded) ─── */}
                     {connectedChurch?._relay && !connectedChurch.atem_ip && cameras.length === 0 && !showWizard ? (
@@ -2479,6 +2525,14 @@ function App() {
                             )}
                         <div className={`v1-workspace${localControlDisabled ? ' controls-disabled' : ''}`}>
 
+                          {/* Deck column A — PTZ. Column B holds every configured
+                              switcher, stacked. The old CSS grid pinned all three
+                              switcher cards to the same cell (grid-column:2 /
+                              grid-row:1), so a project with both an ATEM and a
+                              TriCaster rendered them on top of each other; the
+                              flex deck stacks them instead. */}
+                          <div className="v1-dcol v1-dcol-ptz">
+
                             {/* PTZ Card */}
                             {cameras.length > 0 ? (
                                 <V1PTZCard
@@ -2531,6 +2585,12 @@ function App() {
                                     </div>
                                 </div>
                             )}
+
+                          </div>
+
+                          <V1Gutter axis="v" />
+
+                          <div className="v1-dcol v1-dcol-switchers">
 
                             {/* ATEM Card */}
                             {connectedChurch?.atem_ip ? (
@@ -2589,6 +2649,7 @@ function App() {
                                 );
                             })()}
 
+                          </div>
                         </div>
                         {/* Scenes rail is a *sibling* of .v1-workspace inside the wrap so it
                             always renders — moving it out of the grid means the wrap's

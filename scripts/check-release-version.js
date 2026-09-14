@@ -1,0 +1,10 @@
+'use strict';
+const assert = require('node:assert/strict');
+const pkg = require('../package.json');
+const lock = require('../package-lock.json');
+const tag = process.env.RELEASE_TAG;
+assert.match(tag || '', /^v\d+\.\d+\.\d+(?:-(?:beta|alpha|rc)\.\d+)?$/, 'Release must run from a version tag');
+assert.equal(tag, `v${pkg.version}`, 'Tag must match the packaged app version');
+assert.equal(lock.version, pkg.version, 'Lockfile version must match');
+assert.equal(lock.packages[''].version, pkg.version, 'Root lockfile package version must match');
+console.log(`Validated ${tag}`);

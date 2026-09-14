@@ -18,7 +18,7 @@
    without per-file rewrites. New code should reach for the primary tokens.
 */
 
-@import url('https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import url('fonts.css');
 
 :root {
   /* ── Primary tokens — aligned with workspace.css so legacy and workspace
@@ -3351,11 +3351,11 @@ select option { background: var(--card-2); color: var(--fg); }
 
 /* ── Relay Section (left) ── */
 .home-relay-section {
-  flex: 0 0 320px;
+  flex: 0 0 252px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 16px;
+  gap: 12px;
+  padding: 12px;
   background: var(--bg);
   border-right: 1px solid var(--line);
   overflow-y: auto;
@@ -3367,20 +3367,20 @@ select option { background: var(--card-2); color: var(--fg); }
   overflow: hidden;
 }
 .home-relay-your-code {
-  padding: 20px 16px;
+  padding: 12px 14px;
   text-align: center;
 }
 .home-relay-label {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 500;
-  color: var(--fg-muted);
+  color: var(--fg-dim);
   text-transform: uppercase;
   letter-spacing: 0.12em;
-  margin-bottom: 10px;
+  margin-bottom: 5px;
 }
 .home-relay-code {
-  font-size: 22px;
+  font-size: 19px;
   font-weight: 600;
   font-family: var(--font-mono);
   color: var(--fg);
@@ -3392,12 +3392,6 @@ select option { background: var(--card-2); color: var(--fg); }
   font-size: 13px;
   font-weight: 500;
   letter-spacing: 0.1em;
-}
-.home-relay-hint {
-  font-size: 10.5px;
-  color: var(--fg-dim);
-  margin-top: 6px;
-  line-height: 1.5;
 }
 .home-relay-divider {
   height: 1px;
@@ -3507,13 +3501,6 @@ select option { background: var(--card-2); color: var(--fg); }
   gap: 6px;
   flex-wrap: wrap;
 }
-.home-operators-label {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--fg-dim);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
 .home-operator-badge {
   padding: 2px 8px;
   border-radius: 3px;
@@ -3584,20 +3571,121 @@ select option { background: var(--card-2); color: var(--fg); }
   background: var(--bg);
   overflow: hidden;
 }
-.home-projects-header {
+/* ── Account rail (right) ──────────────────────────────────────────────────
+   Occupies the dead column to the right of the project list. Flat and
+   hairline-separated to match the list — no cards, no panel chrome. */
+.home-account-section {
+  flex: 0 0 236px;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+  min-width: 0;
+}
+.home-account-block {
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.home-account-block:last-of-type { border-bottom: none; }
+.home-account-section .home-section-label {
+  margin-bottom: 6px;
+}
+.home-account-email {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-account-anon { color: var(--fg-dim); }
+
+.home-account-status {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 16px;
-  height: 44px;
-  border-bottom: 1px solid var(--line);
-  background: #0d1014;
+  gap: 7px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+}
+.home-account-dot {
+  width: 7px; height: 7px;
+  border-radius: 50%;
   flex-shrink: 0;
+  background: currentColor;
 }
-.home-projects-actions {
-  display: flex;
+/* Brand tones: green fine, amber attention, red blocked. */
+.home-account-status.tone-ok   { color: var(--preview); }
+.home-account-status.tone-warn { color: #d4a72c; }
+.home-account-status.tone-bad  { color: var(--program); }
+.home-account-status.tone-dim  { color: var(--fg-dim); }
+.home-account-detail {
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-muted);
+  letter-spacing: 0.01em;
+}
+.home-account-offline { color: #d4a72c; }
+
+.home-account-link {
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-strong);
+}
+.home-account-link:hover { color: var(--fg); text-decoration-color: var(--fg-muted); }
+
+.home-account-signout {
+  margin-top: auto;
+  padding: 10px 0 0;
+  background: none;
+  border: none;
+  border-top: 1px solid var(--line);
+  color: var(--fg-dim);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+.home-account-signout:hover { color: var(--program); }
+
+/* The projects header bar is gone — "New project" / import moved up into the
+   top bar, so the list starts immediately and gains a row of vertical space. */
+
+/* Primary CTA. The one prominent action on this screen; everything else here
+   is a quiet icon button. */
+.home-cta {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  background: var(--program);
+  border: 1px solid var(--program);
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.12s;
 }
+.home-cta:hover { filter: brightness(1.12); }
+
 .home-action-btn {
   display: flex;
   align-items: center;
@@ -3621,30 +3709,48 @@ select option { background: var(--card-2); color: var(--fg); }
   background: var(--card-3);
 }
 
-/* Project list */
+/* Project list — a dense, continuous list rather than a stack of cards. Each
+   row is one hairline-separated line: name on the left, last-opened on the
+   right, actions revealed on hover. At 32px a row, a dozen projects fit
+   without scrolling; the old 44px carded rows fit five. */
 .home-project-list {
   flex: 1;
   overflow-y: auto;
-  padding: 10px;
+  padding: 6px 0 10px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  /* Capped measure — full-bleed rows on a 27" monitor stranded the date a
+     foot away from the name it belongs to. */
+  width: 100%;
+  max-width: 780px;
 }
 .home-project-row {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
-  border-radius: 4px;
-  border: 1px solid var(--line);
-  background: var(--card);
+  padding: 0 16px;
+  /* 32px chased density too hard — at a normal working window the name and
+     timestamp were legible but uncomfortable. 50px gives the type room to sit
+     at a readable size while keeping the flat, hairline-separated list. */
+  height: 50px;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
   cursor: pointer;
-  transition: background 0.12s, border-color 0.12s;
+  transition: background 0.1s;
   position: relative;
 }
-.home-project-row:hover { background: var(--card-2); border-color: var(--line-strong); }
-.home-project-last {
-  border-left: 2px solid var(--active);
+.home-project-row:last-child { border-bottom: none; }
+.home-project-row:hover { background: var(--card-2); }
+/* Most-recent project gets a quiet neutral marker, not a colored badge —
+   the list is already sorted so it sits first. */
+.home-project-last::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 6px; bottom: 6px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--fg-muted);
 }
 .home-project-main {
   display: flex;
@@ -3654,25 +3760,14 @@ select option { background: var(--card-2); color: var(--fg); }
   min-width: 0;
 }
 .home-project-name {
-  font-size: 12.5px;
+  font-family: var(--font-sans);
+  font-size: 14.5px;
   font-weight: 500;
+  letter-spacing: -0.01em;
   color: var(--fg);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.home-project-recent {
-  padding: 1px 6px;
-  border-radius: 2px;
-  background: var(--active-soft);
-  border: 1px solid #2a4276;
-  color: #8aaaff;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  flex-shrink: 0;
 }
 .home-project-meta {
   display: flex;
@@ -3680,17 +3775,12 @@ select option { background: var(--card-2); color: var(--fg); }
   gap: 12px;
   flex-shrink: 0;
 }
-.home-project-devices {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--fg-muted);
-  letter-spacing: 0.04em;
-}
 .home-project-date {
   font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--fg-dim);
-  letter-spacing: 0.04em;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
 }
 .home-project-actions {
   display: flex;

@@ -44,6 +44,29 @@ desk, greyed — and reconnect retries on a bounded backoff.
 **Staggered reconcile** is inherited: ``refresh(mode="staggered")`` walks
 :meth:`StateMirror.reconcile_slice` so a dropped delta self-heals.
 
+Who a datagram is from
+----------------------
+Every inbound datagram is one of three things, and the console spells all
+three identically — same address, same type tag, same float:
+
+1. the answer to a GET we just sent (a read-back, or discovery);
+2. the answer to a GET we sent *before* we wrote to that leaf — the connect
+   sweep has ~240 of these in flight for five seconds after ``connect()``;
+3. another operator's change, pushed to us because we hold ``/xremote``.
+
+The first two are told apart by *time*: :class:`_ReplyWaiter` (#73) resolves
+a read-back only from a datagram that arrived after that read-back's own GET
+reached the wire. The second and third are told apart by *generation*:
+:class:`_IssuedGet` records what the desk had been told when each GET went
+out, so a reply that cannot reflect a write the operator has already
+committed to is recognisable as our own stale echo and dropped. Anything the
+adapter has nothing outstanding to explain is case 3, and lands CONFIRMED —
+which is what makes a second operator on the desk work at all.
+
+Getting this wrong in either direction is a real fault: believe too much and
+the connect sweep rolls an operator's mute back at CONFIRMED confidence,
+believe too little and the mirror silently stops tracking everyone else.
+
 Safety
 ------
 Every outbound frame is built by :meth:`X32Adapter._frame`, and that function
@@ -146,6 +169,7 @@ __all__ = [
     "XREMOTE_INTERVAL_S",
     "XREMOTE_EXPIRY_S",
     "METER_REARM_S",
+    "GET_REPLY_WINDOW_S",
     "MINIMUM_FIRMWARE",
     "X32_DENY_RULES",
     "HARDWARE_QUESTIONS",
@@ -183,6 +207,16 @@ MINIMUM_FIRMWARE: Tuple[int, int] = (4, 0)
 #: How long a tier-3 read-back waits before giving up and reporting the write
 #: as accepted-but-unverified. Short: the REP loop is behind this.
 READ_BACK_TIMEOUT_S = 0.5
+
+#: How long an issued GET stays credited with the reply it is owed. A
+#: datagram arriving inside this window may be that reply; one arriving after
+#: it is treated as unsolicited news from the desk. Deliberately longer than
+#: :data:`READ_BACK_TIMEOUT_S`, which bounds how long *we* are willing to
+#: wait: a sweep GET's reply queues behind ~240 others in the console's
+#: output and can lag well past the point a read-back has given up, and
+#: crediting it late is strictly safer than mistaking it for another
+#: operator's change.
+GET_REPLY_WINDOW_S = 2.0
 
 #: Connect-time ``/info`` wait.
 INFO_TIMEOUT_S = 2.0
@@ -373,7 +407,7 @@ class UdpX32Transport(X32Transport):
 
     async def open(self, on_datagram: Callable[[bytes], None],
                    on_lost: Callable[[Optional[BaseException]], None]) -> None:
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         transport, _protocol = await loop.create_datagram_endpoint(
             lambda: _UdpProtocol(on_datagram, on_lost),
             remote_addr=(self.host, self.port),
@@ -525,6 +559,100 @@ async def _default_sleep(seconds: float) -> None:
     await asyncio.sleep(seconds)
 
 
+#: One entry in a send lane: the frame, the hook to run once it is on the
+#: wire, and the leaf it writes (``None`` when it writes nothing).
+_QueuedFrame = Tuple[bytes, Optional[Callable[[], None]], Optional[str]]
+
+
+def _write_address_of(frame: bytes) -> Optional[str]:
+    """The leaf a frame writes, or ``None`` if the frame is not a write.
+
+    The console's own rule, read straight off the wire: a datagram carrying
+    arguments is a write, one carrying none is a bare-address GET. Every
+    outbound frame is classified here rather than at the twelve places that
+    build one, so raw passthrough bytes are classified on the same terms as
+    an adapter-built fader move.
+
+    Only the leading null-terminated address is read — the arguments are
+    never decoded, because whether there *are* any is the entire question.
+    """
+    end = frame.find(b"\x00")
+    if end <= 0:
+        return None
+    padded = end + 1
+    while padded % 4:
+        padded += 1
+    if len(frame) <= padded:
+        return None                     # address and nothing else — a GET
+    try:
+        return frame[:end].decode("ascii")
+    except UnicodeDecodeError:          # pragma: no cover - encode rejects these
+        return None
+
+
+class _ReplyWaiter:
+    """One awaited GET, and the reply it is allowed to accept.
+
+    OSC over UDP carries no request id, so the only correlation available is
+    time: a reply may answer *our* GET only if it arrived after that GET was
+    actually put on the wire. ``armed`` is what records that, and the pacer
+    sets it in the same synchronous breath as :meth:`X32Transport.send` — not
+    on a later turn of the loop, which would let the reply overtake the arming
+    and strand the future until it timed out.
+
+    Without this, any datagram at the address resolved the oldest waiter, so a
+    reply to the connect-time reconcile sweep — a GET issued *before* the write
+    the read-back is verifying — satisfied the read-back and confirmed the
+    pre-write value. That is the ``set_mute(False)`` → ``get_mute() is True``
+    defect: a read-back that verified a stale reading as CONFIRMED.
+    """
+
+    __slots__ = ("future", "armed")
+
+    def __init__(self, future: "asyncio.Future") -> None:
+        self.future = future
+        self.armed = False
+
+    def arm(self) -> None:
+        """Called by the pacer once this waiter's GET has reached the wire."""
+        self.armed = True
+
+    def claims(self) -> bool:
+        """True if this waiter may take the datagram now being dispatched."""
+        return self.armed and not self.future.done()
+
+
+class _IssuedGet:
+    """One GET on the wire, and the state of the leaf when it went out.
+
+    :class:`_ReplyWaiter` settled *which request* a datagram answers. This
+    settles *whether the answer is still true*, which is a different
+    question and the one the connect sweep gets wrong.
+
+    ``generation`` is the leaf's write counter at the instant the GET reached
+    the transport. If the leaf has been written since — its generation has
+    moved on — then whatever the desk is about to say describes the value we
+    replaced, not the one we set. That reply is byte-identical to another
+    operator's ``/xremote`` delta, so nothing on the wire can separate them;
+    the generation is the only witness that we asked the question before we
+    changed the answer.
+
+    ``expires_at`` bounds the credit. UDP loses replies, and a GET still
+    owed an answer that will never come must not suppress its leaf forever.
+    """
+
+    __slots__ = ("generation", "expires_at", "waiter")
+
+    def __init__(self, generation: int, expires_at: float,
+                 waiter: Optional[_ReplyWaiter]) -> None:
+        self.generation = generation
+        self.expires_at = expires_at
+        #: ``None`` for the connect sweep and the staggered reconcile, which
+        #: fire GETs nobody awaits — their replies exist only to feed the
+        #: mirror, and they are exactly the ones that revert a write.
+        self.waiter = waiter
+
+
 # =====================================================================
 #  The adapter
 # =====================================================================
@@ -599,12 +727,30 @@ class X32Adapter(AudioConsole):
         # Two lanes, one pacer. An operator's mute must not queue behind a
         # 250-datagram reconcile sweep — at the wire budget that is five
         # seconds, which is five seconds of a hot mic.
-        self._urgent: "deque[bytes]" = deque()
-        self._bulk: "deque[bytes]" = deque()
+        # Each entry is (frame, on_sent, write_address). ``on_sent`` is the
+        # hook a GET uses to learn it is genuinely on the wire;
+        # ``write_address`` is the leaf a write frame changes, and is what
+        # the pacer bumps a generation for. Both are ``None`` for the frames
+        # that are neither — ``/xremote``, a meter re-arm.
+        self._urgent: "deque[_QueuedFrame]" = deque()
+        self._bulk: "deque[_QueuedFrame]" = deque()
         self._wake: Optional[asyncio.Event] = None
         self._last_send_at = float("-inf")
         self._tasks: Dict[str, "asyncio.Task"] = {}
-        self._pending: Dict[str, List["asyncio.Future"]] = {}
+        self._pending: Dict[str, List[_ReplyWaiter]] = {}
+        # Per-leaf write counters and the GETs currently owed a reply.
+        # Together these are what tells our own stale sweep reply apart from
+        # another operator's delta — see :class:`_IssuedGet`.
+        #
+        # Two counters because a write has two moments and they are not the
+        # same instant. ``_generation`` counts writes the operator has
+        # *committed to* — the mirror went OPTIMISTIC the moment the frame was
+        # queued, and that value is the one a reply must not silently undo.
+        # ``_wire_generation`` counts writes the desk has actually *received*,
+        # which bounds what any reply can possibly be reporting.
+        self._generation: Dict[str, int] = {}
+        self._wire_generation: Dict[str, int] = {}
+        self._inflight: Dict[str, List[_IssuedGet]] = {}
         self._meter_subs: Dict[int, Tuple[Tuple[int, ...], float,
                                           Callable[[MeterFrame], None]]] = {}
         self._closing = False
@@ -616,6 +762,9 @@ class X32Adapter(AudioConsole):
         self.disconnect_calls = 0
         self.reconnect_attempts = 0
         self.sent_frames: List[bytes] = []
+        #: Replies dropped because our own write overtook the GET that asked
+        #: for them. Non-zero means the sweep tried to revert somebody.
+        self.stale_replies_dropped = 0
 
     # ── identity ────────────────────────────────────────────────────
     @staticmethod
@@ -713,19 +862,38 @@ class X32Adapter(AudioConsole):
     # =================================================================
     #  Transport plumbing and the send pacer
     # =================================================================
-    def _transmit(self, frame: bytes, bulk: bool = False) -> None:
+    def _transmit(self, frame: bytes, bulk: bool = False,
+                  on_sent: Optional[Callable[[], None]] = None) -> None:
         """Hand a built frame to the pacer. Never blocks, never sends inline.
 
         ``bulk=True`` is for reconcile sweeps — everything an operator or a
         read-back is waiting on goes in the urgent lane and overtakes them.
+
+        ``on_sent`` runs synchronously the instant the frame leaves for the
+        transport, and never if it does not. A read-back uses it to arm its
+        waiter, which is the difference between correlating a reply to a
+        request and taking whichever datagram happens to land first.
+
+        A write's leaf is classified here, once, for both generations: the
+        leaf's own is bumped now, because queueing is when the mirror took
+        the operator's value; the wire generation is bumped by the pacer,
+        because that is when the desk got it. Keeping them apart is the whole
+        fix — queue order is not send order (the urgent lane overtakes the
+        bulk one, and the pacer may already be holding a popped sweep GET),
+        and a reply landing between the two moments is exactly the datagram
+        that used to revert the write.
         """
         wake = self._wake
         if wake is None:
             raise ConsoleUnreachable(f"{self.name} has no open transport")
-        (self._bulk if bulk else self._urgent).append(frame)
+        write_address = _write_address_of(frame)
+        if write_address is not None:
+            self._bump_generation(write_address)
+        (self._bulk if bulk else self._urgent).append(
+            (frame, on_sent, write_address))
         wake.set()
 
-    async def _next_frame(self) -> bytes:
+    async def _next_frame(self) -> _QueuedFrame:
         """Urgent lane first, then bulk, then wait. Single consumer by design."""
         while True:
             if self._urgent:
@@ -746,7 +914,7 @@ class X32Adapter(AudioConsole):
         of commands that were accepted by the socket and applied by nobody.
         """
         while True:
-            frame = await self._next_frame()
+            frame, on_sent, write_address = await self._next_frame()
             gap = self._pace_clock() - self._last_send_at
             if gap < self._min_send_interval:
                 await self._sleep(self._min_send_interval - gap)
@@ -757,6 +925,16 @@ class X32Adapter(AudioConsole):
             try:
                 transport.send(frame)
                 self.sent_frames.append(frame)
+                if write_address is not None:
+                    # The desk has the new value as of this line, so a GET
+                    # issued from here on can legitimately report it.
+                    self._bump_wire_generation(write_address)
+                if on_sent is not None:
+                    # Synchronous, and after the send: a reply cannot be
+                    # dispatched before this returns, so a waiter is never
+                    # armed too late to claim its own answer, and never
+                    # stamped with a generation older than its own request.
+                    on_sent()
             except Exception as exc:            # pragma: no cover - see below
                 # A send error on a datagram socket means the desk is gone;
                 # there is nothing to retry against and nothing to raise to.
@@ -916,10 +1094,18 @@ class X32Adapter(AudioConsole):
         self._wake = None
         self._urgent.clear()
         self._bulk.clear()
+        self._inflight.clear()
+        # Records cannot survive — the socket that owed those replies is
+        # gone. Generations only ever count up, so they are kept; the wire
+        # generation is caught up to the committed one because a queued write
+        # that never made it out is a write the desk will never confirm, and
+        # leaving the two apart would mark every reply to the *next* connect
+        # sweep stale forever and blind those leaves permanently.
+        self._wire_generation = dict(self._generation)
         for waiters in list(self._pending.values()):
-            for future in waiters:
-                if not future.done():
-                    future.cancel()
+            for waiter in waiters:
+                if not waiter.future.done():
+                    waiter.future.cancel()
         self._pending.clear()
 
     async def _transport_ping(self) -> float:
@@ -997,18 +1183,138 @@ class X32Adapter(AudioConsole):
             print(f"  🎚️  {self.name}: error handling {message.address}: {exc}",
                   flush=True)
 
+    # ── issued-at generations ───────────────────────────────────────
+    def _bump_generation(self, address: str) -> int:
+        """A write to this leaf has been committed: the mirror now holds a
+        value no reply already in flight can be reporting.
+
+        Called when the frame is **queued**, not when it is sent, because
+        that is when the operator's value entered the mirror as OPTIMISTIC
+        and became the thing that must not be silently undone. A reply
+        arriving in the gap between queueing and sending — which is where the
+        connect sweep's replies land — is answering a question asked before
+        any of this happened.
+
+        GETs deliberately do **not** bump. Reading a leaf does not invalidate
+        a reply already on its way back, and a sweep whose every GET staled
+        the one before it would drop the whole sweep on the floor.
+        """
+        generation = self._generation.get(address, 0) + 1
+        self._generation[address] = generation
+        return generation
+
+    def _bump_wire_generation(self, address: str) -> None:
+        """A write to this leaf has actually reached the desk.
+
+        Called by the pacer, at the send, for the same reason #73 arms a
+        waiter there: the queue is not the wire, and the urgent lane
+        overtakes the bulk one. This is the ceiling on what a GET issued from
+        here on can report, and it is what :meth:`_register_get` stamps.
+        """
+        self._wire_generation[address] = self._wire_generation.get(address, 0) + 1
+
+    def _register_get(self, address: str,
+                      waiter: Optional[_ReplyWaiter] = None) -> None:
+        """Called by the pacer the instant a GET reaches the transport.
+
+        Same discipline as arming a waiter, and for the same reason: the
+        generation has to be sampled when the question was actually asked,
+        not when it was queued. A GET that sat behind five seconds of sweep
+        is not entitled to the generation it had when it was enqueued.
+        """
+        record = _IssuedGet(
+            generation=self._wire_generation.get(address, 0),
+            expires_at=self._pace_clock() + GET_REPLY_WINDOW_S,
+            waiter=waiter,
+        )
+        self._inflight.setdefault(address, []).append(record)
+
+    def _claim_inflight(self, address: str) -> Optional[_IssuedGet]:
+        """Which outstanding GET this datagram is answering, if any.
+
+        FIFO, because that is the order the desk was asked and — barring UDP
+        reordering — the order it answers. Records share one window and are
+        appended in send order, so expiry is monotonic and only the front
+        needs checking.
+
+        ``None`` means nothing is outstanding at this leaf, so the datagram
+        is unsolicited: another operator moved the fader and the desk pushed
+        it to us. Those must keep landing at CONFIRMED, which is the whole
+        multi-operator premise of the mirror.
+
+        Two GETs outstanding at one leaf *in the same generation* are still
+        matched by arrival order and nothing better is available — UDP has no
+        request id, which is the premise of this whole file. That residual is
+        harmless because same generation means same value; what mattered, and
+        what the generation buys, is that an older GET's reply can no longer
+        be handed to a newer one across a write.
+
+        One outstanding GET is spent per datagram, deliberately, so the guard
+        cannot turn into "distrust this leaf for a while". The cost is a
+        residual: if another operator's delta lands at a leaf while a stale
+        GET is still outstanding there, the delta is spent against that
+        record and the stale reply behind it is then read as unsolicited. It
+        needs a second operator touching the exact leaf we just wrote, inside
+        one reply latency, during the connect sweep — and it self-heals on
+        the next reconcile slice. Closing it would mean holding stale records
+        until they expire, which starves the read-back this file exists to
+        make trustworthy.
+        """
+        records = self._inflight.get(address)
+        if not records:
+            return None
+        now = self._pace_clock()
+        while records and records[0].expires_at <= now:
+            records.pop(0)
+        record = records.pop(0) if records else None
+        if not records:
+            self._inflight.pop(address, None)
+        return record
+
+    def _discard_get(self, address: str, waiter: _ReplyWaiter) -> None:
+        """Retire a waiter's record when it gave up rather than got answered.
+
+        Without this a timed-out GET keeps its place in the queue and eats
+        the next datagram at the leaf, which is the same swallowing bug one
+        level down.
+        """
+        records = self._inflight.get(address)
+        if not records:
+            return
+        remaining = [r for r in records if r.waiter is not waiter]
+        if remaining:
+            self._inflight[address] = remaining
+        else:
+            self._inflight.pop(address, None)
+
     def _dispatch_message(self, message: OscMessage) -> None:
         address = message.address
         bank = bank_from_address(address)
         if bank is not None:
             self._dispatch_meters(bank, message)
             return
-        waiters = self._pending.get(address)
-        if waiters:
-            for future in waiters:
-                if not future.done():
-                    future.set_result(message)
-                    break
+        record = self._claim_inflight(address)
+        if record is not None and \
+                record.generation < self._generation.get(address, 0):
+            # A reply to a GET we issued *before* our own write to this leaf.
+            # It reports the value the operator just replaced, and folding it
+            # into the mirror would roll that write back — at CONFIRMED, the
+            # one confidence the UI does not grey out. ~240 sweep GETs are
+            # still draining for five seconds after ``connect()`` returns, so
+            # this is every write in that window, mutes included.
+            #
+            # Dropping rather than demoting: the mirror already holds the
+            # operator's value at OPTIMISTIC, and the read-back, the next
+            # reconcile slice or the TTL will each resolve it honestly. There
+            # is nothing true in this datagram to keep.
+            self.stale_replies_dropped += 1
+            return
+        if record is not None and record.waiter is not None \
+                and record.waiter.claims():
+            # Its own GET, and nothing has changed the leaf since. Only a
+            # waiter whose GET is already on the wire has a record at all,
+            # which is what #73 established.
+            record.waiter.future.set_result(message)
         self._ingest(message)
 
     # ── mirror ingest ───────────────────────────────────────────────
@@ -1140,11 +1446,23 @@ class X32Adapter(AudioConsole):
         Never called from a getter — getters are mirror lookups. This is for
         connect-time discovery and tier-3 read-back only.
         """
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         future: "asyncio.Future" = loop.create_future()
-        self._pending.setdefault(address, []).append(future)
+        waiter = _ReplyWaiter(future)
+        self._pending.setdefault(address, []).append(waiter)
+
+        def _on_sent() -> None:
+            # Both halves belong to the same instant the GET reaches the
+            # wire: *which* request it is (armed) and *when* it was asked
+            # relative to our writes (the generation).
+            waiter.arm()
+            self._register_get(address, waiter)
+
         try:
-            self._transmit(self._get_frame(address))
+            # Armed by the pacer, not here: until the GET is actually sent,
+            # every datagram at this address belongs to somebody else's
+            # request — the connect sweep's, or another client's delta.
+            self._transmit(self._get_frame(address), on_sent=_on_sent)
             return await asyncio.wait_for(future, timeout)
         except asyncio.TimeoutError:
             return None
@@ -1157,10 +1475,11 @@ class X32Adapter(AudioConsole):
         finally:
             waiters = self._pending.get(address)
             if waiters is not None:
-                if future in waiters:
-                    waiters.remove(future)
+                if waiter in waiters:
+                    waiters.remove(waiter)
                 if not waiters:
                     self._pending.pop(address, None)
+            self._discard_get(address, waiter)
 
     # =================================================================
     #  Addressing
@@ -1577,7 +1896,12 @@ class X32Adapter(AudioConsole):
                          if a]
         for address in addresses:
             try:
-                self._transmit(self._get_frame(address), bulk=True)
+                # Nobody awaits these, but they are precisely the GETs whose
+                # replies arrive after an operator's write, so they need the
+                # same issued-at record an awaited one gets.
+                self._transmit(
+                    self._get_frame(address), bulk=True,
+                    on_sent=lambda a=address: self._register_get(a))
             except (WriteRejected, UnknownParameterError, ConsoleUnreachable):
                 continue
 

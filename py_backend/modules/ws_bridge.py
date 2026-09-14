@@ -27,6 +27,7 @@ Usage:
     start_relay_client(dispatch_fn=dispatch_command,
                        relay_url="wss://bridge.productionaio.com/bridge",
                        relay_token="...", bridge_name="Grace Church")
+    refresh_relay_token("<new jwt>")   # in-band credential swap, no reconnect
 """
 
 from __future__ import annotations
@@ -163,6 +164,43 @@ def get_status() -> Dict[str, Any]:
 def get_operator_list() -> list:
     """Return a snapshot of currently connected operators."""
     return list(_relay_operators)
+
+
+def refresh_relay_token(new_token: str) -> bool:
+    """Swap the bridge's relay credential without dropping the connection.
+
+    Phase 1 of the relay redesign moves the relay off one shared secret and onto
+    15-minute, tenant-scoped JWTs. A 15-minute credential on a socket that has
+    to survive a two-hour service cannot be renewed by reconnecting: the socket
+    carries this bridge's registration and its join code, and a church watching
+    the join code change mid-service would reasonably think something broke.
+
+    So the desktop main process pushes a fresh token down here at T-2min and we
+    send it in-band as ``{'type': 'refresh', 'token': ...}``. The relay
+    re-verifies and swaps the socket's identity underneath; nothing reconnects.
+
+    ``_relay_token`` is updated regardless of whether the frame reaches the
+    relay, so the *next* reconnect uses the new credential rather than a token
+    that is about to expire.
+
+    Returns True if the frame was queued, False if there is no live socket
+    (which is not an error — the reconnect will register with the new token).
+    """
+    global _relay_token
+    if not new_token:
+        return False
+    _relay_token = new_token
+    if not _relay_ws or not _relay_loop:
+        return False
+    try:
+        asyncio.run_coroutine_threadsafe(
+            _relay_send(json.dumps({'type': 'refresh', 'token': new_token})),
+            _relay_loop,
+        )
+        return True
+    except Exception as e:
+        print(f"  \u26a0\ufe0f  Relay: could not push refreshed token: {e}", flush=True)
+        return False
 
 
 def update_relay_metadata(metadata: Dict[str, Any]):
@@ -564,6 +602,21 @@ async def _handle_relay_message(ws, msg: Dict[str, Any]):
                 'operators': operator_list,
                 'count': msg.get('operators', len(operator_list)),
             })
+        return
+
+    if msg_type == 'refresh_ok':
+        # In-band credential swap accepted. The socket, the registration and the
+        # join code all survive; only the identity behind them was replaced.
+        print(f"  \U0001f510 Relay: token refreshed (expires {msg.get('exp')})", flush=True)
+        return
+
+    if msg_type == 'refresh_rejected':
+        # NOT fatal, and deliberately not a disconnect. The token already in use
+        # is valid until its own expiry, and tearing down a church's bridge
+        # mid-service over one rejected refresh would be a self-inflicted
+        # outage. The desktop retries on its own schedule.
+        print("  \u26a0\ufe0f  Relay: token refresh rejected \u2014 keeping the current credential",
+              flush=True)
         return
 
     if msg_type == 'relay_ping':

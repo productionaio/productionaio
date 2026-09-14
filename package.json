@@ -1,6 +1,6 @@
 {
   "name": "productionaio",
-  "version": "1.4.20",
+  "version": "1.4.21-beta.1",
   "description": "Production AIO - Universal Remote Console for Church Production",
   "main": "main.js",
   "repository": {
@@ -10,6 +10,7 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron .",
+    "test": "node --test tests/*.test.js",
     "build:py": "cd py_backend && pyinstaller paio-backend.spec --clean --noconfirm",
     "fetch:go2rtc": "bash scripts/download-go2rtc.sh",
     "prebuild:mac": "npm run build:py && npm run fetch:go2rtc",

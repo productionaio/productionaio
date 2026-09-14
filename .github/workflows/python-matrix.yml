@@ -1,0 +1,51 @@
+name: Python backend matrix
+
+# Why a matrix and not a single interpreter:
+#
+# `X32Adapter.set_mute(False)` used to report a CONFIRMED `muted=True` — a
+# read-back satisfied by a reply to somebody else's GET. It reproduced on
+# CPython 3.11 and passed on 3.14, because the two schedule the send pacer a
+# different number of event-loop turns apart. Local runs were on 3.14 and saw
+# nothing; `release.yml` builds the backend on 3.11, which is where it would
+# have shipped from.
+#
+# So the gate runs both ends of the supported range. 3.11 is what the shipped
+# backend is built with (see release.yml) and is therefore the version that
+# matters; 3.14 is what the working tree runs, and keeping it here catches the
+# same class of bug pointing the other way.
+#
+# Note for whoever merges relay Phase 1: `pr-checks.yml` arrives with that work
+# and has a `backend` job pinned to 3.11 alone. Once both are on main, fold
+# that job into this matrix (or delete this file and add the matrix there) —
+# two workflows running the same suite is the only duplication here.
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  backend:
+    name: python backend tests (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    if: github.actor != 'dependabot[bot]'
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install test deps
+        working-directory: py_backend
+        # The light half of requirements.txt, listed here rather than
+        # installed from the file: the rest of that file is the autotrack
+        # stack (ultralytics -> torch, hundreds of MB) that no test imports.
+        run: pip install visca-over-ip==0.5.1 pyzmq PyATEMMax 'websockets>=12.0' 'psutil>=5.9.0' certifi
+      - name: Test
+        working-directory: py_backend
+        # Modules that need hardware or a console on the LAN degrade rather
+        # than raising at import time, so this runs on a bare runner.
+        run: python3 -m unittest discover -s tests

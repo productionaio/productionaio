@@ -10,6 +10,7 @@ Run with:
     cd py_backend && python3 -m unittest discover -s tests
 """
 
+import asyncio
 import os
 import sys
 import unittest
@@ -131,6 +132,34 @@ class SyncFacadeTests(unittest.TestCase):
                              sleep_fn=instant)
         self.console = SyncConsole(adapter, self.runtime)
 
+    def settle_connect_sweep(self, timeout: float = 10.0) -> None:
+        """Block until the connect-time reconcile sweep has finished landing.
+
+        ``connect()`` returns with ~240 bulk GETs still queued, and their
+        replies fold into the mirror as CONFIRMED. A value written before they
+        land is therefore racing them — the desk answers a GET issued *before*
+        the write, and the mirror takes the pre-write reading. See the
+        known-race note in this suite's PR: it is a real defect in the adapter,
+        not in the facade, and these tests should not be the place it shows up
+        intermittently.
+
+        Draining first is what makes the assertions below about the sync
+        facade — the thing this class exists to test — rather than about who
+        won a race on the loop thread.
+        """
+        async def _drained() -> bool:
+            adapter = self.console.console
+            for _ in range(200000):
+                if not adapter._urgent and not adapter._bulk:
+                    for _ in range(50):      # let in-flight replies land
+                        await asyncio.sleep(0)
+                    return True
+                await asyncio.sleep(0)
+            return False
+
+        self.assertTrue(self.runtime.call(_drained(), timeout=timeout),
+                        "the connect sweep never drained")
+
     def test_connect_and_write_from_the_calling_thread(self):
         info = self.console.connect()
         self.addCleanup(self.console.disconnect)
@@ -147,6 +176,7 @@ class SyncFacadeTests(unittest.TestCase):
         to the one path that has none."""
         self.console.connect()
         self.addCleanup(self.console.disconnect)
+        self.settle_connect_sweep()
         self.console.set_fader(Target("ch", 1), -12.0)
         reading = self.console.get_fader(Target("ch", 1))
         self.assertIs(reading.confidence, Confidence.OPTIMISTIC)

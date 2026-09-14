@@ -1,0 +1,90 @@
+/* Production AIO — bundled brand typefaces
+   ============================================================================
+   These are served from disk, NOT from fonts.googleapis.com.
+
+   The app previously pulled Geist and JetBrains Mono over the network via
+   `@import url('https://fonts.googleapis.com/...')` in main.css and
+   workspace.css. Church production machines are routinely on an isolated AV
+   VLAN with no route to the internet, and on those machines *zero* font faces
+   ever loaded — every surface silently fell back to the system sans, which is
+   what "the text looks plain" was. It also cost a googleapis -> gstatic round
+   trip on every cold start for the machines that could reach it.
+
+   Latin subsets only (the UI is English-only), woff2, ~168KB total for all
+   nine faces. Regenerate with the loop in the workspace-redesign PR notes if
+   a weight is ever added.
+
+   Both families are SIL Open Font License 1.1:
+     Geist          — (c) 2023 Vercel, Inc.        https://github.com/vercel/geist-font
+     JetBrains Mono — (c) 2020 JetBrains s.r.o.    https://github.com/JetBrains/JetBrainsMono
+   OFL permits bundling and redistribution as part of an application; the
+   license text ships alongside the files in assets/fonts/OFL.txt.
+   ============================================================================ */
+
+/* font-display: swap keeps first paint immediate. With the files local the
+   swap window is sub-frame in practice, so there's no visible FOUT. */
+
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+  src: url('../assets/fonts/geist-300.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/geist-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../assets/fonts/geist-500.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../assets/fonts/geist-600.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../assets/fonts/geist-700.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('../assets/fonts/geist-800.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/jetbrains-mono-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../assets/fonts/jetbrains-mono-500.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../assets/fonts/jetbrains-mono-600.woff2') format('woff2');
+}

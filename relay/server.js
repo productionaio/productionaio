@@ -12,14 +12,15 @@
  * No port-forwarding required at either end.
  *
  * Endpoints:
- *   WS  /bridge       — church bridge registers here (long-lived, needs RELAY_SECRET)
- *   WS  /operate      — remote operator connects here (long-lived, needs RELAY_SECRET)
+ *   WS  /bridge       — church bridge registers here (long-lived, needs a token)
+ *   WS  /operate      — remote operator connects here (long-lived, needs a token)
  *   GET /             — public splash page (no connection details)
  *   GET /dashboard    — admin dashboard (requires relay secret)
  *   GET /join/:code   — join page for operators (shows code + instructions)
  *   GET /api/bridges  — list registered bridges (requires relay secret)
  *   GET /api/bridge/:persistentId/status — check bridge online status (public)
  *   GET /api/known-bridges — list all known bridges from registry (requires relay secret)
+ *   GET /api/auth-stats — JWT vs legacy-secret counters (requires relay secret)
  *   POST /api/turn-credentials — mint ephemeral TURN creds (requires relay secret)
  *
  * Authenticated HTTP routes accept the secret as either
@@ -37,6 +38,10 @@ const { v4: uuidv4 } = require('uuid');
 const fs = require('fs');
 const path = require('path');
 const { mintTurnCredential, parseTurnUrls, DEFAULT_TTL_SECONDS } = require('./lib/turn');
+const relayJwt = require('./lib/jwt');
+const scopes = require('./lib/scopes');
+const { makeDenylist } = require('./lib/denylist');
+const { makeAuthenticator } = require('./lib/auth');
 
 // ─── Config ─────────────────────────────────────────────────────────
 const PORT = parseInt(process.env.PORT || '3100', 10);
@@ -74,6 +79,75 @@ function secretMatches(candidate) {
   const b = Buffer.from(RELAY_SECRET, 'utf8');
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+// ─── Session tokens (relay redesign, Phase 1) ───────────────────────
+// The shared secret above is being replaced by 15-minute, tenant-scoped RS256
+// JWTs minted by the website. Both are accepted here for the duration of the
+// migration — see lib/auth.js for why that is automatic rather than a flag,
+// and productionaio-website/docs/relay-token-spec.md for the token format.
+//
+// Public keys only. This process cannot sign a token, which is the point: it is
+// the internet-facing half, and a compromise here must not yield the ability to
+// mint credentials for other tenants.
+const session = require('./lib/session');
+const denylist = makeDenylist();
+const auth = makeAuthenticator({ relaySecret: RELAY_SECRET, denylist });
+
+// How many times a JWT operator has been let onto a bridge that registered with
+// the legacy shared secret and therefore has no tenant to check against. This
+// counter, and `legacySecret` in auth.counters(), are the two numbers that
+// decide when the cut-over PR can land — both must sit at zero for a week
+// before the legacy branch is deleted. See lib/scopes.js canJoinBridge().
+let legacyBridgeJoins = 0;
+
+/**
+ * Re-authenticate an already-open socket from a `{type:'refresh', token}` frame
+ * and hand back the new identity, without touching the connection.
+ *
+ * Two rules beyond ordinary verification, both about what a refresh must NOT be
+ * able to do:
+ *
+ *   • It cannot change who the socket is. A JWT socket may only refresh to a
+ *     token with the same `sub`. Otherwise a refresh becomes a lateral move:
+ *     hold any valid token, push it down someone else's established connection,
+ *     inherit their bridge registration or their join.
+ *   • It cannot downgrade. A socket that authenticated with a JWT may not
+ *     refresh to the legacy shared secret — which every binary carries — and
+ *     thereby shed its tenant scoping. The reverse (legacy → JWT) is allowed
+ *     and is exactly how a v1.4.20 socket upgrades in place after auto-update.
+ *
+ * @returns {Promise<{ok: true, identity: object} | {ok: false, reason: string}>}
+ */
+async function applyRefresh(token, current, label) {
+  const decision = await auth.authenticate(token);
+  if (!decision.ok) {
+    console.warn(`[refresh] ${label}: rejected — ${decision.reason}`);
+    return { ok: false, reason: decision.reason };
+  }
+  if (decision.mode === 'secret') {
+    if (current && current.mode === 'jwt') {
+      console.warn(`[refresh] ${label}: rejected — refused downgrade from jwt to shared secret`);
+      return { ok: false, reason: 'downgrade' };
+    }
+    return { ok: true, identity: { mode: 'secret', claims: null, tenant: null, sub: null, jti: null, exp: null } };
+  }
+  if (current && current.mode === 'jwt' && current.sub && decision.claims.sub !== current.sub) {
+    console.warn(`[refresh] ${label}: rejected — subject changed ${current.sub} → ${decision.claims.sub}`);
+    return { ok: false, reason: 'subject-changed' };
+  }
+  console.log(`[refresh] ${label}: ${auth.describe(decision)} exp=${decision.claims.exp}`);
+  return {
+    ok: true,
+    identity: {
+      mode: 'jwt',
+      claims: decision.claims,
+      tenant: decision.claims.tenant,
+      sub: decision.claims.sub,
+      jti: decision.claims.jti,
+      exp: decision.claims.exp,
+    },
+  };
 }
 
 // Pull the relay secret out of a request. `Authorization: Bearer <secret>` is
@@ -678,6 +752,36 @@ app.get('/api/bridges', requireRelaySecret, (req, res) => {
   res.json({ bridges: list, operators: operators.size });
 });
 
+// API: auth-path counters (requires relay secret)
+//
+// The instrument that drives the migration. `legacySecret` counts connections
+// that still authenticated with the old shared secret and `legacyBridgeJoins`
+// counts JWT operators admitted to an un-tenanted bridge; when both have read
+// zero for a week, every install has auto-updated and the legacy branch in
+// lib/auth.js can be deleted. Cutting over on a calendar instead of on these
+// numbers is how you kick a church off mid-service.
+//
+//   curl -s https://bridge.productionaio.com/api/auth-stats \
+//        -H "Authorization: Bearer $RELAY_SECRET" | jq
+app.get('/api/auth-stats', requireRelaySecret, (req, res) => {
+  const c = auth.counters();
+  const live = { jwt: 0, secret: 0 };
+  for (const b of bridges.values()) live[b.authMode === 'jwt' ? 'jwt' : 'secret']++;
+  for (const o of operators.values()) live[o.authMode === 'jwt' ? 'jwt' : 'secret']++;
+
+  res.json({
+    accepted: { jwt: c.jwt, legacySecret: c.legacySecret },
+    rejected: c.rejected,
+    revoked: c.revoked,
+    rejectionsByReason: c.byReason,
+    legacyBridgeJoins,
+    liveConnections: live,
+    keys: { dir: relayJwt.keyDir(), kids: relayJwt.loadedKids() },
+    denylist: denylist.status(),
+    uptimeSeconds: Math.floor(process.uptime()),
+  });
+});
+
 // API: check if a bridge is online by persistent ID (no auth needed)
 app.get('/api/bridge/:persistentId/status', (req, res) => {
   const pid = req.params.persistentId;
@@ -787,12 +891,20 @@ bridgeWss.on('connection', (ws, req) => {
 
   let bridgeId = null;
   let authenticated = false;
+  // Set while an auth decision is awaiting I/O (JWT verify + a denylist round
+  // trip). The message handler is async now, so without this a client that
+  // pipelined two `register` frames could race two decisions against one
+  // socket. No real client does that; a hostile one would.
+  let authInFlight = false;
+  // Identity attached to this socket. Rewritten in place by an in-band
+  // `refresh`, which is why it is a mutable object rather than a set of consts.
+  let identity = { mode: null, claims: null, tenant: null, sub: null, jti: null, exp: null };
 
   const authTimeout = setTimeout(() => {
     if (!authenticated) { ws.send(JSON.stringify({ type: 'error', message: 'Registration timeout' })); ws.close(); }
   }, 10000);
 
-  ws.on('message', (raw) => {
+  session.receive(ws, async (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch {
       ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON' })); return;
@@ -800,18 +912,50 @@ bridgeWss.on('connection', (ws, req) => {
 
     // ── Registration ──
     if (!authenticated && msg.type === 'register') {
+      if (authInFlight) return;
+      authInFlight = true;
       clearTimeout(authTimeout);
 
-      // TODO(clerk-jwt): When full Clerk auth is enforced, verify the operator's
-      // Clerk session JWT (passed as msg.clerkToken) here before accepting registration.
-      // Validate against: https://sound-turkey-21.clerk.accounts.dev/.well-known/jwks.json
-      // Until then, the relay secret + join code is the auth gate.
-
-      // Bridge registration already required the secret — keep it, but compare
-      // in constant time like every other secret check in this file.
-      if (!secretMatches(msg.token)) {
+      // Two accepted credentials for the length of the migration: a JWT minted
+      // by productionaio.com, or the legacy shared RELAY_SECRET that every
+      // v1.4.20 binary carries. lib/auth.js picks by token shape.
+      //
+      // Every failure below sends the SAME message. Splitting it by cause
+      // ("expired" vs "not signed by us" vs "revoked") would hand a prober an
+      // oracle; the detail goes to the journal and the counters instead.
+      let decision;
+      try {
+        decision = await auth.authenticate(msg.token);
+      } finally {
+        authInFlight = false;
+      }
+      if (!decision.ok) {
+        console.warn(`[bridge] register REJECTED from ${ip} — ${decision.reason}`);
         ws.send(JSON.stringify({ type: 'error', message: 'Invalid token' }));
         ws.close(); return;
+      }
+
+      // Scope check, JWT path only. A legacy shared-secret registration has no
+      // claims to check against and is accepted exactly as it was before — that
+      // is what keeps v1.4.20 bridges online through the transition.
+      if (decision.mode === 'jwt') {
+        const allowed = scopes.canRegisterBridge(decision.claims);
+        if (!allowed.ok) {
+          console.warn(`[bridge] register REJECTED from ${ip} — ${allowed.reason} ` +
+            `(sub=${decision.claims.sub} role=${decision.claims.role})`);
+          ws.send(JSON.stringify({ type: 'error', message: 'Invalid token' }));
+          ws.close(); return;
+        }
+        identity = {
+          mode: 'jwt',
+          claims: decision.claims,
+          tenant: decision.claims.tenant,
+          sub: decision.claims.sub,
+          jti: decision.claims.jti,
+          exp: decision.claims.exp,
+        };
+      } else {
+        identity = { mode: 'secret', claims: null, tenant: null, sub: null, jti: null, exp: null };
       }
 
       bridgeId = uuidv4();
@@ -837,6 +981,15 @@ bridgeWss.on('connection', (ws, req) => {
       bridges.set(bridgeId, {
         ws, bridgeId, name, joinCode, persistentId,
         token: msg.token,
+        // Who this bridge belongs to. `tenant` is null for a legacy
+        // shared-secret registration — there was no tenant concept to record —
+        // and lib/scopes.js has a documented, temporary allowance for that.
+        // Delete the allowance, not this field, at cut-over.
+        sessionIdentity: identity,
+        authMode: identity.mode,
+        tenant: identity.tenant,
+        ownerSub: identity.sub,
+        tokenExp: identity.exp,
         operators: new Set(),
         lastHeartbeat: Date.now(),
         connectedAt: Date.now(),
@@ -862,7 +1015,8 @@ bridgeWss.on('connection', (ws, req) => {
       }));
 
       console.log(`[bridge] Registered: "${name}" (${bridgeId.slice(0, 8)}...) — code: ${joinCode}` +
-        (persistentId ? ` — persistent: ${persistentId.slice(0, 8)}...` : ''));
+        (persistentId ? ` — persistent: ${persistentId.slice(0, 8)}...` : '') +
+        ` — auth: ${auth.describe(decision)}`);
       return;
     }
 
@@ -870,6 +1024,43 @@ bridgeWss.on('connection', (ws, req) => {
     const bridge = bridges.get(bridgeId);
     if (!bridge) return;
 
+    // ── In-band token refresh ──
+    // A 15-minute token on a connection that must survive a two-hour service
+    // cannot be renewed by reconnecting: the socket carries the bridge's
+    // registration, its join code, and (from Phase 3) a live WebRTC session.
+    // So the client pushes a fresh token down the open socket and we swap the
+    // identity underneath it without dropping anything.
+    if (msg.type === 'refresh') {
+      const swapped = await applyRefresh(msg.token, identity, `bridge ${bridgeId.slice(0, 8)}`);
+      if (!swapped.ok) {
+        // A failed refresh is NOT a disconnect. The current token is still
+        // valid until its own expiry, and killing a church's bridge mid-service
+        // over one bad refresh would be a self-inflicted outage. The client
+        // retries; if it never succeeds the token simply expires.
+        ws.send(JSON.stringify({ type: 'refresh_rejected', message: 'Invalid token' }));
+        return;
+      }
+      if (!session.permitted(swapped.identity, 'bridge', bridge) ||
+          (identity.mode === 'jwt' && swapped.identity.tenant !== identity.tenant)) {
+        ws.send(JSON.stringify({ type: 'refresh_rejected', message: 'Invalid token' }));
+        ws.close(1008, 'Access changed');
+        return;
+      }
+      identity = swapped.identity;
+      bridge.sessionIdentity = identity;
+      bridge.authMode = identity.mode;
+      bridge.tenant = identity.tenant;
+      bridge.ownerSub = identity.sub;
+      bridge.tokenExp = identity.exp;
+      ws.send(JSON.stringify({ type: 'refresh_ok', exp: identity.exp || null }));
+      return;
+    }
+
+    if (!(await session.active(identity, denylist)) || !session.permitted(identity, 'bridge', bridge)) {
+      ws.send(JSON.stringify({ type: 'error', message: 'Invalid token' }));
+      ws.close(1008, 'Session expired or access changed');
+      return;
+    }
     if (msg.type === 'heartbeat') {
       bridge.lastHeartbeat = Date.now();
       // Include operator list so bridge can sync state
@@ -984,12 +1175,14 @@ operatorWss.on('connection', (ws, req) => {
   let operatorId = null;
   let targetBridgeId = null;
   let authenticated = false;
+  let authInFlight = false;
+  let identity = { mode: null, claims: null, tenant: null, sub: null, jti: null, exp: null };
 
   const authTimeout = setTimeout(() => {
     if (!authenticated) { ws.send(JSON.stringify({ type: 'error', message: 'Join timeout' })); ws.close(); }
   }, 10000);
 
-  ws.on('message', (raw) => {
+  session.receive(ws, async (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch {
       ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON' })); return;
@@ -997,6 +1190,8 @@ operatorWss.on('connection', (ws, req) => {
 
     // ── Join ──
     if (!authenticated && msg.type === 'join') {
+      if (authInFlight) return;
+      authInFlight = true;
       clearTimeout(authTimeout);
 
       // ─────────────────────────────────────────────────────────────
@@ -1009,16 +1204,41 @@ operatorWss.on('connection', (ws, req) => {
       // that was an anonymous internet path to a church's console, cameras
       // and switcher. The secret is now mandatory on EVERY join shape.
       //
-      // The error is deliberately generic — "Invalid credentials" for both a
-      // missing and a wrong token — so it doesn't tell a prober which half
-      // they got wrong. Do not split this back into per-case messages.
+      // The error is deliberately generic — "Invalid credentials" for every
+      // failure, credential-shaped or authorization-shaped — so it doesn't
+      // tell a prober which half they got wrong. That now covers the JWT
+      // reasons too: expired, revoked, wrong tenant and unsigned all look
+      // identical on the wire and are distinguished only in our journal.
+      // Do not split this back into per-case messages.
+      //
+      // As of Phase 1 the accepted credential is EITHER a session JWT minted
+      // by productionaio.com or the legacy shared secret, chosen by token
+      // shape (lib/auth.js). Both are honoured through the migration.
       // ─────────────────────────────────────────────────────────────
-      if (!secretMatches(msg.token)) {
-        console.warn(`[operator] join REJECTED from ${ip} — ` +
-          `${msg.token ? 'bad' : 'missing'} token ` +
+      let decision;
+      try {
+        decision = await auth.authenticate(msg.token);
+      } finally {
+        authInFlight = false;
+      }
+      if (!decision.ok) {
+        console.warn(`[operator] join REJECTED from ${ip} — ${decision.reason} ` +
           `(joinCode:${msg.joinCode ? 'y' : 'n'} persistentId:${msg.persistentId ? 'y' : 'n'})`);
         ws.send(JSON.stringify({ type: 'error', message: 'Invalid credentials' }));
         ws.close(); return;
+      }
+
+      if (decision.mode === 'jwt') {
+        identity = {
+          mode: 'jwt',
+          claims: decision.claims,
+          tenant: decision.claims.tenant,
+          sub: decision.claims.sub,
+          jti: decision.claims.jti,
+          exp: decision.claims.exp,
+        };
+      } else {
+        identity = { mode: 'secret', claims: null, tenant: null, sub: null, jti: null, exp: null };
       }
 
       // Token verified. Now resolve WHICH bridge: by code, persistent ID,
@@ -1056,8 +1276,19 @@ operatorWss.on('connection', (ws, req) => {
       } else {
         // Authenticated but no target given and more than one to choose from.
         // Note this path stays open (no ws.close()) so the client can pick.
+        //
+        // Scoped to the caller's own tenant. Before Phase 1 this listed every
+        // bridge on the relay to anyone holding the shared secret — which,
+        // once churches other than Jordan's are on the box, is a cross-tenant
+        // disclosure of who else is a customer and which of their rigs is
+        // live. A legacy shared-secret caller still sees everything, because
+        // that is the access level the secret already grants and narrowing it
+        // would break v1.4.20 mid-migration.
         const available = [];
-        for (const [id, b] of bridges) available.push({ id, name: b.name, joinCode: b.joinCode, operators: b.operators.size });
+        for (const [id, b] of bridges) {
+          if (identity.mode === 'jwt' && !scopes.isAdmin(identity.claims) && b.tenant && b.tenant !== identity.tenant) continue;
+          available.push({ id, name: b.name, joinCode: b.joinCode, operators: b.operators.size });
+        }
         ws.send(JSON.stringify({ type: 'bridge_list', bridges: available, message: 'Choose a bridge to connect to' }));
         return;
       }
@@ -1068,12 +1299,49 @@ operatorWss.on('connection', (ws, req) => {
         ws.close(); return;
       }
 
+      // ── Authorization. Authentication said WHO; this says WHETHER. ──
+      // Skipped for the legacy shared-secret path, which has no claims to
+      // check and is exactly as permissive as it was before Phase 1. That
+      // asymmetry is the migration: it disappears when the legacy branch does.
+      if (identity.mode === 'jwt') {
+        const allowed = scopes.canJoinBridge(identity.claims, targetBridge);
+        if (!allowed.ok) {
+          // Same generic wire message as a bad signature. A tenant-mismatch
+          // reply that said so would confirm to an outsider that a given
+          // persistentId is a live bridge belonging to somebody else.
+          console.warn(`[operator] join REJECTED from ${ip} — ${allowed.reason} ` +
+            `(sub=${identity.claims.sub} tenant=${identity.tenant} role=${identity.claims.role} ` +
+            `→ bridge "${targetBridge.name}" tenant=${targetBridge.tenant || 'legacy'})`);
+          ws.send(JSON.stringify({ type: 'error', message: 'Invalid credentials' }));
+          ws.close(); return;
+        }
+        if (allowed.legacyBridge) {
+          // The transition allowance in lib/scopes.js fired: a JWT operator
+          // reached a bridge that registered with the old shared secret and so
+          // carries no tenant. Counted, not silent — this number reaching zero
+          // is the signal that cross-tenant isolation is fully in force and the
+          // allowance can be deleted.
+          legacyBridgeJoins++;
+          console.warn(`[operator] legacy-bridge join: sub=${identity.claims.sub} ` +
+            `tenant=${identity.tenant} → un-tenanted bridge "${targetBridge.name}" ` +
+            `(total ${legacyBridgeJoins})`);
+        }
+      }
+
       targetBridgeId = resolvedBridgeId;
       operatorId = uuidv4();
       authenticated = true;
       const name = msg.name || 'Unnamed Operator';
 
-      operators.set(operatorId, { ws, operatorId, bridgeId: targetBridgeId, name, connectedAt: Date.now() });
+      operators.set(operatorId, {
+        ws, operatorId, bridgeId: targetBridgeId, name, connectedAt: Date.now(),
+        sessionIdentity: identity,
+        authMode: identity.mode,
+        tenant: identity.tenant,
+        sub: identity.sub,
+        role: identity.claims ? identity.claims.role : null,
+        tokenExp: identity.exp,
+      });
       targetBridge.operators.add(operatorId);
 
       ws.send(JSON.stringify({
@@ -1091,12 +1359,51 @@ operatorWss.on('connection', (ws, req) => {
       }
 
       console.log(`[operator] "${name}" joined bridge "${targetBridge.name}" ` +
-        `${msg.joinCode ? `(code: ${msg.joinCode})` : msg.persistentId ? `(persistent: ${msg.persistentId.slice(0, 8)}...)` : ''}`);
+        `${msg.joinCode ? `(code: ${msg.joinCode})` : msg.persistentId ? `(persistent: ${msg.persistentId.slice(0, 8)}...)` : ''} ` +
+        `— auth: ${auth.describe(decision)}`);
       return;
     }
 
     if (!authenticated) { ws.send(JSON.stringify({ type: 'error', message: 'Not joined' })); return; }
 
+    // ── In-band token refresh ──
+    // Renewed over the open socket rather than by reconnecting: the connection
+    // carries the join, the operator's subscriptions and (from Phase 3) a live
+    // WebRTC session, none of which should be torn down every 15 minutes.
+    if (msg.type === 'refresh') {
+      const swapped = await applyRefresh(msg.token, identity, `operator ${operatorId.slice(0, 8)}`);
+      if (!swapped.ok) {
+        // Not a disconnect — the existing token is still good until its own
+        // expiry, and dropping an operator mid-service over one failed refresh
+        // is a worse outcome than a token that simply runs out.
+        ws.send(JSON.stringify({ type: 'refresh_rejected', message: 'Invalid token' }));
+        return;
+      }
+      if (!session.permitted(swapped.identity, 'operator', bridges.get(targetBridgeId))) {
+        ws.send(JSON.stringify({ type: 'refresh_rejected', message: 'Invalid token' }));
+        ws.close(1008, 'Access changed');
+        return;
+      }
+      identity = swapped.identity;
+      const rec = operators.get(operatorId);
+      if (rec) {
+        rec.authMode = identity.mode;
+        rec.tenant = identity.tenant;
+        rec.sub = identity.sub;
+        rec.role = identity.claims ? identity.claims.role : null;
+        rec.tokenExp = identity.exp;
+      }
+      ws.send(JSON.stringify({ type: 'refresh_ok', exp: identity.exp || null }));
+      return;
+    }
+
+    const destination = bridges.get(targetBridgeId);
+    if (!(await session.active(identity, denylist)) || !session.permitted(identity, 'operator', destination) ||
+        (destination && !(await session.active(destination.sessionIdentity, denylist)))) {
+      ws.send(JSON.stringify({ type: 'error', message: 'Invalid credentials' }));
+      ws.close(1008, 'Session expired or access changed');
+      return;
+    }
     // ── Command → bridge ──
     if (msg.type && msg.type !== 'join') {
       const bridge = bridges.get(targetBridgeId);
@@ -1203,7 +1510,19 @@ server.listen(PORT, () => {
   console.log(`  API:           http://localhost:${PORT}/api/bridges`);
   console.log(`  Known bridges: http://localhost:${PORT}/api/known-bridges  (auth)`);
   console.log(`  TURN creds:    POST http://localhost:${PORT}/api/turn-credentials  (auth)`);
+  console.log(`  Auth stats:    http://localhost:${PORT}/api/auth-stats  (auth)`);
   console.log(`\n  RELAY_SECRET: ✅ set`);
+  // Not fail-closed, on purpose. During the parallel-run window the relay is
+  // expected to run with no keys at all and serve only shared-secret clients;
+  // refusing to start without them would let the JWT rollout take the relay
+  // down before a single JWT client existed.
+  const kids = relayJwt.loadedKids();
+  console.log(`  Relay JWT:    ${kids.length
+    ? `✅ ${kids.length} public key(s) from ${relayJwt.keyDir()} — kid ${kids.join(', ')}`
+    : `⚠️  no public keys in ${relayJwt.keyDir()} — JWT clients will be rejected, shared secret still works`}`);
+  console.log(`  Denylist:     ${process.env.REDIS_URL
+    ? '✅ REDIS_URL set'
+    : '⚠️  REDIS_URL unset — revoked tokens are NOT rejected (they expire within 15 min)'}`);
   console.log(`  TURN secret:  ${TURN_STATIC_AUTH_SECRET.trim()
     ? `✅ set (ttl ${TURN_TTL_SECONDS}s, realm ${TURN_REALM})`
     : '⚠️  unset — /api/turn-credentials will return 503'}`);
