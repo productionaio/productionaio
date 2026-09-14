@@ -116,8 +116,25 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
         if (stopTimerRef.current) clearTimeout(stopTimerRef.current);
     }, []);
 
-    const knobX = pos.x * 56;
-    const knobY = pos.y * 56;
+    // Knob travel has to track the dish size — the overlay renders a smaller
+    // dish than the old inline control did, and a fixed 56px throw would send
+    // the knob outside the rim. 1/3 of the width keeps the knob tangent to the
+    // rim at full deflection at any size (56/168 in the original layout).
+    const [dishSize, setDishSize] = React.useState(168);
+    React.useEffect(() => {
+        const el = containerRef.current;
+        if (!el) return;
+        const measure = () => setDishSize(el.getBoundingClientRect().width || 168);
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+
+    const travel = dishSize / 3;
+    const knobX = pos.x * travel;
+    const knobY = pos.y * travel;
 
     return (
         <div className="joystick-zone">
@@ -135,6 +152,83 @@ function V1Joystick({ onMove, onStop, speedMultiplier }) {
                     className={`joystick-knob${active ? ' active' : ''}`}
                     style={{ transform: `translate(${knobX}px, ${knobY}px)` }}
                 />
+            </div>
+        </div>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// PtzJoystickOverlay — floats V1Joystick on top of the live preview so the
+// operator watches the frame they're composing instead of looking away to a
+// separate control panel.
+//
+// Two pointer behaviours share one surface, so they get separate targets:
+//   · the dish drives the camera (V1Joystick's own handlers)
+//   · the grip bar above it repositions the overlay
+// The wrapper is pointer-events:none so clicks anywhere else on the preview
+// still reach the video underneath; only the puck itself opts back in.
+//
+// Position is session-local React state, deliberately not persisted — the
+// on-disk profile format must not change.
+// ────────────────────────────────────────────────────────────────────────────
+function PtzJoystickOverlay({ onMove, onStop, speedMultiplier }) {
+    // Offset from the preview's bottom-right corner, in px. Default sits the
+    // puck just inside the corner where it covers the least of a typical
+    // centre-weighted shot.
+    const DEFAULT_POS = { right: 16, bottom: 16 };
+    const [pos, setPos] = React.useState(DEFAULT_POS);
+    const [dragging, setDragging] = React.useState(false);
+    const wrapRef = React.useRef(null);
+
+    const startReposition = (e) => {
+        const wrap = wrapRef.current;
+        const host = wrap?.offsetParent;
+        if (!wrap || !host) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setDragging(true);
+        const startX = e.clientX, startY = e.clientY;
+        const base = { ...pos };
+        const hostRect = host.getBoundingClientRect();
+        const wrapRect = wrap.getBoundingClientRect();
+        const MARGIN = 6;
+
+        const move = (ev) => {
+            // Right/bottom offsets grow as the pointer moves up and left.
+            const nextRight = base.right - (ev.clientX - startX);
+            const nextBottom = base.bottom - (ev.clientY - startY);
+            setPos({
+                right: Math.max(MARGIN, Math.min(hostRect.width - wrapRect.width - MARGIN, nextRight)),
+                bottom: Math.max(MARGIN, Math.min(hostRect.height - wrapRect.height - MARGIN, nextBottom)),
+            });
+        };
+        const up = () => {
+            setDragging(false);
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', up);
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+    };
+
+    return (
+        <div className="ptz-joy-overlay" aria-hidden="false">
+            <div
+                ref={wrapRef}
+                className={`ptz-joy-float${dragging ? ' dragging' : ''}`}
+                style={{ right: pos.right, bottom: pos.bottom }}
+            >
+                <div
+                    className="ptz-joy-grip"
+                    onPointerDown={startReposition}
+                    onDoubleClick={() => setPos(DEFAULT_POS)}
+                    title="Drag to move the joystick · double-click to reset"
+                    role="separator"
+                    aria-label="Move joystick"
+                >
+                    <span /><span /><span />
+                </div>
+                <V1Joystick onMove={onMove} onStop={onStop} speedMultiplier={speedMultiplier} />
             </div>
         </div>
     );
@@ -331,6 +425,146 @@ function PtzStreamPreview({ streamUrl, cameraId, rtspUser, rtspPassword }) {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
+// Panel chrome — shared by every workspace module (PTZ, switchers, scenes).
+//
+// Header reads: status dot · NAME · tag pills · spacer · extras · minimize.
+// Everything here is presentation only. Collapse state and gutter splits are
+// deliberately session-local React state — none of it is persisted, so the
+// on-disk workspace/preset format is byte-for-byte unaffected by the redesign.
+//
+// The mockup's drag-grip dots are deliberately NOT ported: panels can't be
+// reordered or torn off in this build, and a grab handle that does nothing is
+// a promise the UI can't keep. The gutters are real (they resize), so those
+// stay.
+// ────────────────────────────────────────────────────────────────────────────
+
+// Tone: 'red' = program/live, 'grn' = preview/ok, 'amb' = warning, '' = neutral.
+function V1Tag({ tone, title, children }) {
+    return <span className={`v1-p-tag${tone ? ' ' + tone : ''}`} title={title}>{children}</span>;
+}
+
+function V1Panel({
+    className = '', dotClass, name, tags, headExtra,
+    collapsedDefault = false, bodyStyle, children,
+}) {
+    const [collapsed, setCollapsed] = React.useState(!!collapsedDefault);
+    return (
+        <section className={`v1-card v1-panel${collapsed ? ' collapsed' : ''}${className ? ' ' + className : ''}`}>
+            <div className="v1-card-head">
+                {dotClass !== undefined && (
+                    <span className={`v1-conn-dot${dotClass ? ' ' + dotClass : ''}`} />
+                )}
+                <span className="v1-p-name">{name}</span>
+                {tags}
+                <span className="v1-p-spacer" />
+                {headExtra}
+                <button
+                    type="button"
+                    className="v1-p-btn v1-p-min"
+                    onClick={() => setCollapsed(c => !c)}
+                    title={collapsed ? 'Expand panel' : 'Minimize panel'}
+                    aria-expanded={!collapsed}
+                    aria-label={collapsed ? 'Expand panel' : 'Minimize panel'}
+                >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m18 15-6-6-6 6" />
+                    </svg>
+                </button>
+            </div>
+            <div className="v1-panel-body" style={bodyStyle}>{children}</div>
+        </section>
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// V1Gutter — draggable splitter between two deck children.
+//
+// The split is stored as a RATIO (flex-grow on a zero basis), never as pixels.
+// An earlier version wrote `flex: 0 0 <px>` on each sibling, which froze the
+// deck: once you dragged the splitter the columns held those absolute widths
+// forever, so widening the window left dead space on the right and narrowing
+// it pushed the switcher column straight out under the deck's overflow:hidden.
+// Proportions re-divide whatever width the deck currently has, so the layout
+// stays fluid across window resizes and across repeated drags.
+//
+// Session-only: nothing is written to the profile, and a reload restores the
+// default split.
+// ────────────────────────────────────────────────────────────────────────────
+function V1Gutter({ axis = 'v' }) {
+    const ref = React.useRef(null);
+    const [dragging, setDragging] = React.useState(false);
+
+    const onPointerDown = (e) => {
+        const g = ref.current;
+        if (!g) return;
+        const prev = g.previousElementSibling;
+        const next = g.nextElementSibling;
+        if (!prev || !next) return;
+        e.preventDefault();
+        setDragging(true);
+        const horiz = axis === 'v';
+        const start = horiz ? e.clientX : e.clientY;
+        const pr = prev.getBoundingClientRect();
+        const nr = next.getBoundingClientRect();
+        const pS = horiz ? pr.width : pr.height;
+        const nS = horiz ? nr.width : nr.height;
+        const total = pS + nS;
+
+        // Respect each side's real CSS floor rather than a made-up constant.
+        // The old fixed MIN=160 happily dragged the switcher column below its
+        // own min-width, at which point the two columns summed past the deck
+        // and the card on the right was clipped on the spot.
+        const floor = (el) => {
+            const v = parseFloat(getComputedStyle(el)[horiz ? 'minWidth' : 'minHeight']);
+            return Number.isFinite(v) && v > 0 ? v : 120;
+        };
+        const pMin = floor(prev);
+        const nMin = floor(next);
+
+        const move = (ev) => {
+            if (total <= 0) return;
+            const d = (horiz ? ev.clientX : ev.clientY) - start;
+            // Clamp inside both floors, and bail out entirely if the deck is
+            // currently too small to honour them (nothing sensible to do).
+            const lo = pMin;
+            const hi = total - nMin;
+            if (hi <= lo) return;
+            const np = Math.max(lo, Math.min(hi, pS + d));
+            const ratio = np / total;
+            // flex-basis 0 + grow ratio => the pair always divides exactly the
+            // space the deck has right now, whatever that is.
+            prev.style.flex = `${ratio} 1 0%`;
+            next.style.flex = `${1 - ratio} 1 0%`;
+        };
+        const up = () => {
+            setDragging(false);
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', up);
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+    };
+
+    return (
+        <div
+            ref={ref}
+            className={`v1-gut ${axis}${dragging ? ' drag' : ''}`}
+            onPointerDown={onPointerDown}
+            onDoubleClick={() => {
+                // Double-click resets the split back to the CSS default.
+                const g = ref.current;
+                if (!g) return;
+                if (g.previousElementSibling) g.previousElementSibling.style.flex = '';
+                if (g.nextElementSibling) g.nextElementSibling.style.flex = '';
+            }}
+            role="separator"
+            aria-orientation={axis === 'v' ? 'vertical' : 'horizontal'}
+            title="Drag to resize · double-click to reset"
+        />
+    );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
 // V1PTZCard
 // ────────────────────────────────────────────────────────────────────────────
 function V1PTZCard({
@@ -421,19 +655,20 @@ function V1PTZCard({
     const lastRecalled = cam ? lastRecalledPreset[cam.id] : null;
 
     return (
-        <div className={`v1-card ptz-card${!camConnected && !camInitializing ? ' offline' : ''}`}>
-            <div className="v1-card-head">
-                <div className="v1-card-title">
-                    <span className={`v1-conn-dot${camDotClass ? ' ' + camDotClass : ''}`} />
-                    <span>PTZ</span>
-                    {cam && (
-                        <span className="v1-label-dim" style={{ marginLeft: 6 }}>
-                            {cam.id.toUpperCase()}{camStatusLabel ? ` · ${camStatusLabel}` : ''}
-                        </span>
-                    )}
-                </div>
-            </div>
-
+        <V1Panel
+            className={`ptz-card${!camConnected && !camInitializing ? ' offline' : ''}`}
+            dotClass={camDotClass}
+            name="PTZ Control"
+            tags={cam && (
+                // Device identity + IP stays in the panel header, exactly as before.
+                <V1Tag
+                    tone={camConnected ? '' : 'amb'}
+                    title={camConnected ? `${cam.id} · ${camIp}` : camStatusLabel}
+                >
+                    {cam.id.toUpperCase()}{camStatusLabel ? ` · ${camStatusLabel}` : ''}
+                </V1Tag>
+            )}
+        >
             {cameras.length > 1 && (
                 <div className="cam-pills">
                     {cameras.map((c) => {
@@ -457,41 +692,47 @@ function V1PTZCard({
                 </div>
             )}
 
+            {/* Stage — the preview is the anchor of the whole workspace now. It
+                fills the card's width, stays 16:9, and carries the joystick as a
+                floating overlay so the operator frames the shot while watching
+                the shot. The remaining controls sit in a compact bar beneath. */}
             <div className={`ptz-stage${(cam && cam.stream_url) || (cam && isRemote) ? ' has-preview' : ''}`}>
-                {cam && isRemote ? (
-                    // Relay mode: stream video through relay via WebRTC (VideoPlayer handles SDP offer via relay)
-                    <div className="ptz-viewport" style={{ position: 'relative', background: '#000', borderRadius: 4, overflow: 'hidden', aspectRatio: '16/9', width: '100%' }}>
-                        <VideoPlayer
-                            key={`${cam.id}-remote`}
-                            streamUrl={`go2rtc://${cam.id}`}
-                            cameraId={cam.id}
-                            label={cam.id.toUpperCase()}
-                            isRemote={true}
-                        />
-                    </div>
-                ) : cam && cam.stream_url ? (
-                    <PtzStreamPreview
-                        streamUrl={cam.stream_url}
-                        cameraId={cam.id}
-                        rtspUser={cam.rtsp_user}
-                        rtspPassword={cam.rtsp_password}
-                    />
-                ) : (
-                    <div className="ptz-preview ptz-preview-placeholder">
-                        <div className="ptz-preview-overlay">
-                            <span>No preview configured</span>
-                            <span className="ptz-preview-hint">Set Stream URL in Settings → Cameras</span>
+                <div className="ptz-viewport-wrap">
+                    {cam && isRemote ? (
+                        // Relay mode: stream video through relay via WebRTC (VideoPlayer handles SDP offer via relay)
+                        <div className="ptz-viewport" style={{ position: 'relative', background: '#000', borderRadius: 4, overflow: 'hidden', aspectRatio: '16/9', width: '100%' }}>
+                            <VideoPlayer
+                                key={`${cam.id}-remote`}
+                                streamUrl={`go2rtc://${cam.id}`}
+                                cameraId={cam.id}
+                                label={cam.id.toUpperCase()}
+                                isRemote={true}
+                            />
                         </div>
-                    </div>
-                )}
+                    ) : cam && cam.stream_url ? (
+                        <PtzStreamPreview
+                            streamUrl={cam.stream_url}
+                            cameraId={cam.id}
+                            rtspUser={cam.rtsp_user}
+                            rtspPassword={cam.rtsp_password}
+                        />
+                    ) : (
+                        <div className="ptz-preview ptz-preview-placeholder">
+                            <div className="ptz-preview-overlay">
+                                <span>No preview configured</span>
+                                <span className="ptz-preview-hint">Set Stream URL in Settings → Cameras</span>
+                            </div>
+                        </div>
+                    )}
 
-                <div className="ptz-controls">
-                    <V1Joystick
+                    <PtzJoystickOverlay
                         onMove={(d) => cam && onPTZMove(cam.id, d)}
                         onStop={() => cam && onPTZStop(cam.id)}
                         speedMultiplier={ptzSpeed}
                     />
+                </div>
 
+                <div className="ptz-controls">
                     <div className="ptz-zoom-controls" style={{ justifyContent: 'center', marginTop: 4, marginBottom: 4 }}>
                         <span className="ptz-zoom-label">Zoom</span>
                         <button
@@ -630,7 +871,7 @@ function V1PTZCard({
                 onAnimStopRecording={onAnimStopRecording}
                 onDeletePreset={onDeletePreset}
             />
-        </div>
+        </V1Panel>
     );
 }
 
@@ -1319,16 +1560,23 @@ function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected,
     const fadeSeconds = (fadeFrames / 29.97).toFixed(1);
 
     return (
-        <div className={`v1-card atem-card${atemConnected ? '' : ' offline'}`}>
-            <div className="v1-card-head">
-                <div className="v1-card-title">
-                    <span className={`v1-conn-dot${atemConnected ? '' : ' lost'}`} />
-                    <span>ATEM</span>
-                </div>
-                <div className="v1-card-actions">
-                    <span className="v1-label-dim">{subtitle}</span>
-                </div>
-            </div>
+        <V1Panel
+            className={`atem-card${atemConnected ? '' : ' offline'}`}
+            dotClass={atemConnected ? '' : 'lost'}
+            name="ATEM Switcher"
+            tags={
+                <>
+                    {/* Device IP stays in the panel header — unchanged from before. */}
+                    <V1Tag tone={atemConnected ? '' : 'amb'}>{subtitle}</V1Tag>
+                    {atemConnected && (
+                        <>
+                            <V1Tag tone="red" title="Program bus">PGM {program ?? '–'}</V1Tag>
+                            <V1Tag tone="grn" title="Preview bus">PVW {preview ?? '–'}</V1Tag>
+                        </>
+                    )}
+                </>
+            }
+        >
             <div className="atem-body">
                 <div className="atem-section">
                     <div className="atem-section-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -1409,7 +1657,7 @@ function V1ATEMCard({ atemIp, atemState, sourceLabels, onCommand, atemConnected,
                     >FTB</button>
                 </div>
             </div>
-        </div>
+        </V1Panel>
     );
 }
 
@@ -1431,11 +1679,26 @@ function V1Shell({
     // onSceneNamesChange: (newNamesObj) => void — enables inline rename.
     storedSceneIds, sceneNames, sceneLoading,
     onStoreScene, onRecallScene, onSceneNamesChange,
+    // TODO: restore when streaming ships — tally drives the ON AIR indicator.
+    // Shape: { connected, program, label, ftb } | null, derived from the
+    // connected switcher's real program bus (never faked). Removed from the
+    // UI for now because streaming isn't wired yet; App.jsx still computes
+    // and passes it, so restoring is uncommenting the block below.
+    tally,
+    // Which shortcut families are actually live for this project — drives the
+    // status-bar legend so it never advertises a dead key.
+    hasAtem, hasCameras,
     children,
 }) {
     const operators = connectedOperators?.length || 0;
-    const titleSuffix = projectName ? ` — ${projectName}` : '';
     const [scenesOpen, setScenesOpen] = React.useState(false);
+    // The session clock is gone — display, state and its 1s interval all
+    // removed. Nothing else read it. When streaming ships and there's a real
+    // stream/recording uptime to show, that timer should be driven by the
+    // stream's own start time rather than by when the workspace happened to
+    // open, so there is deliberately nothing left here to revive.
+    // TODO: restore when streaming ships
+    // const onAir = !!(tally && tally.connected && !tally.ftb && tally.program != null);
     const scenesRef = React.useRef(null);
     // Inline scene rename: { id: number, value: string } | null
     const [renamingScene, setRenamingScene] = React.useState(null);
@@ -1473,31 +1736,47 @@ function V1Shell({
 
     return (
         <div className="v1-shell">
-            <div className="v1-titlebar">
-                <div className="v1-traffic" style={{ visibility: 'hidden' }}>
-                    <span /><span /><span />
-                </div>
-                <div className="v1-title">Production AIO — Workspace{titleSuffix}</div>
-                <div style={{ width: 33, visibility: 'hidden' }} />
-            </div>
-            <div className="v1-toolbar">
+            {/* The OS draws a native title bar for this window, so the old
+                in-app titlebar strip was pure duplication — folded into this
+                single top bar, reclaiming 36px of vertical space. */}
+            <header className="v1-topbar">
                 <div className="v1-brand-row">
                     <img src="assets/brand/logo-mark.svg" alt="" className="v1-brand-mark" width="18" height="18" />
-                    <span className="v1-brand-name">PRODUCTION AIO</span>
+                    <span className="v1-brand-name">Production AIO</span>
                     {projectName && (
-                        <span className="v1-project-pill">
-                            <span className="v1-tdot" />
-                            <span>{projectName}</span>
-                            {projectSubtitle && (
-                                <>
-                                    <span className="v1-pill-sep">·</span>
-                                    <span className="v1-pill-sub">{projectSubtitle}</span>
-                                </>
-                            )}
-                        </span>
+                        <>
+                            <span className="v1-tb-div" />
+                            <span className="v1-svc" title={projectName}>
+                                {projectName}
+                                {projectSubtitle && <span className="v1-svc-sub"> · {projectSubtitle}</span>}
+                            </span>
+                        </>
                     )}
                 </div>
-                <div className="v1-brand-row">
+
+                {/* TODO: restore when streaming ships — the ON AIR / STANDBY
+                    indicator lived here, in a .v1-livegrp wrapper centred in the
+                    bar. Pulled because streaming isn't wired yet and a
+                    live-looking badge not tied to a real stream is worse than no
+                    badge. `tally` is still computed in App.jsx and passed in.
+                <div className="v1-livegrp">
+                    {tally && (
+                        onAir ? (
+                            <span className="v1-onair" title={`Program: ${tally.label || `input ${tally.program}`}`}>
+                                <span className="v1-bdot" />
+                                ON AIR
+                                {tally.label && <span className="v1-onair-src">{tally.label}</span>}
+                            </span>
+                        ) : (
+                            <span className="v1-offair" title={tally.ftb ? 'Faded to black' : (tally.connected ? 'No program source' : 'Switcher offline')}>
+                                {tally.ftb ? 'FTB' : tally.connected ? 'STANDBY' : 'NO SWITCHER'}
+                            </span>
+                        )
+                    )}
+                </div>
+                */}
+
+                <div className="v1-brand-row v1-tb-right">
                     {operators > 0 && (
                         <span className="v1-project-pill" title={connectedOperators.map(o => o.name).join(', ')}>
                             <span className="v1-tdot" />
@@ -1624,7 +1903,8 @@ function V1Shell({
                         </button>
                     )}
                 </div>
-            </div>
+            </header>
+            <div className="v1-liveline" aria-hidden="true" />
 
             {children}
 
@@ -1665,6 +1945,25 @@ function V1Shell({
                         </div>
                     )}
                 </div>
+                {/* Shortcut legend — every binding listed here is a real one
+                    registered in App.jsx's handleKeyDown, and each is shown
+                    only when it actually fires. Space/Enter/F/1–8 are all
+                    guarded by `connectedChurch?.atem_ip` in the handler, so on
+                    a TriCaster- or GoStream-only project they do nothing and
+                    advertising them would send an operator hunting for a key
+                    that never worked. */}
+                <div className="status-hints">
+                    {hasAtem && (
+                        <>
+                            <span><kbd className="v1-kbd">Space</kbd> Cut</span>
+                            <span><kbd className="v1-kbd">Enter</kbd> Auto</span>
+                            <span><kbd className="v1-kbd">F</kbd> FTB</span>
+                            <span><kbd className="v1-kbd">1–8</kbd> Preview</span>
+                        </>
+                    )}
+                    {hasCameras && <span><kbd className="v1-kbd">↑↓←→</kbd> PTZ</span>}
+                    <span><kbd className="v1-kbd">⌃1–8</kbd> Scenes</span>
+                </div>
             </div>
         </div>
     );
@@ -1699,7 +1998,7 @@ function V1ScenesRail({
     };
 
     return (
-        <div className={`scenes-rail${expanded ? ' expanded' : ' collapsed'}`}>
+        <section className={`scenes-rail v1-panel${expanded ? ' expanded' : ' collapsed'}`}>
             <button
                 type="button"
                 className="scenes-rail-head"
@@ -1707,17 +2006,18 @@ function V1ScenesRail({
                 aria-expanded={expanded}
                 title={expanded ? 'Hide scenes' : 'Show scenes'}
             >
-                <span className="v1-label">Scenes</span>
-                {expanded ? (
-                    <span className="v1-label-dim">Click recall · Right-click store · Double-click rename · Ctrl+1-8</span>
-                ) : (
-                    <span className="v1-label-dim">
-                        {storedCount > 0 ? `${storedCount} saved` : 'None saved yet'}
-                    </span>
+                <span className="v1-p-name">Scenes</span>
+                <V1Tag tone={storedCount > 0 ? 'grn' : ''}>
+                    {storedCount > 0 ? `${storedCount} saved` : 'None saved yet'}
+                </V1Tag>
+                <span className="v1-p-spacer" />
+                {expanded && (
+                    <span className="scenes-rail-hint">Click recall · right-click store · double-click rename</span>
                 )}
+                <span className="v1-kbd">⌃1–8</span>
                 <span className="scenes-rail-chevron" aria-hidden="true">
-                    <svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M2.5 4 L 5.5 7 L 8.5 4" />
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m18 15-6-6-6 6" />
                     </svg>
                 </span>
             </button>
@@ -1741,7 +2041,7 @@ function V1ScenesRail({
                                 e.stopPropagation();
                                 if (onSceneNamesChange && !isLoading) setRenaming({ id, value: name || '' });
                             }}
-                            title={stored ? `Recall ${name || `Scene ${id}`}` : `Empty slot — right-click to store`}
+                            title={stored ? `Recall ${name || `Scene ${id}`} (Ctrl+${id})` : `Empty slot — right-click to store`}
                         >
                             <span className="scene-slot-n">{id}</span>
                             {isRenaming ? (
@@ -1767,7 +2067,7 @@ function V1ScenesRail({
                 })}
             </div>
             )}
-        </div>
+        </section>
     );
 }
 
@@ -1791,16 +2091,22 @@ function V1TriCasterCard({ tcIp, tcState, onCommand, tcConnected, tcStatus }) {
     const labelFor = (n) => labels[String(n)] || `Input ${n}`;
 
     return (
-        <div className={`v1-card atem-card${tcConnected ? '' : ' offline'}`}>
-            <div className="v1-card-head">
-                <div className="v1-card-title">
-                    <span className={`v1-conn-dot${tcConnected ? '' : ' lost'}`} />
-                    <span>TriCaster</span>
-                </div>
-                <div className="v1-card-actions">
-                    <span className="v1-label-dim">{subtitle}</span>
-                </div>
-            </div>
+        <V1Panel
+            className={`atem-card${tcConnected ? '' : ' offline'}`}
+            dotClass={tcConnected ? '' : 'lost'}
+            name="TriCaster"
+            tags={
+                <>
+                    <V1Tag tone={tcConnected ? '' : 'amb'}>{subtitle}</V1Tag>
+                    {tcConnected && (
+                        <>
+                            <V1Tag tone="red" title="Program bus">PGM {program ?? '–'}</V1Tag>
+                            <V1Tag tone="grn" title="Preview bus">PVW {preview ?? '–'}</V1Tag>
+                        </>
+                    )}
+                </>
+            }
+        >
             <div className="atem-body">
                 <div className="atem-section">
                     <div className="atem-section-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -1844,7 +2150,7 @@ function V1TriCasterCard({ tcIp, tcState, onCommand, tcConnected, tcStatus }) {
                     <button className="atem-btn" onClick={() => tcConnected && onCommand({ command: 'auto' })} disabled={!tcConnected} type="button">AUTO</button>
                 </div>
             </div>
-        </div>
+        </V1Panel>
     );
 }
 
@@ -1863,16 +2169,22 @@ function V1GoStreamCard({ gsIp, gsState, onCommand, gsConnected, gsStatus }) {
             : (gsIp ? `OFFLINE · ${gsIp}` : 'OFFLINE');
 
     return (
-        <div className={`v1-card atem-card${gsConnected ? '' : ' offline'}`}>
-            <div className="v1-card-head">
-                <div className="v1-card-title">
-                    <span className={`v1-conn-dot${gsConnected ? '' : ' lost'}`} />
-                    <span>GoStream</span>
-                </div>
-                <div className="v1-card-actions">
-                    <span className="v1-label-dim">{subtitle}</span>
-                </div>
-            </div>
+        <V1Panel
+            className={`atem-card${gsConnected ? '' : ' offline'}`}
+            dotClass={gsConnected ? '' : 'lost'}
+            name="GoStream"
+            tags={
+                <>
+                    <V1Tag tone={gsConnected ? '' : 'amb'}>{subtitle}</V1Tag>
+                    {gsConnected && (
+                        <>
+                            <V1Tag tone="red" title="Program bus">PGM {program ?? '–'}</V1Tag>
+                            <V1Tag tone="grn" title="Preview bus">PVW {preview ?? '–'}</V1Tag>
+                        </>
+                    )}
+                </>
+            }
+        >
             <div className="atem-body">
                 <div className="atem-section">
                     <div className="atem-section-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -1916,6 +2228,6 @@ function V1GoStreamCard({ gsIp, gsState, onCommand, gsConnected, gsStatus }) {
                     <button className="atem-btn" onClick={() => gsConnected && onCommand({ command: 'auto' })} disabled={!gsConnected} type="button">AUTO</button>
                 </div>
             </div>
-        </div>
+        </V1Panel>
     );
 }
