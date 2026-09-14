@@ -8,6 +8,7 @@ const zmq = require('zeromq');
 
 const WebSocket = require('ws');
 const { makeRelayCredential } = require('./src/relay-credential');
+const PaioUpdates = require('./src/update-status');
 
 // Inject relay token from bundled secrets.js into process.env so preload.js
 // can expose it via contextBridge without needing nodeIntegration.
@@ -2706,7 +2707,7 @@ app.whenReady().then(() => {
             autoUpdater.on('error', (err) => {
                 safeLog(`⚠️ Auto-updater error: ${err.message}`);
                 if (mainWindow && !mainWindow.isDestroyed()) {
-                    mainWindow.webContents.send('update-error', { message: err.message });
+                    mainWindow.webContents.send('update-error', PaioUpdates.failure(err, app.getVersion()));
                 }
             });
 
@@ -2719,18 +2720,7 @@ app.whenReady().then(() => {
         }
     }
 
-    // Simple semver comparison: returns true if a > b (e.g. "0.6.3" > "0.6.2")
-    const isNewerVersion = (a, b) => {
-        const pa = (a || '').split('.').map(Number);
-        const pb = (b || '').split('.').map(Number);
-        for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-            const na = pa[i] || 0;
-            const nb = pb[i] || 0;
-            if (na > nb) return true;
-            if (na < nb) return false;
-        }
-        return false;
-    };
+    const { isNewerVersion } = PaioUpdates;
 
     // IPC: manual check for updates (from menu or renderer)
     ipcMain.handle('check-for-updates', async () => {
@@ -2741,20 +2731,21 @@ app.whenReady().then(() => {
             try {
                 const result = await appAutoUpdater.checkForUpdates();
                 const latestVersion = result?.updateInfo?.version;
+                if (!PaioUpdates.parseVersion(latestVersion)) throw new Error('Missing update version');
                 if (latestVersion && isNewerVersion(latestVersion, currentVersion)) {
                     return { status: 'update-available', version: latestVersion, currentVersion };
                 }
                 return { status: 'up-to-date', currentVersion };
             } catch (e) {
-                // electron-updater failed (private repo, no token, etc.) — fall through to fallback
-                safeLog(`⚠️ electron-updater check failed: ${e.message}, trying update server...`);
+                safeLog(`⚠️ electron-updater check failed: ${e.message}`);
+                return { ...PaioUpdates.failure(e, currentVersion), currentVersion };
             }
         }
 
         // Fallback: check the update server for latest.yml / latest-mac.yml
         try {
             const https = require('https');
-            const ymlFile = process.platform === 'darwin' ? 'latest-mac.yml' : 'latest.yml';
+            const ymlFile = PaioUpdates.feedName(currentVersion, process.platform);
             const latestVersion = await new Promise((resolve, reject) => {
                 const req = https.get(`https://updates.productionaio.com/${ymlFile}`, (res) => {
                     let data = '';
@@ -2762,12 +2753,14 @@ app.whenReady().then(() => {
                     res.on('end', () => {
                         try {
                             if (res.statusCode !== 200) {
-                                resolve(null);
+                                reject(Object.assign(new Error(`${ymlFile}: HTTP ${res.statusCode}`), { statusCode: res.statusCode }));
                                 return;
                             }
                             // Parse version from YAML (simple regex — avoids yaml dependency)
                             const match = data.match(/^version:\s*(.+)$/m);
-                            resolve(match ? match[1].trim() : null);
+                            const version = match?.[1].trim().replace(/^['"]|['"]$/g, '');
+                            if (!PaioUpdates.parseVersion(version)) throw new Error('Invalid update feed version');
+                            resolve(version);
                         } catch (e) {
                             reject(e);
                         }
@@ -2783,7 +2776,7 @@ app.whenReady().then(() => {
             return { status: 'up-to-date', currentVersion };
         } catch (e) {
             safeLog(`⚠️ Update server check failed: ${e.message}`);
-            return { status: 'up-to-date', currentVersion, note: 'Could not reach update server' };
+            return { ...PaioUpdates.failure(e, currentVersion), currentVersion };
         }
     });
 

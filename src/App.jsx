@@ -1282,7 +1282,8 @@ function App() {
                         } else if (result.status === 'up-to-date') {
                             toast.info('Up to Date', `v${result.currentVersion} is the latest version`);
                         } else {
-                            toast.info('Up to Date', 'You\'re running the latest version');
+                            const notice = PaioUpdates.resultNotice(result);
+                            toast[notice.type](notice.title, notice.message);
                         }
                     }).catch(() => {
                         toast.error('Update Check Failed', 'Could not reach update server');
@@ -1306,13 +1307,11 @@ function App() {
 
         const handleUpdateError = (event, data) => {
             if (manualUpdateCheck.current) return; // manual check shows its own toast
-            const msg = data?.message || 'Update failed';
-            if (msg.includes('code requirement') || msg.includes('signature')) {
-                // macOS code signing validation failed — offer manual download
-                toast.error('Update Error', 'Code signature error. Download manually from Releases.');
+            const notice = PaioUpdates.failure(data, window.electronAPI?.appVersion);
+            if (notice.quietStartup) return;
+            toast[notice.type](notice.title, notice.message);
+            if (notice.code === 'UPDATE_SIGNATURE') {
                 setUpdateAvailable(prev => prev ? { ...prev, installFailed: true } : null);
-            } else {
-                toast.error('Update Error', msg);
             }
         };
 
@@ -2706,7 +2705,8 @@ function App() {
                         } else if (result.status === 'up-to-date') {
                             toast.info('Up to Date', `v${result.currentVersion} is the latest version`);
                         } else {
-                            toast.info('Up to Date', 'You\'re running the latest version');
+                            const notice = PaioUpdates.resultNotice(result);
+                            toast[notice.type](notice.title, notice.message);
                         }
                     }).catch(() => {
                         toast.error('Update Check Failed', 'Could not reach update server');
@@ -2735,7 +2735,8 @@ function App() {
                         } else if (result.status === 'up-to-date') {
                             toast.info('Up to Date', `v${result.currentVersion} is the latest version`);
                         } else {
-                            toast.info('Up to Date', 'You\'re running the latest version');
+                            const notice = PaioUpdates.resultNotice(result);
+                            toast[notice.type](notice.title, notice.message);
                         }
                     }).catch(() => {
                         toast.error('Update Check Failed', 'Could not reach update server');
