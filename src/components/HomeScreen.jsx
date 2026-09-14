@@ -5,6 +5,48 @@
  * No roles — everyone is a peer. The local user is the "host".
  */
 
+// Maps the auth state onto a label + tone. Vocabulary matches what
+// main.js's evaluateAuth() actually emits, and the tones are the workspace's
+// brand tokens (green = fine, amber = attention, red = blocked) rather than
+// auth-gate.html's bespoke #f87171, which is off-brand.
+//
+// past_due is deliberately RED, not amber: authAllowsApp() treats it as
+// non-entitled, so the user is locked out at the next re-check. Showing it as
+// a soft warning would understate what's about to happen.
+function describeSubscription(status) {
+    if (!status) return { label: 'Unknown', tone: 'dim', detail: null };
+    if (status.source === 'license') {
+        return { label: 'Licensed', tone: 'ok', detail: 'Offline license key' };
+    }
+    if (status.source !== 'clerk') {
+        return { label: 'Not signed in', tone: 'dim', detail: null };
+    }
+    if (status.internalAccess) {
+        return { label: 'Internal access', tone: 'ok', detail: 'Comped account' };
+    }
+    switch (status.state) {
+        case 'active':
+            return { label: 'Active', tone: 'ok', detail: null };
+        case 'trialing':
+            return {
+                label: 'Trial',
+                tone: 'warn',
+                detail: status.daysRemaining != null
+                    ? `${status.daysRemaining} day${status.daysRemaining === 1 ? '' : 's'} left`
+                    : null,
+            };
+        case 'past_due':
+            return { label: 'Past due', tone: 'bad', detail: 'Payment failed' };
+        case 'cancelled':
+        case 'canceled':
+            return { label: 'Ended', tone: 'bad', detail: 'Subscription ended' };
+        case 'unauthenticated':
+            return { label: 'Not signed in', tone: 'dim', detail: null };
+        default:
+            return { label: status.state || 'Unknown', tone: 'dim', detail: null };
+    }
+}
+
 function HomeScreen({
     profiles,
     lastConnectedProfile,
@@ -16,6 +58,10 @@ function HomeScreen({
     bridgeStatus,
     savedBridges,
     connectedOperators,
+    // Unified auth/subscription state from main.js's `auth:get-status`, already
+    // fetched once at startup in App.jsx. Passed down rather than re-invoked so
+    // this panel adds no new IPC round trip.
+    authStatus,
 }) {
     const [deleteConfirm, setDeleteConfirm] = React.useState(null);
     const [joinCode, setJoinCode] = React.useState('');
@@ -173,36 +219,53 @@ function HomeScreen({
     const relayConnected = bridgeStatus?.relay?.connected;
 
     return (
-        <div className="home-screen">
-            {/* Header — matches workspace two-row structure exactly */}
-            <div className="v1-titlebar">
-                <div className="v1-traffic" style={{ visibility: 'hidden' }}>
-                    <span /><span /><span />
-                </div>
-                <div className="v1-title">Production AIO — Project Select</div>
-                <div style={{ width: 33, visibility: 'hidden' }} />
-            </div>
-            <div className="v1-toolbar">
+        <div className="home-screen v1-shell">
+            {/* Header — same .v1-topbar chrome as the workspace. This used to
+                render .v1-titlebar + .v1-toolbar, which the workspace redesign
+                retired; those selectors no longer exist, so the header was
+                rendering completely unstyled in the top-left corner. */}
+            <header className="v1-topbar">
                 <div className="v1-brand-row">
                     <img src="assets/brand/logo-mark.svg" alt="" className="v1-brand-mark" width="18" height="18" />
-                    <span className="v1-brand-name">PRODUCTION AIO</span>
+                    <span className="v1-brand-name">Production AIO</span>
+                    <span className="v1-tb-div" />
+                    <span className="v1-svc">Projects</span>
                 </div>
-            </div>
+                <div className="v1-brand-row v1-tb-right">
+                    <button className="home-cta" onClick={onNewProject} title="Create a new project from scratch">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                            <line x1="12" y1="5" x2="12" y2="19" />
+                            <line x1="5" y1="12" x2="19" y2="12" />
+                        </svg>
+                        New project
+                    </button>
+                    <button className="v1-icon-btn" onClick={handleImport} title="Import a project from a file">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                            <polyline points="7 10 12 15 17 10" />
+                            <line x1="12" y1="15" x2="12" y2="3" />
+                        </svg>
+                    </button>
+                </div>
+            </header>
+            <div className="v1-liveline" aria-hidden="true" />
 
             <div className="home-body">
                 {/* Relay Section */}
                 <div className="home-relay-section">
                     <div className="home-relay-card">
-                        <div className="home-relay-your-code">
-                            <div className="home-relay-label">Your Relay Code</div>
+                        <div
+                            className="home-relay-your-code"
+                            title="Share this code so others can connect to your session"
+                        >
+                            <div className="home-relay-label">Relay code</div>
                             {relayCode ? (
                                 <div className="home-relay-code">{relayCode}</div>
                             ) : (
                                 <div className="home-relay-code home-relay-connecting">
-                                    {relayConnected === false ? 'Connecting...' : '...'}
+                                    {relayConnected === false ? 'Connecting…' : '…'}
                                 </div>
                             )}
-                            <div className="home-relay-hint">Share this code so others can connect to your session</div>
                         </div>
 
                         <div className="home-relay-divider" />
@@ -252,10 +315,12 @@ function HomeScreen({
 
                     {/* Connected Operators */}
                     {connectedOperators && connectedOperators.length > 0 && (
-                        <div className="home-operators">
-                            <span className="home-operators-label">Connected:</span>
+                        <div className="home-operators" title="Operators connected to your session">
                             {connectedOperators.map((op, i) => (
-                                <span key={i} className="home-operator-badge">{op.name || 'Operator'}</span>
+                                <span key={i} className="home-operator-badge">
+                                    <span className="v1-tdot" />
+                                    {op.name || 'Operator'}
+                                </span>
                             ))}
                         </div>
                     )}
@@ -263,59 +328,48 @@ function HomeScreen({
                     {/* Saved Bridges (recent remote connections) */}
                     {savedBridges && savedBridges.length > 0 && (
                         <div className="home-saved-bridges">
-                            <div className="home-section-label">Recent Connections</div>
+                            <div className="home-section-label">Recent connections</div>
                             <div className="home-bridges-list">
-                                {savedBridges.map((bridge, idx) => (
-                                    <button
-                                        key={bridge.persistentId || idx}
-                                        className="home-bridge-btn"
-                                        onClick={() => {
-                                            if (bridge.persistentId) {
-                                                handleJoinWithPersistentId(bridge.persistentId);
-                                            } else if (bridge.lastJoinCode) {
-                                                setJoinCode(bridge.lastJoinCode);
-                                                setShowJoinPanel(true);
-                                            }
-                                        }}
-                                        disabled={isJoining}
-                                    >
-                                        <span className="home-bridge-name">{bridge.name || 'Unknown'}</span>
-                                        {bridge.deviceSummary?.cameras > 0 && (
-                                            <span className="home-bridge-tag">{bridge.deviceSummary.cameras} Cam{bridge.deviceSummary.cameras > 1 ? 's' : ''}</span>
-                                        )}
-                                        {bridge.deviceSummary?.hasAtem && (
-                                            <span className="home-bridge-tag">ATEM</span>
-                                        )}
-                                    </button>
-                                ))}
+                                {savedBridges.map((bridge, idx) => {
+                                    // Device counts move to the tooltip, same as
+                                    // the project rows — one less row of chips.
+                                    const d = bridge.deviceSummary || {};
+                                    const summary = [
+                                        d.cameras > 0 && `${d.cameras} cam${d.cameras > 1 ? 's' : ''}`,
+                                        d.hasAtem && 'ATEM',
+                                    ].filter(Boolean).join(' • ');
+                                    return (
+                                        <button
+                                            key={bridge.persistentId || idx}
+                                            className="home-bridge-btn"
+                                            title={summary ? `${bridge.name} — ${summary}` : bridge.name}
+                                            onClick={() => {
+                                                if (bridge.persistentId) {
+                                                    handleJoinWithPersistentId(bridge.persistentId);
+                                                } else if (bridge.lastJoinCode) {
+                                                    setJoinCode(bridge.lastJoinCode);
+                                                    setShowJoinPanel(true);
+                                                }
+                                            }}
+                                            disabled={isJoining}
+                                        >
+                                            <span className="home-bridge-name">{bridge.name || 'Unknown'}</span>
+                                        </button>
+                                    );
+                                })}
                             </div>
                         </div>
                     )}
                 </div>
 
-                {/* Projects Section */}
+                {/* Projects \u2014 the primary surface. Trimmed to what actually
+                    picks a project: name and when it was last opened. The
+                    device summary ("3 Cams \u2022 ATEM") moved to the row tooltip;
+                    it never decided which project to open, and at five-plus
+                    rows it was the bulk of the visual noise. The "Recent"
+                    badge is gone too \u2014 the list is sorted most-recent-first,
+                    so the top row is self-evidently the recent one. */}
                 <div className="home-projects-section">
-                    <div className="home-projects-header">
-                        <div className="home-section-label">Projects</div>
-                        <div className="home-projects-actions">
-                            <button className="home-action-btn" onClick={onNewProject} title="Create a new project from scratch">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <line x1="12" y1="5" x2="12" y2="19" />
-                                    <line x1="5" y1="12" x2="19" y2="12" />
-                                </svg>
-                                New project
-                            </button>
-                            <button className="home-action-btn" onClick={handleImport} title="Import a project from a file">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                                    <polyline points="7 10 12 15 17 10" />
-                                    <line x1="12" y1="15" x2="12" y2="3" />
-                                </svg>
-                                Import file
-                            </button>
-                        </div>
-                    </div>
-
                     {sortedProfiles.length > 0 ? (
                         <div className="home-project-list">
                             {sortedProfiles.map((profile) => {
@@ -328,15 +382,12 @@ function HomeScreen({
                                         key={profile.persistent_id || profile.name}
                                         className={`home-project-row ${isLast ? 'home-project-last' : ''} ${isConnecting ? 'home-project-connecting' : ''}`}
                                         onClick={() => handleProfileClick(profile)}
+                                        title={devices.length ? `${profile.name} \u2014 ${devices.join(' \u2022 ')}` : profile.name}
                                     >
                                         <div className="home-project-main">
                                             <span className="home-project-name">{profile.name}</span>
-                                            {isLast && <span className="home-project-recent">Recent</span>}
                                         </div>
                                         <div className="home-project-meta">
-                                            {devices.length > 0 && (
-                                                <span className="home-project-devices">{devices.join(' \u2022 ')}</span>
-                                            )}
                                             {lastUsed && <span className="home-project-date">{lastUsed}</span>}
                                         </div>
                                         <div className="home-project-actions">
@@ -370,7 +421,7 @@ function HomeScreen({
                             })}
                         </div>
                     ) : (
-                        <div className="home-empty-projects">
+                        <div className="home-empty-projects" data-empty>
                             <span className="label">No projects yet</span>
                             <p className="empty-hint">
                                 A project saves your switcher, cameras, and labels in one place. Create one to load it instantly the next time you open the app.
@@ -384,6 +435,72 @@ function HomeScreen({
                             </button>
                         </div>
                     )}
+                </div>
+
+                {/* ── Account (right rail) ──────────────────────────────────
+                    Fills what was dead space to the right of the project list.
+                    Everything here comes from the single `auth:get-status` call
+                    App.jsx already makes at startup — no new IPC, no polling. */}
+                <div className="home-account-section">
+                    <div className="home-account-block">
+                        <div className="home-section-label">Account</div>
+                        {authStatus?.email ? (
+                            <div className="home-account-email" title={authStatus.email}>
+                                {authStatus.email}
+                            </div>
+                        ) : (
+                            <div className="home-account-email home-account-anon">
+                                {authStatus?.source === 'license' ? 'License key' : 'Not signed in'}
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="home-account-block">
+                        <div className="home-section-label">Subscription</div>
+                        {(() => {
+                            const sub = describeSubscription(authStatus);
+                            return (
+                                <>
+                                    <div className={`home-account-status tone-${sub.tone}`}>
+                                        <span className="home-account-dot" />
+                                        <span className="home-account-status-label">{sub.label}</span>
+                                    </div>
+                                    {sub.detail && (
+                                        <div className="home-account-detail">{sub.detail}</div>
+                                    )}
+                                    {authStatus?.offline && (
+                                        <div className="home-account-detail home-account-offline">
+                                            Offline — using cached entitlement
+                                        </div>
+                                    )}
+                                </>
+                            );
+                        })()}
+                    </div>
+
+                    {authStatus?.source === 'clerk' && (
+                        <div className="home-account-block">
+                            <button
+                                className="home-account-link"
+                                onClick={() => ipcRenderer.invoke('auth:open-portal')}
+                            >
+                                Manage subscription
+                            </button>
+                        </div>
+                    )}
+
+                    {/* Sign out sits at the bottom, on the same IPC the auth
+                        gate's sign-out link uses (clears the device token and
+                        relaunches onto the gate). Not `auth:sign-out-device`,
+                        which additionally wipes offline license keys — that
+                        heavier reset stays in Settings › Account. */}
+                    <button
+                        className="home-account-signout"
+                        onClick={() => ipcRenderer.invoke('auth:sign-out')}
+                        title="Clears this device's sign-in and restarts the app"
+                    >
+                        Sign out
+                    </button>
                 </div>
             </div>
 
