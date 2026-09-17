@@ -4,6 +4,12 @@ Target reported by Jordan: SQ-6, firmware 1.5.4 r3979, church AV network.
 An Avantis shares that network. Its address must not be substituted for the SQ.
 The installed beta has no SQ adapter; this standalone diagnostic is not a mixer UI.
 
+`--input 1` addresses logical SQ input channel CH1, independent of its source
+patch (Local, SLink, etc.) and surface strip/layer assignment. It is not physical
+socket1 or fader-strip1. Use Setup > Surface > Strip Assign to locate CH1 and
+the I/O page to inspect its source without repatching anything. Jordan reports
+all sources arrive over SLink; physical observations must refer to logical CH1.
+
 Protocol reference: [Allen & Heath SQ MIDI Protocol Issue 5](https://www.allen-heath.com/content/uploads/2023/11/SQ-MIDI-Protocol-Issue5.pdf),
 explicitly for firmware V1.5.0 or later. Sections 3.3/3.7 and the input-to-LR
 tables define the two requests. The GET example labeled “LR Mute” on page18
@@ -64,3 +70,13 @@ There is no console-side lock against concurrent human changes.
 Unit tests cover exact ON/OFF bytes, refusal without writes, stage order,
 ON-confirmation failure, fader movement and uncertain restoration. Write behavior
 remains unvalidated on hardware until Jordan runs this mode and returns results.
+
+First hardware write test (3df0fa6) failed ON read-back; the tool stopped without
+an OFF command. Jordan saw no mute light change, but subsequently asked whether
+Input1 referred to a socket or surface strip, so the observed strip mapping needs
+confirmation. No successful mute write is established. Revised transport keeps
+one TCP connection open across preflight, ON, verification and restoration, with
+150ms settling after each write. This removes immediate write-socket closure and
+cross-connection ordering from the diagnostic; it is a hypothesis, not a proven
+root cause. Forty local tests pass, including persistent-stream lifecycle and
+timeout refusal. Confirm logical-channel mapping before another hardware attempt.

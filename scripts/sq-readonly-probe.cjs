@@ -111,34 +111,75 @@ function muteFrame(midiChannel, input, muted) {
   return Buffer.from([status, 0x63, 0, status, 0x62, input - 1, status, 0x06, 0, status, 0x26, Number(muted)]);
 }
 
-function sendMute(config, muted, connect = net.createConnection) {
+async function openSession(config, connect = net.createConnection) {
   if (!net.isIP(config.host || '')) throw Error('Exact SQ IP required.');
-  const frame = muteFrame(config.midiChannel, config.input, muted);
-  return new Promise((resolve, reject) => {
-    const socket = connect({host: config.host, port:51325});
-    let finished = false;
-    const finish = error => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timer);
-      socket.destroy();
-      if (error) reject(error); else resolve();
-    };
-    const timer = setTimeout(() => finish(Error('Mute write timed out.')), config.timeoutMs || 5000);
-    socket.on('error', finish);
-    socket.on('close', () => finish(Error('Connection closed during mute write.')));
-    socket.once('connect', () => socket.end(frame, () => finish()));
+  const request = queries(config.midiChannel, config.input);
+  const socket = connect({host: config.host, port:51325});
+  const parser = new ValueParser(config.midiChannel);
+  let pending = null, failure = null, received = 0;
+  const fail = error => {
+    failure = error;
+    if (pending) { const job = pending; pending = null; job.reject(error); }
+  };
+  socket.on('error', fail);
+  socket.on('close', () => fail(Error('SQ connection closed.')));
+  socket.on('data', chunk => {
+    received += chunk.length;
+    if (received > 65536) { fail(Error('Receive limit reached.')); socket.destroy(); return; }
+    const values = parser.feed(chunk);
+    if (pending?.values) pending.values(values);
   });
+  const wait = start => new Promise((resolve, reject) => {
+    if (failure) { reject(failure); return; }
+    const timer = setTimeout(() => {
+      fail(Error('SQ response timed out.'));
+      socket.destroy();
+    }, config.timeoutMs || 5000);
+    const finish = (fn, result) => { clearTimeout(timer); pending = null; fn(result); };
+    pending = { resolve: value => finish(resolve, value), reject: error => finish(reject, error) };
+    try { start(pending); } catch (error) { pending?.reject(error); }
+  });
+  try {
+    await wait(job => socket.once('connect', () => job.resolve()));
+  } catch (error) { socket.destroy(); throw error; }
+  return {
+    close: () => socket.destroy(),
+    read: () => wait(job => {
+      const result = {};
+      job.values = values => {
+        for (const v of values) {
+          if (v.lsb !== config.input - 1) continue;
+          if (v.msb === 0 && (v.value === 0 || v.value === 1)) result.muted = v.value === 1;
+          if (v.msb === 0x40) result.levelRaw = v.value;
+        }
+        if (result.muted !== undefined && result.levelRaw !== undefined) job.resolve(result);
+      };
+      socket.write(request);
+    }),
+    write: async (_, muted) => {
+      // Keep the same TCP stream alive through write and verification. A local
+      // write callback is not a console acknowledgement; read-back still decides.
+      await wait(job => socket.write(muteFrame(config.midiChannel, config.input, muted), error => {
+        if (error) job.reject(error); else job.resolve();
+      }));
+      await new Promise(resolve => setTimeout(resolve, config.settleMs ?? 150));
+    },
+  };
 }
 
-async function muteTest(config, { read = probe, write = sendMute } = {}) {
+async function muteTest(config, transport) {
+  if (!transport) {
+    const session = await openSession(config);
+    try { return await muteTest(config, session); } finally { session.close(); }
+  }
+  const { read, write } = transport;
   const before = await read(config);
   if (before.levelRaw !== 0) throw Error('Refused: input fader is not fully down. No mute writes sent.');
   if (before.muted !== false) throw Error('Refused: input is already muted or mute state is unknown. No mute writes sent.');
   try {
     await write(config, true);
     const on = await read(config);
-    if (on.muted !== true) throw Error('Mute ON read-back did not match.');
+    if (on.muted !== true) throw Error('Mute ON read-back did not match: ' + JSON.stringify(on));
     if (on.levelRaw !== 0) throw Error('Fader moved during test; leaving the channel muted.');
     await write(config, false);
     const restored = await read(config);
@@ -150,4 +191,4 @@ async function muteTest(config, { read = probe, write = sendMute } = {}) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { queries, ValueParser, probe, muteFrame, sendMute, muteTest };
+module.exports = { queries, ValueParser, probe, muteFrame, openSession, muteTest };
