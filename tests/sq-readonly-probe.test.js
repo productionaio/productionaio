@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { queries, ValueParser, probe } = require('../scripts/sq-readonly-probe.cjs');
+const { queries, ValueParser, probe, muteFrame, sendMute, muteTest } = require('../scripts/sq-readonly-probe.cjs');
 
 test('SQ probe transmits only the two literal GET vectors, including channel offsets', () => {
   assert.equal(queries(1, 1).toString('hex'), 'b06300b06200b0607fb06340b06200b0607f');
@@ -55,4 +55,58 @@ test('silence, unrelated replies, EOF and receive floods never report successful
     assert.equal(socket.destroyed,true);
     assert.equal(socket.sent.length,1);
   }
+});
+
+test('SQ input mute writes match manufacturer literal examples and only touch input mute', async () => {
+  assert.equal(muteFrame(1,1,true).toString('hex'),'b06300b06200b00600b02601');
+  assert.equal(muteFrame(1,1,false).toString('hex'),'b06300b06200b00600b02600');
+  assert.throws(()=>muteFrame(1,1,1));
+  const socket=new EventEmitter();let sent;
+  socket.destroy=()=>socket.emit('close');
+  socket.end=(bytes,done)=>{sent=bytes;queueMicrotask(done);};
+  await sendMute({host:'192.0.2.6',midiChannel:1,input:1},true,address=>{
+    assert.deepEqual(address,{host:'192.0.2.6',port:51325});
+    queueMicrotask(()=>socket.emit('connect'));return socket;
+  });
+  assert.equal(sent.toString('hex'),'b06300b06200b00600b02601');
+});
+
+const config={host:'192.0.2.6',midiChannel:1,input:1};
+test('guarded mute test verifies ON then restores and verifies the exact original state',async()=>{
+  const states=[{muted:false,levelRaw:0},{muted:true,levelRaw:0},{muted:false,levelRaw:0}];
+  const operations=[];
+  const result=await muteTest(config,{
+    read:async()=>{operations.push('read');return states.shift();},
+    write:async(c,m)=>{assert.equal(c,config);operations.push(m);}
+  });
+  assert.equal(result.passed,true);
+  assert.deepEqual(operations,['read',true,'read',false,'read']);
+});
+
+test('mute test refuses an up fader, existing mute or unknown state without any write',async()=>{
+  for(const state of [{muted:false,levelRaw:1},{muted:true,levelRaw:0},{levelRaw:0},{muted:false}]){
+    let writes=0;
+    await assert.rejects(muteTest(config,{read:async()=>state,write:async()=>{writes++;}}),/No mute writes/);
+    assert.equal(writes,0);
+  }
+});
+
+test('failed ON confirmation or fader movement does not trigger a blind unmute',async()=>{
+  for(const state of [{muted:false,levelRaw:0},{muted:true,levelRaw:1},null]){
+    let reads=0;const writes=[];
+    await assert.rejects(muteTest(config,{
+      read:async()=>{if(reads++===0)return {muted:false,levelRaw:0};if(!state)throw Error('offline');return state;},
+      write:async(c,m)=>writes.push(m)
+    }),/may still be muted/);
+    assert.deepEqual(writes,[true]);
+  }
+});
+
+test('restore failure never reports success or retries',async()=>{
+  let reads=0;const writes=[];
+  await assert.rejects(muteTest(config,{
+    read:async()=>({muted:reads++!==0,levelRaw:0}),
+    write:async(c,m)=>writes.push(m)
+  }),/Restored state did not match/);
+  assert.deepEqual(writes,[true,false]);
 });

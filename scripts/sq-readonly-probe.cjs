@@ -1,6 +1,7 @@
 'use strict';
 // SQ MIDI Protocol Issue 5 (firmware >=1.5.0), sections 3.3, 3.7 and tables.
-// This diagnostic has no level/mute setters, scene commands or discovery scan.
+// Default is read-only. Explicit --test-mute adds a guarded input-mute round trip.
+// No fader, DCA, routing or scene writes and no discovery scan.
 const net = require('node:net');
 
 function queries(midiChannel, input) {
@@ -86,17 +87,67 @@ async function main(args) {
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
     if (key === '--connect') { options.connect = true; continue; }
-    if (!['--host', '--midi-channel', '--input'].includes(key) || args[i + 1] === undefined) throw Error('Usage: node scripts/sq-readonly-probe.cjs --host SQ_IP --midi-channel N --input N [--connect]');
+    if (key === '--test-mute') { options.testMute = true; continue; }
+    if (!['--host', '--midi-channel', '--input'].includes(key) || args[i + 1] === undefined) throw Error('Usage: node scripts/sq-readonly-probe.cjs --host SQ_IP --midi-channel N --input N [--connect] [--test-mute]');
     options[key.slice(2)] = args[++i];
   }
   const config = { host: options.host, midiChannel: Number(options['midi-channel']), input: Number(options.input) };
   if (!net.isIP(config.host || '')) throw Error('An exact SQ IP address is required.');
   const bytes = queries(config.midiChannel, config.input);
-  console.log(`Target ${config.host}:51325; MIDI ${config.midiChannel}; input ${config.input}. Two GET queries only.`);
+  console.log(`Target ${config.host}:51325; MIDI ${config.midiChannel}; input ${config.input}. ${options.testMute ? 'Guarded mute ON / restore OFF test; fader must remain at zero.' : 'Two GET queries only.'}`);
   if (!options.connect) { console.log(`Dry run; no connection. Bytes: ${bytes.toString('hex')}. Add --connect to read.`); return; }
+  if (options.testMute) {
+    console.log(JSON.stringify(await muteTest(config), null, 2));
+    return;
+  }
   const result = await probe(config);
   console.log(JSON.stringify({ input: config.input, ...result, note: 'Raw fader position, not an audio meter or verified dB value. Console identity is operator-confirmed.' }, null, 2));
 }
 
+function muteFrame(midiChannel, input, muted) {
+  queries(midiChannel, input); // Use the same strict range validation.
+  if (typeof muted !== 'boolean') throw Error('Mute must be a boolean.');
+  const status = 0xb0 + midiChannel - 1;
+  return Buffer.from([status, 0x63, 0, status, 0x62, input - 1, status, 0x06, 0, status, 0x26, Number(muted)]);
+}
+
+function sendMute(config, muted, connect = net.createConnection) {
+  if (!net.isIP(config.host || '')) throw Error('Exact SQ IP required.');
+  const frame = muteFrame(config.midiChannel, config.input, muted);
+  return new Promise((resolve, reject) => {
+    const socket = connect({host: config.host, port:51325});
+    let finished = false;
+    const finish = error => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      socket.destroy();
+      if (error) reject(error); else resolve();
+    };
+    const timer = setTimeout(() => finish(Error('Mute write timed out.')), config.timeoutMs || 5000);
+    socket.on('error', finish);
+    socket.on('close', () => finish(Error('Connection closed during mute write.')));
+    socket.once('connect', () => socket.end(frame, () => finish()));
+  });
+}
+
+async function muteTest(config, { read = probe, write = sendMute } = {}) {
+  const before = await read(config);
+  if (before.levelRaw !== 0) throw Error('Refused: input fader is not fully down. No mute writes sent.');
+  if (before.muted !== false) throw Error('Refused: input is already muted or mute state is unknown. No mute writes sent.');
+  try {
+    await write(config, true);
+    const on = await read(config);
+    if (on.muted !== true) throw Error('Mute ON read-back did not match.');
+    if (on.levelRaw !== 0) throw Error('Fader moved during test; leaving the channel muted.');
+    await write(config, false);
+    const restored = await read(config);
+    if (restored.muted !== false || restored.levelRaw !== 0) throw Error('Restored state did not match the starting state.');
+    return {input:config.input, before, muteOnVerified:true, restored, passed:true, note:'Individual mute only. No fader or DCA commands were sent.'};
+  } catch (error) {
+    throw Error(`Test incomplete: ${error.message} Input ${config.input} may still be muted; check its individual Mute button on the SQ. Original mute was OFF. No blind retry or automatic recovery will be sent.`);
+  }
+}
+
 if (require.main === module) main(process.argv.slice(2)).catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { queries, ValueParser, probe };
+module.exports = { queries, ValueParser, probe, muteFrame, sendMute, muteTest };

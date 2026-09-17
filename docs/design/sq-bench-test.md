@@ -16,7 +16,7 @@ the parameter table and explicitly reads an input, never claims to read LR mute.
 - Read Utility > General > MIDI: **MIDI Channel** and **NRPN Fader Law**.
   Record their current values; do not change them to accommodate this tool.
 - Select an input number (1–48) for read-back. Later write tests require an
-  agreed unused channel outside a live service; this tool contains no writes.
+  agreed channel and test window. The default diagnostic sends only GET requests.
 
 ## Diagnostic
 
@@ -45,3 +45,22 @@ timeout/EOF/receive ceiling and socket cleanup. No real board has been contacted
 Remaining: operator-confirmed hardware replies, fader-law decoding, SQ adapter
 integration and deliberate read-back-confirmed controls. Metering is separate;
 this documented MIDI path does not provide meters. Avantis support is separate.
+
+## Guarded individual mute test
+
+Jordan reported successful input1 read-back (mute off, raw level0) from his
+church MacBook, and confirmed the console is muted through a DCA. He authorized
+testing during rehearsal without a channel preference. Target input1 only.
+
+Adding **both** `--connect --test-mute` opts into the write test. It first reads
+the channel and refuses any writes unless the raw fader remains0 and individual
+mute is off. It sends mute ON, verifies mute and unchanged raw fader, then sends
+mute OFF and verifies the starting state. No fader, DCA, routing or scene writes.
+Do not adjust this input while the short test runs. A failed or uncertain step
+stops the test with a clear message to inspect the console; it may leave the
+input muted. It does not blindly unmute or reconnect to restore after failure.
+There is no console-side lock against concurrent human changes.
+
+Unit tests cover exact ON/OFF bytes, refusal without writes, stage order,
+ON-confirmation failure, fader movement and uncertain restoration. Write behavior
+remains unvalidated on hardware until Jordan runs this mode and returns results.
