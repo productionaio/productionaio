@@ -6,6 +6,32 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+// One type-0 meter is requested. The church SQ/API returned a finite scalar
+// for its mono meter; the documented format is one nested mono/stereo group.
+// Do not extrapolate the scalar mapping to multi-channel subscriptions.
+function decodeSingleMeter(body) {
+  const value = body?.v;
+  if (Number.isFinite(value)) return { values: [value], format: 'scalar' };
+  if (Array.isArray(value) && value.length === 1 && Array.isArray(value[0]) &&
+      [1, 2].includes(value[0].length) && value[0].every(Number.isFinite)) {
+    return { values: value[0], format: 'nested' };
+  }
+  return null;
+}
+
+function selectControlPaths(paths, index) {
+  const prefix = `ch.${index}.`;
+  const present = new Set(paths);
+  // The previous alphabetical sample was filled with filter types and level
+  // aliases before reaching the channel's primary controls.
+  const priority = ['cfg.name', 'cfg.color', 'info.isActive', 'info.isStereo',
+    'mix.lvl', 'mix.on', 'mix.mute', 'mute', 'name',
+    'levelData.-1.lvl', 'headamp.gain', 'levelData.-4.lvl'];
+  const selected = priority.map(suffix => prefix + suffix).filter(value => present.has(value));
+  return [...new Set([...selected, ...paths.filter(value => value.startsWith(prefix) &&
+    /(?:^|\.)(?:name|label|mute|muted|lvl|level|color)$/.test(value))])].slice(0, 12);
+}
+
 function flattenPaths(node, prefix = '', result = [], depth = 0) {
   if (!node || typeof node !== 'object' || depth > 24) throw new Error('Invalid data-path tree');
   for (const key of node.val || []) {
@@ -26,18 +52,22 @@ function allowed(message) {
     /^\/console\/data\/definitions2\/[a-zA-Z0-9_.-]+$/.test(message.path)
   ) && message.body === null) || (
     message.method === 'POST' && message.path === '/console/metering2/subscribe' &&
+    Number.isInteger(message.body?.params?.[0]?.index) &&
+    message.body.params[0].index >= 0 && message.body.params[0].index <= 255 &&
     JSON.stringify(message.body) === JSON.stringify({
-      id: 0, interval: 100, binary: false, params: [{ type: 0, index: 0 }],
+      id: 0, interval: 100, binary: false, params: [{ type: 0, index: message.body.params[0].index }],
     })
   );
 }
 
-async function inspect(port, { WebSocketClass = globalThis.WebSocket, timeoutMs = 5000, sampleMs = 3000 } = {}) {
+async function inspect(port, { WebSocketClass = globalThis.WebSocket, timeoutMs = 5000, sampleMs = 3000, channelIndex = 0 } = {}) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Port must be 1–65535');
+  if (!Number.isInteger(channelIndex) || channelIndex < 0 || channelIndex > 255) throw new Error('Channel index must be 0–255');
   if (!WebSocketClass) throw new Error('This inspector needs Node.js 22 or newer (built-in WebSocket).');
   const ws = new WebSocketClass(`ws://127.0.0.1:${port}`);
   let pending, fatal, connected = false, sampling = false, bytes = 0;
   const frames = [];
+  const formats = { scalar: 0, nested: 0 };
   let unexpectedMeterCount = 0;
   const unexpectedMeterExamples = [];
   function fail(error) {
@@ -60,8 +90,8 @@ async function inspect(port, { WebSocketClass = globalThis.WebSocket, timeoutMs 
       }
       if (sampling && msg.path === '/console/metering2/0') {
         const values = msg.body?.v;
-        if (!Array.isArray(values) || values.length !== 1 || !Array.isArray(values[0]) ||
-            ![1, 2].includes(values[0].length) || !values[0].every(Number.isFinite)) {
+        const decoded = decodeSingleMeter(msg.body);
+        if (!decoded) {
           unexpectedMeterCount++;
           if (unexpectedMeterExamples.length < 3) {
             // Preserve evidence without interpreting an undocumented format or
@@ -75,7 +105,8 @@ async function inspect(port, { WebSocketClass = globalThis.WebSocket, timeoutMs 
             });
           }
         } else if (frames.length < 100) {
-          frames.push(values[0]);
+          frames.push(decoded.values);
+          formats[decoded.format]++;
         }
       }
       if (pending && msg.path === pending.path && msg.method === 'GET') {
@@ -110,8 +141,9 @@ async function inspect(port, { WebSocketClass = globalThis.WebSocket, timeoutMs 
     connected = true;
     const paths = flattenPaths(await get('/console/data/paths')).sort();
     // Discover names before assuming channel/control mappings. No broad value dump.
-    const channelZeroPaths = paths.filter(value => value.startsWith('ch.0.'));
-    const candidates = channelZeroPaths.filter(value => /(?:^|\.)(?:name|label|mute|muted|lvl|level|color|type)$/.test(value)).slice(0, 12);
+    const channelPaths = paths.filter(value => value.startsWith(`ch.${channelIndex}.`));
+    if (!channelPaths.length) throw new Error(`No discovered parameter paths for channel index ${channelIndex}`);
+    const candidates = selectControlPaths(channelPaths, channelIndex);
     const values = {};
     for (const valuePath of candidates) {
       values[valuePath] = {
@@ -121,21 +153,21 @@ async function inspect(port, { WebSocketClass = globalThis.WebSocket, timeoutMs 
     }
     sampling = true;
     send({ path: '/console/metering2/subscribe', method: 'POST', body: {
-      id: 0, interval: 100, binary: false, params: [{ type: 0, index: 0 }],
+      id: 0, interval: 100, binary: false, params: [{ type: 0, index: channelIndex }],
     } });
     await new Promise(resolve => setTimeout(resolve, sampleMs));
     if (fatal) throw fatal;
     const finalState = await get('/app/state');
     if (finalState?.topState !== 'connected') throw new Error('Mixer no longer connected');
     return {
-      endpoint: `127.0.0.1:${port}`, state, finalState, paths, channelZeroPaths, values,
-      meter: { type: 0, index: 0, unit: 'dB', sampleCount: frames.length,
+      endpoint: `127.0.0.1:${port}`, state, finalState, paths, channelIndex, channelPaths, values,
+      meter: { type: 0, index: channelIndex, unit: 'dB', sampleCount: frames.length, formats,
         first: frames[0] ?? null, last: frames.at(-1) ?? null,
         minimum: frames.length ? Math.min(...frames.flat()) : null,
         maximum: frames.length ? Math.max(...frames.flat()) : null,
         status: unexpectedMeterCount ? 'unrecognized_payload' : frames.length ? 'received' : 'no_samples',
         unexpectedMeterCount, unexpectedMeterExamples,
-        note: 'Index 0 identity and live-versus-offline mode need operator verification. These are meter values, not fader positions.' },
+        note: 'Channel/meter index correspondence and live-versus-offline mode need operator verification. These are meter values, not fader positions.' },
     };
   } finally {
     if (pending) clearTimeout(pending.timer);
@@ -145,16 +177,17 @@ async function inspect(port, { WebSocketClass = globalThis.WebSocket, timeoutMs 
 }
 
 async function main(argv) {
-  if (argv.length !== 2 || argv[0] !== '--port' || !/^\d+$/.test(argv[1])) {
-    throw new Error('Usage: node mixing-station-inspect.cjs --port 8081');
+  if (![2, 4].includes(argv.length) || argv[0] !== '--port' || !/^\d+$/.test(argv[1]) ||
+      (argv.length === 4 && (argv[2] !== '--index' || !/^\d+$/.test(argv[3])))) {
+    throw new Error('Usage: node mixing-station-inspect.cjs --port 8081 [--index 0]');
   }
   console.log('Read-only Mixing Station inspection on this computer; no fader, mute, routing or scene writes.');
-  const report = await inspect(Number(argv[1]));
+  const report = await inspect(Number(argv[1]), { channelIndex: argv.length === 4 ? Number(argv[3]) : 0 });
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'paio-mixing-station-'));
   const reportPath = path.join(folder, 'inspection.json');
   fs.writeFileSync(reportPath, JSON.stringify(report, null, 2), { mode: 0o600, flag: 'wx' });
   console.log(JSON.stringify({ state: report.state, pathCount: report.paths.length,
-    channelZeroPaths: report.channelZeroPaths.slice(0, 80), values: report.values, meter: report.meter, reportPath }, null, 2));
+    channelIndex: report.channelIndex, channelPaths: report.channelPaths.slice(0, 80), values: report.values, meter: report.meter, reportPath }, null, 2));
   if (report.meter.status !== 'received') {
     console.error('Metadata captured; metering remains unverified. Share the report output for analysis.');
     process.exitCode = 2;
@@ -165,4 +198,4 @@ if (require.main === module) main(process.argv.slice(2)).catch(error => {
   console.error('Inspection incomplete: ' + error.message);
   process.exitCode = 1;
 });
-module.exports = { allowed, flattenPaths, inspect };
+module.exports = { allowed, flattenPaths, inspect, decodeSingleMeter, selectControlPaths };

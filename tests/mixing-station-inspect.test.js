@@ -1,9 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { allowed, flattenPaths, inspect } = require('../scripts/mixing-station-inspect.cjs');
+const { allowed, flattenPaths, inspect, decodeSingleMeter, selectControlPaths } = require('../scripts/mixing-station-inspect.cjs');
 
-function fakeApi({ state = 'connected', meter = [[-48]], meterBody, repeats = 1, omitReply = false, disconnect = false } = {}) {
+function fakeApi({ state = 'connected', meter = [[-48]], meterBody, repeats = 1, omitReply = false, disconnect = false, channelIndex = 0 } = {}) {
   const sent = [];
   let instance;
   class Socket extends EventTarget {
@@ -29,7 +29,7 @@ function fakeApi({ state = 'connected', meter = [[-48]], meterBody, repeats = 1,
         let body;
         if (message.path === '/app/state') body = { topState: state, state };
         else if (message.path === '/console/data/paths') body = {
-          child: { ch: { child: { 0: { val: ['name'], child: { mix: { val: ['lvl'] } } } } } },
+          child: { ch: { child: { [channelIndex]: { val: ['name'], child: { mix: { val: ['lvl'] } } } } } },
         };
         else if (message.path.includes('/definitions2/')) body = { value: { type: 'float', unit: 'dB' } };
         else body = { value: message.path.includes('name') ? 'SLink vocal' : -90, format: 'val' };
@@ -64,6 +64,59 @@ test('zero dB is valid data', async () => {
   const api = fakeApi({ meter: [[0, -12]] });
   const result = await inspect(8080, { WebSocketClass: api.Socket, sampleMs: 5 });
   assert.equal(result.meter.maximum, 0);
+});
+
+test('decodes the exact scalar payload captured from church SQ without rescaling', async () => {
+  const captured = JSON.parse('{"path":"/console/metering2/0","body":{"v":-109.99609}}');
+  const api = fakeApi({ meterBody: captured.body, repeats: 29 });
+  const result = await inspect(8081, { WebSocketClass: api.Socket, sampleMs: 5 });
+  assert.equal(result.meter.status, 'received');
+  assert.equal(result.meter.sampleCount, 29);
+  assert.equal(result.meter.minimum, -109.99609);
+  assert.equal(result.meter.maximum, -109.99609);
+  assert.equal(result.meter.formats.scalar, 29);
+  assert.deepEqual(result.meter.first, [-109.99609]);
+});
+
+test('single-meter decoder distinguishes scalar and nested values without coercion', () => {
+  assert.deepEqual(decodeSingleMeter({ v: 0 }), { values: [0], format: 'scalar' });
+  assert.deepEqual(decodeSingleMeter({ v: [[-12, -15]] }), { values: [-12, -15], format: 'nested' });
+  for (const v of [null, false, '', '-12', NaN, Infinity, -Infinity, [], [-12], [[-12], [-15]]]) {
+    assert.equal(decodeSingleMeter({ v }), null);
+  }
+});
+
+test('reads and subscribes only the explicitly selected discovered channel index', async () => {
+  const api = fakeApi({ channelIndex: 10, meterBody: { v: -18.5 } });
+  const result = await inspect(8081, { WebSocketClass: api.Socket, channelIndex: 10, sampleMs: 5 });
+  assert.equal(result.channelIndex, 10);
+  assert.equal(result.meter.index, 10);
+  assert.equal(result.values['ch.10.mix.lvl'].current.value, -90);
+  assert.ok(api.sent.every(allowed));
+  assert.deepEqual(api.sent.find(request => request.method === 'POST').body.params, [{ type: 0, index: 10 }]);
+});
+
+test('undiscovered index fails before subscribing; invalid indexes never connect', async () => {
+  const api = fakeApi();
+  await assert.rejects(inspect(8081, { WebSocketClass: api.Socket, channelIndex: 10 }), /No discovered parameter/);
+  assert.ok(api.sent.every(request => request.method === 'GET'));
+  for (const channelIndex of [-1, 256, 0.5, NaN]) {
+    await assert.rejects(inspect(8081, { channelIndex }), /Channel index/);
+  }
+});
+
+test('channel metadata and primary controls take priority over level aliases', () => {
+  const paths = [
+    ...Array.from({ length: 30 }, (_, i) => `ch.10.levelData.${i}.lvl`),
+    'ch.10.cfg.name', 'ch.10.cfg.color', 'ch.10.info.isActive', 'ch.10.info.isStereo',
+    'ch.10.mix.lvl', 'ch.10.mix.on', 'ch.10.mix.mute', 'ch.0.mix.lvl',
+  ].sort();
+  const selected = selectControlPaths(paths, 10);
+  assert.equal(selected.length, 12);
+  for (const suffix of ['cfg.name', 'cfg.color', 'info.isActive', 'info.isStereo', 'mix.lvl', 'mix.on', 'mix.mute']) {
+    assert.ok(selected.includes(`ch.10.${suffix}`));
+  }
+  assert.ok(!selected.includes('ch.0.mix.lvl'));
 });
 
 test('rejects disconnected app before console reads or subscriptions', async () => {
@@ -119,6 +172,9 @@ test('write and app connection endpoints are not allowlisted', () => {
     assert.equal(allowed({ method: 'POST', path, body: { value: 0 } }), false);
   }
   assert.equal(allowed({ method: 'POST', path: '/console/metering2/subscribe', body: { id: 0, params: [] } }), false);
+  for (const params of [[{ type: 0, index: -1 }], [{ type: 0, index: 256 }], [{ type: 0, index: 0 }, { type: 0, index: 1 }]]) {
+    assert.equal(allowed({ method: 'POST', path: '/console/metering2/subscribe', body: { id: 0, interval: 100, binary: false, params } }), false);
+  }
 });
 
 test('validates port and missing native WebSocket without network access', async () => {

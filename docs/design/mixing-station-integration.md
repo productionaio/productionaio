@@ -5,7 +5,10 @@ Goal: PAIO meters and controls for the church SQ-6, followed by other supported 
 ## Confirmed setup
 
 - Operator reports SQ-6 firmware 1.5.4 r3979 at 192.168.1.195 on the church AV network, SLink sources.
-- Mixing Station installed on the church MacBook; HTTP REST moved to port 8081 after finding PAIO's backend already listening on IPv4 127.0.0.1:8080. Port 8081 reached the API and delivered a meter message, but its exact payload remains unknown because the first inspector rejected its shape.
+- Mixing Station installed on the church MacBook; HTTP REST moved to port 8081 after finding PAIO's backend already listening on IPv4 127.0.0.1:8080.
+- Captured output from 5af1f1f: connected state, 15,493 parameter paths, `ch.0.cfg.name = Bishop`, channel color 7, levelData.-1 level -90 dB, gain alias 28 dB and trim alias -1.328125 dB. These are read-backs; no writes have been verified.
+- 29 meter messages had the exact shape `{"path":"/console/metering2/0","body":{"v":-109.99609}}`. This finite scalar is now supported for this single type-0 subscription alongside the documented nested-array form. No unit rescaling is applied. Do not extrapolate scalar mapping to multichannel requests.
+- Jordan confirmed Bishop matches CH1. Screenshot shows CH11 FOH L with signal; next candidate is API index 10, with returned label to be checked. CH1's steady near-floor reading does not verify signal movement or meter tap position.
 - The development Mac Mini is at home. It must not probe the church's private IP from its own network.
 - Previous MIDI GET returned mute false / raw fader 0 for logical CH1. A guarded mute test failed read-back. MIDI writes remain unverified; the Mixing Station path does not resolve that failure by itself.
 
@@ -13,7 +16,9 @@ Goal: PAIO meters and controls for the church SQ-6, followed by other supported 
 
 Run `node scripts/mixing-station-inspect.cjs --port 8081` on the church MacBook using Node 22+. Connect Mixing Station to the real SQ first, rather than offline mode. Leave PAIO's backend on port 8080.
 
-The tool connects only to loopback, reads app state, discovers parameter paths, reads up to 12 selected channel-index-zero values and definitions, then samples meter type 0/index 0 at 100 ms for three seconds. It sends no fader, mute, patch, scene, console-connect, or other mixer-control requests. Closing its dedicated WebSocket ends the subscription. Its report contains parameter paths and selected channel values, saved to a new private temporary folder; terminal output is bounded.
+Use `--index 10` to inspect channel index 10 (expected CH11 FOH L; verify returned name). Index defaults to zero and must have parameter paths in the actual discovery tree. The inspector reads only one channel's selected parameters and subscribes to only one meter index. Primary channel name, color, active/stereo flags and mix controls are prioritized over duplicate level aliases.
+
+The tool connects only to loopback, reads app state, discovers parameter paths, reads up to 12 selected channel values and definitions, then samples the selected type-0 meter at 100 ms for three seconds. It sends no fader, mute, patch, scene, console-connect, or other mixer-control requests. Closing its dedicated WebSocket ends the subscription. Its report contains parameter paths and selected channel values, saved to a new private temporary folder; terminal output is bounded.
 
 The local tests simulate the API. Actual SQ/API compatibility, channel identity, and live meters still require the operator's result. No samples is distinct from low signal. Unexpected meter payloads now preserve the metadata report and up to three raw message excerpts of 2,048 characters each; they are not decoded speculatively or represented as silence. The CLI exits with status 2 after printing a report when metering is unverified. Index 0 is not assumed to be a surface strip or physical socket. API app state alone does not establish that the operator selected a live console instead of offline mode.
 
