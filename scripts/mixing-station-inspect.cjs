@@ -38,6 +38,8 @@ async function inspect(port, { WebSocketClass = globalThis.WebSocket, timeoutMs 
   const ws = new WebSocketClass(`ws://127.0.0.1:${port}`);
   let pending, fatal, connected = false, sampling = false, bytes = 0;
   const frames = [];
+  let unexpectedMeterCount = 0;
+  const unexpectedMeterExamples = [];
   function fail(error) {
     if (fatal) return;
     fatal = error;
@@ -60,9 +62,21 @@ async function inspect(port, { WebSocketClass = globalThis.WebSocket, timeoutMs 
         const values = msg.body?.v;
         if (!Array.isArray(values) || values.length !== 1 || !Array.isArray(values[0]) ||
             ![1, 2].includes(values[0].length) || !values[0].every(Number.isFinite)) {
-          throw new Error('Unexpected meter payload; no meter reading will be assumed');
+          unexpectedMeterCount++;
+          if (unexpectedMeterExamples.length < 3) {
+            // Preserve evidence without interpreting an undocumented format or
+            // discarding the channel metadata already read successfully.
+            const raw = JSON.stringify(msg);
+            unexpectedMeterExamples.push({
+              raw: raw.slice(0, 2048), truncated: raw.length > 2048,
+              bodyType: msg.body === null ? 'null' : Array.isArray(msg.body) ? 'array' : typeof msg.body,
+              bodyKeys: msg.body && typeof msg.body === 'object' ? Object.keys(msg.body).slice(0, 20) : [],
+              valueGroupLengths: Array.isArray(values) ? values.slice(0, 12).map(value => Array.isArray(value) ? value.length : null) : null,
+            });
+          }
+        } else if (frames.length < 100) {
+          frames.push(values[0]);
         }
-        if (frames.length < 100) frames.push(values[0]);
       }
       if (pending && msg.path === pending.path && msg.method === 'GET') {
         clearTimeout(pending.timer);
@@ -119,7 +133,8 @@ async function inspect(port, { WebSocketClass = globalThis.WebSocket, timeoutMs 
         first: frames[0] ?? null, last: frames.at(-1) ?? null,
         minimum: frames.length ? Math.min(...frames.flat()) : null,
         maximum: frames.length ? Math.max(...frames.flat()) : null,
-        status: frames.length ? 'received' : 'no_samples',
+        status: unexpectedMeterCount ? 'unrecognized_payload' : frames.length ? 'received' : 'no_samples',
+        unexpectedMeterCount, unexpectedMeterExamples,
         note: 'Index 0 identity and live-versus-offline mode need operator verification. These are meter values, not fader positions.' },
     };
   } finally {
@@ -131,7 +146,7 @@ async function inspect(port, { WebSocketClass = globalThis.WebSocket, timeoutMs 
 
 async function main(argv) {
   if (argv.length !== 2 || argv[0] !== '--port' || !/^\d+$/.test(argv[1])) {
-    throw new Error('Usage: node mixing-station-inspect.cjs --port 8080');
+    throw new Error('Usage: node mixing-station-inspect.cjs --port 8081');
   }
   console.log('Read-only Mixing Station inspection on this computer; no fader, mute, routing or scene writes.');
   const report = await inspect(Number(argv[1]));
@@ -140,6 +155,10 @@ async function main(argv) {
   fs.writeFileSync(reportPath, JSON.stringify(report, null, 2), { mode: 0o600, flag: 'wx' });
   console.log(JSON.stringify({ state: report.state, pathCount: report.paths.length,
     channelZeroPaths: report.channelZeroPaths.slice(0, 80), values: report.values, meter: report.meter, reportPath }, null, 2));
+  if (report.meter.status !== 'received') {
+    console.error('Metadata captured; metering remains unverified. Share the report output for analysis.');
+    process.exitCode = 2;
+  }
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(error => {

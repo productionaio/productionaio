@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { allowed, flattenPaths, inspect } = require('../scripts/mixing-station-inspect.cjs');
 
-function fakeApi({ state = 'connected', meter = [[-48]], omitReply = false, disconnect = false } = {}) {
+function fakeApi({ state = 'connected', meter = [[-48]], meterBody, repeats = 1, omitReply = false, disconnect = false } = {}) {
   const sent = [];
   let instance;
   class Socket extends EventTarget {
@@ -21,7 +21,9 @@ function fakeApi({ state = 'connected', meter = [[-48]], omitReply = false, disc
         if (omitReply) return;
         if (message.method === 'POST') {
           if (disconnect) return this.reply({ path: '/app/state', body: { topState: 'reconnecting' } });
-          if (meter !== null) this.reply({ path: '/console/metering2/0', body: { v: meter } });
+          for (let i = 0; i < repeats; i++) {
+            if (meter !== null) this.reply({ path: '/console/metering2/0', body: meterBody === undefined ? { v: meter } : meterBody });
+          }
           return;
         }
         let body;
@@ -76,9 +78,34 @@ test('disconnect during metering invalidates result', async () => {
   await assert.rejects(inspect(8080, { WebSocketClass: api.Socket, sampleMs: 5 }), /disconnected/);
 });
 
-test('rejects malformed meter payload', async () => {
+test('preserves unknown meter payload and channel metadata without inventing values', async () => {
   const api = fakeApi({ meter: [['not a meter']] });
-  await assert.rejects(inspect(8080, { WebSocketClass: api.Socket, sampleMs: 5 }), /Unexpected meter payload/);
+  const result = await inspect(8081, { WebSocketClass: api.Socket, sampleMs: 5 });
+  assert.equal(result.values['ch.0.name'].current.value, 'SLink vocal');
+  assert.equal(result.meter.status, 'unrecognized_payload');
+  assert.equal(result.meter.sampleCount, 0);
+  assert.equal(result.meter.minimum, null);
+  assert.deepEqual(JSON.parse(result.meter.unexpectedMeterExamples[0].raw).body, { v: [['not a meter']] });
+  assert.equal(api.instance().closed, true);
+});
+
+test('empty, binary, null and extra-value payloads stay unverified and are retained', async () => {
+  for (const meterBody of [{ v: [] }, { v: [[]] }, { v: [[null]] }, { b: 'AAAA' }, null, { v: [[1, 2, 3, 4]] }]) {
+    const api = fakeApi({ meterBody });
+    const result = await inspect(8081, { WebSocketClass: api.Socket, sampleMs: 5 });
+    assert.equal(result.meter.status, 'unrecognized_payload');
+    assert.equal(result.meter.sampleCount, 0);
+    assert.deepEqual(JSON.parse(result.meter.unexpectedMeterExamples[0].raw).body, meterBody);
+    assert.ok(api.sent.every(allowed));
+  }
+});
+
+test('unknown payload diagnostic output is bounded', async () => {
+  const api = fakeApi({ meterBody: { unexpected: 'x'.repeat(10000) }, repeats: 20 });
+  const result = await inspect(8081, { WebSocketClass: api.Socket, sampleMs: 5 });
+  assert.equal(result.meter.unexpectedMeterCount, 20);
+  assert.equal(result.meter.unexpectedMeterExamples.length, 3);
+  assert.ok(result.meter.unexpectedMeterExamples.every(example => example.raw.length === 2048 && example.truncated));
 });
 
 test('unanswered request times out and closes client', async () => {
