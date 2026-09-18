@@ -1,0 +1,124 @@
+{
+  "source": "Operator-provided SQ-6 / Mixing Station inspector output, 2026-09-17; selected fields only. Meter examples are first/last values reported by that inspector.",
+  "state": {
+    "msg": "",
+    "progress": 0,
+    "state": "connected",
+    "topState": "connected"
+  },
+  "values": {
+    "ch.10.cfg.name": {
+      "definition": {
+        "value": {
+          "type": "string",
+          "constraints": [
+            "ASCII text",
+            "Max length 6"
+          ]
+        }
+      },
+      "current": {
+        "format": "val",
+        "value": "FOH L"
+      }
+    },
+    "ch.10.cfg.color": {
+      "definition": {
+        "value": {
+          "enums": [
+            {
+              "name": "Black",
+              "id": 0
+            },
+            {
+              "name": "Red",
+              "id": 1
+            },
+            {
+              "name": "Green",
+              "id": 2
+            },
+            {
+              "name": "Blue",
+              "id": 3
+            },
+            {
+              "name": "Cyan",
+              "id": 4
+            },
+            {
+              "name": "Yellow",
+              "id": 5
+            },
+            {
+              "name": "Magenta",
+              "id": 6
+            },
+            {
+              "name": "White",
+              "id": 7
+            }
+          ],
+          "title": "Color",
+          "type": "enum"
+        }
+      },
+      "current": {
+        "format": "val",
+        "value": 1
+      }
+    },
+    "ch.10.info.isActive": {
+      "definition": {
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "current": {
+        "format": "val",
+        "value": true
+      }
+    },
+    "ch.10.info.isStereo": {
+      "definition": {
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "current": {
+        "format": "val",
+        "value": false
+      }
+    },
+    "ch.10.mix.lvl": {
+      "definition": {
+        "value": {
+          "unit": " dB",
+          "tap": false,
+          "min": -90,
+          "max": 10,
+          "delta": 0.040000003,
+          "title": "Level",
+          "type": "float"
+        }
+      },
+      "current": {
+        "format": "val",
+        "value": -1.5195322
+      }
+    },
+    "ch.10.mix.on": {
+      "definition": {
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "current": {
+        "format": "val",
+        "value": true
+      }
+    }
+  },
+  "meterFirst": -14.003906,
+  "meterLast": -13.1640625
+}
