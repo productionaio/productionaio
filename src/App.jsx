@@ -2614,6 +2614,12 @@ function App() {
                                 </div>
                             )}
 
+                            {connectedChurch && <MixingStationAudio
+                                key={connectedChurch.persistent_id || connectedChurch.name}
+                                onCommand={(type, data) => ipcRenderer.invoke('send-command', { type, data })}
+                                demo={!!connectedChurch._demo}
+                            />}
+
                             {/* GoStream Card — only shown when gostream_ip is configured */}
                             {connectedChurch?.gostream_ip && (() => {
                                 const gsId = connectedChurch?.gostream_id || 'gostream1';

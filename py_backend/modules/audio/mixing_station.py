@@ -67,7 +67,7 @@ class MixingStationReader:
 
     Call connect/disconnect on the audio event loop. snapshot() performs no I/O.
     Reconnect is explicit and always discards previous state; no commands replay.
-    A future runtime facade must serialize cross-thread snapshot access.
+    The session service serializes cross-thread snapshot access.
     """
     def __init__(self, port=8081, indexes=(0,), *, connector=None,
                  clock=time.monotonic, timeout=5.0, poll_interval=2.0):
@@ -88,12 +88,14 @@ class MixingStationReader:
         self._lock = asyncio.Lock()
         self._online = self._ready = False
         self._channels = {}
+        self._available_indexes = []
         self.error = None
 
     async def connect(self):
         if self._socket is not None:
             raise RuntimeError("Disconnect before reconnecting")
         self._channels = {}
+        self._available_indexes = []
         self.error = None
         try:
             connector = self.connector
@@ -108,6 +110,9 @@ class MixingStationReader:
                 raise RuntimeError("Mixing Station is not connected to a console")
             self._online = True
             paths = flatten_paths(await self._get("/console/data/paths"))
+            self._available_indexes = sorted({int(path.split('.')[1]) for path in paths
+                if path.startswith('ch.') and len(path.split('.')) > 2 and
+                path.split('.')[1].isdigit() and 0 <= int(path.split('.')[1]) <= 255})
             for index in self.indexes:
                 prefix = f"ch.{index}."
                 available = [field for field in FIELDS if prefix + field in paths]
@@ -219,7 +224,8 @@ class MixingStationReader:
                              "levelDefinition": copy.deepcopy(channel["levelDefinition"]),
                              "meter": {"valuesDb": list(meter[0]) if fresh else None,
                                        "fresh": fresh, "ageSeconds": age}})
-        return {"connected": connected, "readOnly": True, "error": self.error, "channels": channels}
+        return {"connected": connected, "readOnly": True, "error": self.error,
+                "availableIndexes": list(self._available_indexes), "channels": channels}
 
     async def disconnect(self):
         self._online = self._ready = False

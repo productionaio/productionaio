@@ -1814,7 +1814,8 @@ function createWindow() {
 // 4. Handle UI Events via IPC
 ipcMain.handle('send-command', async (event, args) => {
     // args example: { type: 'AUDIO_FADER', data: {...} }
-    console.log('📨 Received command from UI:', args);
+    // Meter polling is frequent; do not log session tokens or every frame.
+    if (!String(args.type).startsWith('MS_AUDIO_')) console.log('📨 Received command from UI:', args);
     try {
         const response = await sendToPython(args.type, args.data);
         return response;

@@ -15,11 +15,32 @@ Goal: PAIO meters and controls for the church SQ-6, followed by other supported 
 
 `py_backend/modules/audio/mixing_station.py` now contains `MixingStationReader`. It uses the existing websockets dependency, one loopback connection, and a bounded bank of up to 16 discovered channel indexes. Each meter has a separate single-index subscription to avoid guessing how scalar payloads map in multi-index requests. Fixed channel parameters are read initially and refreshed every two seconds; meters stream at a requested 100 ms interval. Snapshots perform no network I/O. Missing/malformed meter values and meters older than one second become unknown, not silence. Loss of console or API connection invalidates current readings. Explicit reconnect discards old state, and there are no setters or command replay.
 
-The reader is **not registered as an AudioConsole adapter, exposed through IPC, or included in a visible app panel yet**. The existing AudioConsole meter contract assumes dBFS, while this API's exact reference and tap have not been established; do not silently relabel these values. A runtime facade must serialize snapshot access on the audio event loop. Validate session ownership and cleanup on project changes before routing this through local/remote command dispatch.
+## Compact desktop panel and session lifecycle
 
-Tests use selected fields from Jordan's actual FOH L report in `tests/audio/fixtures/mixing-station-sq-foh-l.json`, with simulated transport for disconnects, stale data, request timeouts, wrong subscription IDs, invalid payloads and reconnect cleanup. The Python reader itself has not been run on the church MacBook; successful live evidence is from the standalone Node inspector.
-- The development Mac Mini is at home. It must not probe the church's private IP from its own network.
-- Previous MIDI GET returned mute false / raw fader 0 for logical CH1. A guarded mute test failed read-back. MIDI writes remain unverified; the Mixing Station path does not resolve that failure by itself.
+The desktop workspace now includes a read-only audio panel beneath ATEM. Connect explicitly to Mixing Station on the venue computer (HTTP REST port defaults to 8081). It shows eight channels at a time, discovered channel banks, names, meters and selected-channel fader/on read-backs. At narrow widths, the selected fader readout remains visible while repeated per-strip fader labels hide. Keyboard events inside the panel do not trigger workspace switcher shortcuts.
+
+The panel polls one cached bank snapshot every 200 ms, with no overlapping snapshot requests. Its state is local to the component, so meter samples do not repaint the whole workspace. Stalled IPC invalidates the frame after 1.2 seconds; individual meter data becomes unknown after one second. Unknown readings are never displayed as silence. Bank changes clear the old frame. Console state and metadata refresh every two seconds.
+
+`MixingStationService` serializes reads and lifecycle operations on its dedicated audio event loop. Connection and bank transitions run asynchronously; closing the old socket cannot block snapshot dispatch. One visible panel owns a random session token. Wrong/old tokens cannot read, change banks or close a newer session. Leaving the project, backend shutdown, explicit disconnect, or ten seconds without requests closes the reader. Reconnecting requires an explicit action and does not replay commands.
+
+Four commands are wired through the existing desktop/backend dispatch: `MS_AUDIO_CONNECT`, `MS_AUDIO_SNAPSHOT`, `MS_AUDIO_BANK`, and `MS_AUDIO_DISCONNECT`. No mixer setter is implemented. The token isolates panel lifecycles; it is not a replacement for transport authentication. Existing local REST and optional direct-bridge authentication behavior is unchanged. Remote relay operation and permissions have not been validated for this feature; this milestone targets the local desktop at the venue.
+
+This remains separate from the AudioConsole adapter interface because that interface assumes dBFS. Values here retain the API's dB units; exact reference, tap and effective DCA mute remain unverified. The reported channel on/off value is not a guarantee of audible output.
+
+### Validation on 2026-09-20
+
+- 680 Python tests passed, 8 skipped; 45 desktop tests passed, including parsing every renderer script with the shipped compiler.
+- Reader/session tests cover invalid values, stale readings, socket loss, request timeouts, token isolation, abandoned-session cleanup, slow bank close, cancellation, runtime shutdown/restart and unsupported writes.
+- A real loopback WebSocket server test uses the operator-captured FOH L values, verifies read-only wire traffic and disconnect/reconnect invalidation. It simulates Mixing Station, not hardware.
+- Headless Chrome against `tests/fixtures/mixing-station-preview.html`: connected bank 9–16, FOH L selection, 320px layout, keyboard isolation, stalled IPC and unmount cleanup passed with no browser errors. Fixture data is explicitly labeled simulated and cannot contact hardware.
+- The Python reader and visible panel have **not** been run against the church SQ. Live evidence remains the operator's standalone Node inspector report. Avantis and control writes are unverified.
+- The development Mac Mini is at home; never probe the church's private IP from that network.
+
+### Venue acceptance / next control milestone
+
+Run this development branch on the church MacBook with Mixing Station connected to the SQ and HTTP REST enabled on 8081. Open the PAIO project, connect audio, select channels 9–16, and compare CH11 FOH L's name, fader, on state and moving meter against Mixing Station. Close Mixing Station and verify the PAIO panel becomes unavailable; reconnect explicitly. No mixer-control actions should be sent by this milestone.
+
+Next discover actual definitions/ranges and validate fader/mute writes plus read-back on an operator-selected test channel. Then add the selected-channel control area, explicit pending/confirmed/error states, pinned output meters, buses/sends, DCAs, stereo/link behavior and processing where supported. Keep routing/scene recall as explicit actions. Do not enable remote writes until ownership and authorization have independent tests.
 
 ## Discovery tool
 
