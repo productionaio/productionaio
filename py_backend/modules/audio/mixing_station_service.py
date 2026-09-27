@@ -20,6 +20,8 @@ class MixingStationSession:
         self.reader = None
         self.connect_task = self.expiry_task = None
         self.port = None
+        self.bank_indexes = []
+        self.pinned_indexes = []
         self.phase = 'disconnected'
         self.error = None
         self.last_seen = 0
@@ -75,6 +77,8 @@ class MixingStationSession:
         self.expiry_task = None
         await self._stop_reader()
         self.phase = 'disconnected'
+        self.bank_indexes = []
+        self.pinned_indexes = []
 
     async def close(self):
         async with self.lock:
@@ -100,6 +104,7 @@ class MixingStationSession:
                 if type(port) is not int or not 1 <= port <= 65535:
                     raise ValueError('Enter a valid Mixing Station HTTP REST port.')
                 self.port = port
+                self.bank_indexes, self.pinned_indexes = indexes, []
                 self.token = secrets.token_urlsafe(24)
                 self.last_seen = self.clock()
                 self.phase, self.error = 'connecting', None
@@ -115,18 +120,30 @@ class MixingStationSession:
                 indexes = self._indexes(data)
                 if self.phase != 'connected' or not self.reader:
                     raise ValueError('Wait for the audio connection before changing banks.')
-                known = self.reader.snapshot().get('availableIndexes', [])
-                if any(index not in known for index in indexes):
+                pins = data.get('pinnedIndexes', self.pinned_indexes)
+                if (not isinstance(pins, list) or len(pins) > 2 or
+                    any(type(index) is not int or not 0 <= index <= 255 for index in pins) or
+                    len(set(pins)) != len(pins)):
+                    raise ValueError('Pin up to two distinct channels.')
+                current = self.reader.snapshot()
+                if not current.get('connected'):
+                    raise ValueError('Reconnect audio before changing the visible channels.')
+                known = current.get('availableIndexes', [])
+                if any(index not in known for index in indexes + pins):
                     raise ValueError('That channel bank is unavailable on this console.')
+                self.bank_indexes, self.pinned_indexes = list(indexes), list(pins)
+                # Preserve bank order and subscribe once when a pin is in the bank.
+                subscribed = list(dict.fromkeys(indexes + pins))
                 previous, self.reader = self.reader, None
                 self.phase, self.error = 'connecting', None
-                self.connect_task = asyncio.create_task(self._open(indexes, previous))
+                self.connect_task = asyncio.create_task(self._open(subscribed, previous))
             elif command != 'MS_AUDIO_SNAPSHOT':
                 raise ValueError('Unsupported audio command. This integration is read-only.')
             self.last_seen = self.clock()
             snapshot = self.reader.snapshot() if self.reader else {
                 'connected': False, 'readOnly': True, 'availableIndexes': [], 'channels': []}
-            return {'status': 'ok', 'audio': {**snapshot, 'phase': self.phase, 'error': self.error or snapshot.get('error')}}
+            return {'status': 'ok', 'audio': {**snapshot, 'bankIndexes': list(self.bank_indexes),
+                'pinnedIndexes': list(self.pinned_indexes), 'phase': self.phase, 'error': self.error or snapshot.get('error')}}
 
 
 class MixingStationService:

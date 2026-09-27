@@ -17,9 +17,9 @@ Goal: PAIO meters and controls for the church SQ-6, followed by other supported 
 
 ## Compact desktop panel and session lifecycle
 
-The desktop workspace now includes a read-only audio panel beneath ATEM. Connect explicitly to Mixing Station on the venue computer (HTTP REST port defaults to 8081). It shows eight channels at a time, discovered channel banks, names, meters and selected-channel fader/on read-backs. At narrow widths, the selected fader readout remains visible while repeated per-strip fader labels hide. Keyboard events inside the panel do not trigger workspace switcher shortcuts.
+The desktop workspace now includes a read-only audio panel beneath ATEM. Connect explicitly to Mixing Station on the venue computer (HTTP REST port defaults to 8081). It shows eight channels at a time, discovered channel banks, names, meters and selected-channel fader/on read-backs. Up to two operator-selected channels can be pinned above the bank so their meters remain available after switching banks. These are discovered channel indexes, not an assumed master/output mapping. At narrow widths, the selected fader readout remains visible while repeated per-strip fader labels hide. Keyboard events inside the panel do not trigger workspace switcher shortcuts.
 
-The panel polls one cached bank snapshot every 200 ms, with no overlapping snapshot requests. Its state is local to the component, so meter samples do not repaint the whole workspace. Stalled IPC invalidates the frame after 1.2 seconds; individual meter data becomes unknown after one second. Unknown readings are never displayed as silence. Bank changes clear the old frame. Console state and metadata refresh every two seconds.
+The panel polls one cached bank snapshot every 200 ms, with no overlapping snapshot requests. Its state is local to the component, so meter samples do not repaint the whole workspace. Stalled IPC invalidates the frame after 1.2 seconds; individual meter data becomes unknown after one second. Unknown readings are never displayed as silence. Bank or pin changes clear the old frame while the connection refreshes; this version has a brief monitoring gap during that transition. Pins are retained across bank changes in the current session and cleared on disconnect/project change. At most ten unique channels are subscribed (eight bank channels plus two pins); a channel appearing in both is subscribed only once. Console state and metadata refresh every two seconds.
 
 `MixingStationService` serializes reads and lifecycle operations on its dedicated audio event loop. Connection and bank transitions run asynchronously; closing the old socket cannot block snapshot dispatch. One visible panel owns a random session token. Wrong/old tokens cannot read, change banks or close a newer session. Leaving the project, backend shutdown, explicit disconnect, or ten seconds without requests closes the reader. Reconnecting requires an explicit action and does not replay commands.
 
@@ -36,9 +36,16 @@ This remains separate from the AudioConsole adapter interface because that inter
 - The Python reader and visible panel have **not** been run against the church SQ. Live evidence remains the operator's standalone Node inspector report. Avantis and control writes are unverified.
 - The development Mac Mini is at home; never probe the church's private IP from that network.
 
+### Pinned-channel milestone — 2026-09-27
+
+- Added two compact pinned channel meters above the eight-channel bank, with a selected-channel Pin/Unpin button and a two-pin limit. Names are taken from the console; no output role is guessed.
+- Backend validates pin types, limits, uniqueness and discovered indexes. Invalid requests or wrong session tokens cannot replace the active reader. Lost console connections require explicit reconnect.
+- 685 Python tests ran successfully (8 skipped); 45 desktop tests passed. Browser fixture verified pinning FOH L/R, switching to channels 17–24, selecting a pinned channel, unpinning, the two-pin limit, 320px layout, keyboard isolation, stale readings, reconnect reset and unmount cleanup. No browser errors. All UI data was simulated; no mixer writes or hardware connections.
+- Pins are session-only. Continuous monitoring during bank changes and saved per-project channel assignments remain follow-ups after console identity/reconnection behavior is validated.
+
 ### Venue acceptance / next control milestone
 
-Run this development branch on the church MacBook with Mixing Station connected to the SQ and HTTP REST enabled on 8081. Open the PAIO project, connect audio, select channels 9–16, and compare CH11 FOH L's name, fader, on state and moving meter against Mixing Station. Close Mixing Station and verify the PAIO panel becomes unavailable; reconnect explicitly. No mixer-control actions should be sent by this milestone.
+Run this development branch on the church MacBook with Mixing Station connected to the SQ and HTTP REST enabled on 8081. Open the PAIO project, connect audio, select channels 9–16, and compare CH11 FOH L's name, fader, on state and moving meter against Mixing Station. Pin FOH L (and FOH R after verifying its label), switch to channels 17–24, and verify the pinned readings resume correctly after the brief bank transition. Close Mixing Station and verify both pinned and bank meters become unavailable; reconnect explicitly. No mixer-control actions should be sent by this milestone.
 
 Next discover actual definitions/ranges and validate fader/mute writes plus read-back on an operator-selected test channel. Then add the selected-channel control area, explicit pending/confirmed/error states, pinned output meters, buses/sends, DCAs, stereo/link behavior and processing where supported. Keep routing/scene recall as explicit actions. Do not enable remote writes until ownership and authorization have independent tests.
 

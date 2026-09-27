@@ -84,18 +84,29 @@ function MixingStationAudio({ onCommand, demo = false }) {
     const indexes = audio?.availableIndexes || [];
     for (let i = 0; i < indexes.length; i += 8) banks.push(indexes.slice(i, i + 8));
     const channels = audio?.channels || [];
-    const bankValue = banks.findIndex(bank => bank[0] === channels[0]?.index);
-    const changeBank = async (event) => {
-        const bank = banks[Number(event.target.value)];
+    const bankIndexes = audio?.bankIndexes || channels.map(channel => channel.index);
+    const pinnedIndexes = audio?.pinnedIndexes || [];
+    const bankChannels = channels.filter(channel => bankIndexes.includes(channel.index));
+    const pinnedChannels = pinnedIndexes.map(index => channels.find(channel => channel.index === index)).filter(Boolean);
+    const bankValue = banks.findIndex(bank => bank[0] === bankIndexes[0]);
+    const changeView = async (bank, pins, selection = null) => {
         if (!bank || busy) return;
         const generation = ++generationRef.current;
         setReceivedAt(0);
-        setBusy(true); setError(''); setSelected(null); setAudio(null);
+        setBusy(true); setError(''); setSelected(selection); setAudio(null);
         try {
-            const result = await commandRef.current('MS_AUDIO_BANK', { session, indexes: bank });
+            const result = await commandRef.current('MS_AUDIO_BANK', { session, indexes: bank, pinnedIndexes: pins });
             if (result?.status !== 'ok') throw new Error(result?.message || 'Could not select bank.');
         } catch (err) { if (mounted.current && generation === generationRef.current) setError(err.message); }
         finally { if (mounted.current && generation === generationRef.current) setBusy(false); }
+    };
+
+    const changeBank = event => changeView(banks[Number(event.target.value)], pinnedIndexes);
+    const togglePin = () => {
+        if (!detail || !online) return;
+        const pins = pinnedIndexes.includes(detail.index)
+            ? pinnedIndexes.filter(index => index !== detail.index) : [...pinnedIndexes, detail.index];
+        if (pins.length <= 2) changeView(bankIndexes, pins, detail.index);
     };
 
     // A stalled IPC request must not leave the last frame looking live.
@@ -107,6 +118,27 @@ function MixingStationAudio({ onCommand, demo = false }) {
     const on = read(detail, 'mix.on');
     const status = busy || (session && (!audio || audio.phase === 'connecting') && !error) ? 'Connecting…'
         : online ? 'Monitoring' : session ? 'Unavailable' : 'Not connected';
+
+    const renderStrip = channel => {
+        const name = read(channel, 'cfg.name') || `CH ${channel.index + 1}`;
+        const fader = read(channel, 'mix.lvl');
+        const meterAge = (channel.meter?.ageSeconds ?? Infinity) + Math.max(0, now - receivedAt) / 1000;
+        const fresh = online && channel.meter?.fresh && meterAge <= 1;
+        const values = fresh ? channel.meter.valuesDb : null;
+        const peak = values?.length ? Math.max(...values) : null;
+        const current = detail?.index === channel.index;
+        return <button type="button" className={`ms-strip ${current ? 'selected' : ''}`} key={channel.index}
+            title={`${name} · CH ${channel.index + 1}`} aria-pressed={current} onClick={() => setSelected(channel.index)}>
+            <span className="ms-channel-name">{name}</span>
+            <span className={`ms-meter ${fresh ? '' : 'stale'}`} role="img" aria-label={peak === null ? 'Meter unavailable' : `Meter ${peak.toFixed(1)} dB`}>
+                {(values || [null]).map((value, i) => <span className="ms-meter-track" key={i}><span style={{ height: value === null ? '0%' : `${Math.min(100, Math.max(0, (value + 60) / 70 * 100))}%` }} /></span>)}
+                {!fresh && <span className="ms-meter-unknown">—</span>}
+            </span>
+            <span className="ms-meter-value">{peak === null ? '—' : peak.toFixed(1)}</span>
+            <span className="ms-fader-value">{typeof fader === 'number' ? fader.toFixed(1) : '—'} dB</span>
+            <span className="ms-channel-number">CH {channel.index + 1}</span>
+        </button>;
+    };
 
     return <section className="v1-card ms-audio" aria-label="Audio monitoring" onKeyDown={event => event.stopPropagation()}>
         <div className="v1-card-head">
@@ -129,30 +161,21 @@ function MixingStationAudio({ onCommand, demo = false }) {
                 </select></label>
                 <button type="button" onClick={disconnect}>Disconnect</button>
             </div>
-            <div className="ms-strips">
-                {channels.map(channel => {
-                    const name = read(channel, 'cfg.name') || `CH ${channel.index + 1}`;
-                    const fader = read(channel, 'mix.lvl');
-                    const meterAge = (channel.meter?.ageSeconds ?? Infinity) + Math.max(0, now - receivedAt) / 1000;
-                    const fresh = online && channel.meter?.fresh && meterAge <= 1;
-                    const values = fresh ? channel.meter.valuesDb : null;
-                    const peak = values?.length ? Math.max(...values) : null;
-                    const current = detail?.index === channel.index;
-                    return <button type="button" className={`ms-strip ${current ? 'selected' : ''}`} key={channel.index}
-                        title={`${name} · CH ${channel.index + 1}`} aria-pressed={current} onClick={() => setSelected(channel.index)}>
-                        <span className="ms-channel-name">{name}</span>
-                        <span className={`ms-meter ${fresh ? '' : 'stale'}`} role="img" aria-label={peak === null ? 'Meter unavailable' : `Meter ${peak.toFixed(1)} dB`}>
-                            {(values || [null]).map((value, i) => <span className="ms-meter-track" key={i}><span style={{ height: value === null ? '0%' : `${Math.min(100, Math.max(0, (value + 60) / 70 * 100))}%` }} /></span>)}
-                            {!fresh && <span className="ms-meter-unknown">—</span>}
-                        </span>
-                        <span className="ms-meter-value">{peak === null ? '—' : peak.toFixed(1)}</span>
-                        <span className="ms-fader-value">{typeof fader === 'number' ? fader.toFixed(1) : '—'} dB</span>
-                        <span className="ms-channel-number">CH {channel.index + 1}</span>
-                    </button>;
-                })}
+            {pinnedChannels.length > 0 && <div className="ms-pinned" role="group" aria-label="Pinned audio channels">
+                <span className="ms-pinned-label">PINNED</span>
+                <div className="ms-pinned-strips">{pinnedChannels.map(renderStrip)}</div>
+            </div>}
+            <div className="ms-strips" role="group" aria-label="Channel bank">
+                {bankChannels.map(renderStrip)}
                 {!channels.length && <p className="ms-waiting">{error || audio?.error ? 'Audio data unavailable.' : 'Reading channel names and meters…'}</p>}
             </div>
             {detail && <div className="ms-detail">
+                <button type="button" className="ms-pin-button" onClick={togglePin}
+                    disabled={!online || (!pinnedIndexes.includes(detail.index) && pinnedIndexes.length >= 2)}
+                    aria-pressed={pinnedIndexes.includes(detail.index)}
+                    title={pinnedIndexes.length >= 2 && !pinnedIndexes.includes(detail.index) ? 'Unpin a channel first (two pins maximum).' : 'Keep this channel visible across banks.'}>
+                    {pinnedIndexes.includes(detail.index) ? 'Unpin channel' : 'Pin channel'}
+                </button>
                 <strong>{read(detail, 'cfg.name') || `CH ${detail.index + 1}`}</strong>
                 <span>Fader <b>{typeof level === 'number' ? `${level.toFixed(1)} dB` : '—'}</b></span>
                 <span title="Channel on state. DCA and mute groups can also affect the output.">Channel <b>{on === null ? '—' : on ? 'On' : 'Off'}</b></span>

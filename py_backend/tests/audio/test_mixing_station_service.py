@@ -71,6 +71,65 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                 await self.service.dispatch('MS_AUDIO_BANK', {'session': token, 'indexes': indexes})
         self.assertFalse(FakeReader.instances[0].closed)
 
+    async def test_pinned_channels_follow_bank_and_overlap_is_subscribed_once(self):
+        token = await self.start()
+        await self.service.dispatch('MS_AUDIO_BANK', {'session': token,
+            'indexes': list(range(8, 16)), 'pinnedIndexes': [10, 13]})
+        await self.service.connect_task
+        self.assertEqual(self.service.reader.indexes, tuple(range(8, 16)))
+        await self.service.dispatch('MS_AUDIO_BANK', {'session': token,
+            'indexes': list(range(16, 24))})
+        await self.service.connect_task
+        result = await self.service.dispatch('MS_AUDIO_SNAPSHOT', {'session': token})
+        self.assertEqual(result['audio']['bankIndexes'], list(range(16, 24)))
+        self.assertEqual(result['audio']['pinnedIndexes'], [10, 13])
+        self.assertEqual(self.service.reader.indexes, tuple(range(16, 24)) + (10, 13))
+        result['audio']['pinnedIndexes'].clear()
+        self.assertEqual(self.service.pinned_indexes, [10, 13])
+
+    async def test_invalid_pins_preserve_existing_connection_and_selection(self):
+        token = await self.start()
+        old = self.service.reader
+        for pins in [[0, 1, 2], [True], [-1], [256], [47, 99], [0, 0], None, '1']:
+            with self.assertRaises(ValueError):
+                await self.service.dispatch('MS_AUDIO_BANK', {'session': token,
+                    'indexes': [10], 'pinnedIndexes': pins})
+        self.assertIs(self.service.reader, old)
+        self.assertFalse(old.closed)
+        self.assertEqual(self.service.bank_indexes, list(range(8)))
+        self.assertEqual(self.service.pinned_indexes, [])
+
+    async def test_unpin_removes_extra_subscription_and_reconnect_clears_pins(self):
+        token = await self.start()
+        await self.service.dispatch('MS_AUDIO_BANK', {'session': token,
+            'indexes': [0], 'pinnedIndexes': [10, 13]})
+        await self.service.connect_task
+        await self.service.dispatch('MS_AUDIO_BANK', {'session': token,
+            'indexes': [0], 'pinnedIndexes': [13]})
+        await self.service.connect_task
+        self.assertEqual(self.service.reader.indexes, (0, 13))
+        await self.service.close()
+        await self.start()
+        self.assertEqual(self.service.pinned_indexes, [])
+        self.assertEqual(self.service.reader.indexes, tuple(range(8)))
+
+    async def test_wrong_session_cannot_change_pins(self):
+        await self.start()
+        old = self.service.reader
+        result = await self.service.dispatch('MS_AUDIO_BANK', {'session': 'wrong',
+            'indexes': [0], 'pinnedIndexes': [10]})
+        self.assertEqual(result['status'], 'error')
+        self.assertIs(self.service.reader, old)
+        self.assertEqual(self.service.pinned_indexes, [])
+
+    async def test_lost_console_cannot_reconfigure(self):
+        token = await self.start()
+        self.service.reader.closed = True
+        with self.assertRaisesRegex(ValueError, 'Reconnect audio'):
+            await self.service.dispatch('MS_AUDIO_BANK', {'session': token,
+                'indexes': [0], 'pinnedIndexes': [10]})
+        self.assertEqual(len(FakeReader.instances), 1)
+
     async def test_no_write_command_can_be_dispatched(self):
         token = await self.start()
         with self.assertRaisesRegex(ValueError, 'read-only'):

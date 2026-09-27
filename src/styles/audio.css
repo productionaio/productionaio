@@ -37,3 +37,17 @@
 @container (max-width: 400px) {
     .ms-fader-value { display: none; }
 }
+
+.ms-pinned { display: flex; align-items: center; gap: 8px; margin: 0 8px 8px; padding: 6px; border: 1px solid var(--line); border-radius: 4px; }
+.ms-pinned-label { font: 9px var(--mono-v1); color: var(--fg-muted); letter-spacing: .08em; writing-mode: vertical-rl; transform: rotate(180deg); }
+.ms-pinned-strips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; flex: 1; min-width: 0; }
+.ms-pinned .ms-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto; text-align: left; column-gap: 8px; }
+.ms-pinned .ms-channel-name { font-size: 11px; }
+.ms-pinned .ms-meter { grid-column: 1; grid-row: 2; height: 30px; justify-content: flex-start; gap: 3px; }
+.ms-pinned .ms-meter-track { width: 6px; height: 28px; max-width: none; }
+.ms-pinned .ms-meter-unknown { top: 5px; }
+.ms-pinned .ms-meter-value { grid-column: 2; grid-row: 2; }
+.ms-pinned .ms-fader-value { display: none; }
+.ms-pinned .ms-channel-number { grid-column: 2; grid-row: 1; }
+.ms-detail { align-items: center; gap: 8px; }
+.ms-audio .ms-pin-button { font-size: 10px; padding: 5px 7px; }
