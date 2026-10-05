@@ -201,6 +201,16 @@ except Exception as e:
     print(f"  ⚠️  Audio console module unavailable: {e} (mixers disabled)",
           flush=True)
 
+# Experimental meter surface uses API dB values without claiming the native
+# AudioConsole dBFS contract. No setter is exposed through this service.
+try:
+    from modules.audio.mixing_station_service import MixingStationService
+    _ms_audio_service = MixingStationService()
+    atexit.register(_ms_audio_service.close)
+except Exception:
+    _ms_audio_service = None
+_ms_audio_project_active = False
+
 
 # Setup ZeroMQ Context (Listening for Electron)
 context = zmq.Context()
@@ -587,7 +597,7 @@ def dispatch_command(cmd_type, data):
 
     Used by both the ZMQ loop and the REST API server.
     """
-    global _active_atem_id
+    global _active_atem_id, _ms_audio_project_active
     response = {"status": "ok"}
 
     if cmd_type == 'PTZ_MOVE':
@@ -764,6 +774,9 @@ def dispatch_command(cmd_type, data):
                 pass
 
     elif cmd_type == 'CONNECT_CHURCH':
+        if _ms_audio_service is not None:
+            _ms_audio_service.close()
+        _ms_audio_project_active = True
         church_name = data.get('name', 'Unknown')
         cameras = data.get('cameras', [])
 
@@ -1018,7 +1031,16 @@ def dispatch_command(cmd_type, data):
             except (ValueError, KeyError) as e:
                 response = {"status": "error", "message": str(e)}
 
+    elif cmd_type in ('MS_AUDIO_CONNECT', 'MS_AUDIO_SNAPSHOT', 'MS_AUDIO_BANK', 'MS_AUDIO_DISCONNECT'):
+        if _ms_audio_service is None or not _ms_audio_project_active:
+            response = {"status": "error", "message": "Open a project with audio support before connecting Mixing Station."}
+        else:
+            response = _ms_audio_service.handle(cmd_type, data)
+
     elif cmd_type == 'DISCONNECT_CHURCH':
+        _ms_audio_project_active = False
+        if _ms_audio_service is not None:
+            _ms_audio_service.close()
         print("🔌 Disconnecting from church...")
         disconnect_visca()
         disconnect_atem()
@@ -1637,6 +1659,9 @@ def dispatch_command(cmd_type, data):
             response = {"status": "error", "message": str(e)}
 
     elif cmd_type == 'SHUTDOWN':
+        _ms_audio_project_active = False
+        if _ms_audio_service is not None:
+            _ms_audio_service.close()
         # Electron sends this before killing the process to allow a clean exit.
         # Setting the event causes the main ZMQ loop to break, close sockets,
         # and call sys.exit(0) — producing a clean exit code that won't trigger
