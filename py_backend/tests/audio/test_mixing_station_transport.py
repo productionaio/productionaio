@@ -37,6 +37,15 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(snapshot['connected'])
                 self.assertEqual(snapshot['channels'][0]['parameters']['cfg.name']['value'], 'FOH L')
                 self.assertEqual(snapshot['channels'][0]['meter']['valuesDb'], [-14.003906])
+                await reader.change_indexes((16, 10))
+                await reader.change_indexes((17, 10))
+                self.assertEqual(len(clients), 1)
+                self.assertTrue(reader.snapshot()['connected'])
+                retained = next(c for c in reader.snapshot()['channels'] if c['index'] == 10)
+                self.assertEqual(retained['meter']['valuesDb'], [-14.003906])
+                subscriptions = [r['body'] for r in requests if r['method'] == 'POST']
+                self.assertEqual(sum(r['id'] == 10 for r in subscriptions), 1)
+                self.assertTrue(any(r['params'] == [] for r in subscriptions))
                 await clients[0].close()
                 for _ in range(100):
                     if not reader.snapshot()['connected']:

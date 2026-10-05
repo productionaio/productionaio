@@ -86,9 +86,12 @@ class MixingStationReader:
         self._reader = self._poller = None
         self._pending = None
         self._lock = asyncio.Lock()
+        self._configuration_lock = asyncio.Lock()
         self._online = self._ready = False
         self._channels = {}
         self._available_indexes = []
+        self._paths = set()
+        self._next_subscription = 256
         self.error = None
 
     async def connect(self):
@@ -110,6 +113,7 @@ class MixingStationReader:
                 raise RuntimeError("Mixing Station is not connected to a console")
             self._online = True
             paths = flatten_paths(await self._get("/console/data/paths"))
+            self._paths = paths
             self._available_indexes = sorted({int(path.split('.')[1]) for path in paths
                 if path.startswith('ch.') and len(path.split('.')) > 2 and
                 path.split('.')[1].isdigit() and 0 <= int(path.split('.')[1]) <= 255})
@@ -119,22 +123,70 @@ class MixingStationReader:
                 if not available:
                     raise RuntimeError(f"Channel index {index} was not discovered")
                 self._channels[index] = {"available": available, "parameters": {}, "meter": None,
-                                         "levelDefinition": None}
+                                         "levelDefinition": None, "subscription": index}
                 if "mix.lvl" in available:
                     definition = await self._get(f"/console/data/definitions2/{prefix}mix.lvl")
                     self._channels[index]["levelDefinition"] = definition
             await self._refresh()
             for index in self.indexes:
-                await self._socket.send(json.dumps({
-                    "path": "/console/metering2/subscribe", "method": "POST",
-                    "body": {"id": index, "interval": 100, "binary": False,
-                             "params": [{"type": 0, "index": index}]},
-                }))
+                await self._subscribe(index, self._channels[index]["subscription"])
             self._ready = True
             self._poller = asyncio.create_task(self._poll())
         except BaseException:
             await self.disconnect()
             raise
+
+    async def _subscribe(self, index, subscription):
+        # Empty params clears just this subscription (documented API behavior).
+        await self._socket.send(json.dumps({
+            "path": "/console/metering2/subscribe", "method": "POST",
+            "body": {"id": subscription, "interval": 100, "binary": False,
+                     "params": [] if index is None else [{"type": 0, "index": index}]},
+        }))
+
+    async def change_indexes(self, indexes):
+        """Retain shared meters while replacing a bank on the same socket.
+
+        Removed subscription IDs are never reused on this connection, so delayed
+        frames cannot become fresh readings when a channel is added again.
+        A partial API failure invalidates the connection; no automatic retry.
+        """
+        if (not isinstance(indexes, (list, tuple)) or not 1 <= len(indexes) <= 16 or
+                any(type(i) is not int or i not in self._available_indexes for i in indexes) or
+                len(set(indexes)) != len(indexes)):
+            raise ValueError("Select discovered, distinct channel indexes")
+        async with self._configuration_lock:
+            if not self._online or not self._ready:
+                raise RuntimeError("Reconnect Mixing Station before changing banks")
+            try:
+                old = self._channels
+                # No await while publishing the desired set: snapshots never
+                # label an old bank as a newly requested one.
+                self._channels = {i: old[i] for i in indexes if i in old}
+                self.indexes = tuple(indexes)
+                for index, channel in old.items():
+                    if index not in self._channels:
+                        await self._subscribe(None, channel["subscription"])
+                for index in indexes:
+                    if index in self._channels:
+                        continue
+                    available = [f for f in FIELDS if f"ch.{index}.{f}" in self._paths]
+                    if not available:
+                        raise RuntimeError("Channel has no supported readings")
+                    subscription = self._next_subscription
+                    self._next_subscription += 1
+                    channel = {"available": available, "parameters": {}, "meter": None,
+                               "levelDefinition": None, "subscription": subscription}
+                    self._channels[index] = channel
+                    if "mix.lvl" in available:
+                        channel["levelDefinition"] = await self._get(
+                            f"/console/data/definitions2/ch.{index}.mix.lvl")
+                    await self._refresh_channel(index, channel)
+                    await self._subscribe(index, subscription)
+                self._channels = {i: self._channels[i] for i in indexes}
+            except BaseException:
+                await self.disconnect()
+                raise
 
     async def _get(self, path):
         # Internal callers construct only GET endpoints from validated indexes
@@ -170,7 +222,7 @@ class MixingStationReader:
                         future.set_result(body)
                 if isinstance(path, str) and path.startswith("/console/metering2/"):
                     for index, channel in self._channels.items():
-                        if path == f"/console/metering2/{index}":
+                        if path == f"/console/metering2/{channel['subscription']}":
                             values = decode_meter(body)
                             channel["meter"] = (values, self.clock()) if values is not None else None
                             break
@@ -187,19 +239,23 @@ class MixingStationReader:
 
     async def _refresh(self):
         for index, channel in self._channels.items():
-            for field in channel["available"]:
-                body = await self._get(f"/console/data/get/ch.{index}.{field}/val")
-                if not isinstance(body, dict) or body.get("format") != "val" or not valid_value(field, body.get("value")):
-                    channel["parameters"].pop(field, None)
-                else:
-                    channel["parameters"][field] = (body["value"], self.clock())
+            await self._refresh_channel(index, channel)
+
+    async def _refresh_channel(self, index, channel):
+        for field in channel["available"]:
+            body = await self._get(f"/console/data/get/ch.{index}.{field}/val")
+            if not isinstance(body, dict) or body.get("format") != "val" or not valid_value(field, body.get("value")):
+                channel["parameters"].pop(field, None)
+            else:
+                channel["parameters"][field] = (body["value"], self.clock())
 
     async def _poll(self):
         try:
             while self._online:
                 await asyncio.sleep(self.poll_interval)
-                await self._get("/app/state")
-                await self._refresh()
+                async with self._configuration_lock:
+                    await self._get("/app/state")
+                    await self._refresh()
         except asyncio.CancelledError:
             raise
         except Exception as exc:

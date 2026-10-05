@@ -92,11 +92,13 @@ function MixingStationAudio({ onCommand, demo = false }) {
     const changeView = async (bank, pins, selection = null) => {
         if (!bank || busy) return;
         const generation = ++generationRef.current;
-        setReceivedAt(0);
-        setBusy(true); setError(''); setSelected(selection); setAudio(null);
+        setBusy(true); setError(''); setSelected(selection);
         try {
             const result = await commandRef.current('MS_AUDIO_BANK', { session, indexes: bank, pinnedIndexes: pins });
             if (result?.status !== 'ok') throw new Error(result?.message || 'Could not select bank.');
+            if (mounted.current && generation === generationRef.current && result.audio) {
+                setAudio(result.audio); setReceivedAt(performance.now());
+            }
         } catch (err) { if (mounted.current && generation === generationRef.current) setError(err.message); }
         finally { if (mounted.current && generation === generationRef.current) setBusy(false); }
     };
@@ -111,12 +113,14 @@ function MixingStationAudio({ onCommand, demo = false }) {
 
     // A stalled IPC request must not leave the last frame looking live.
     const transportFresh = receivedAt > 0 && Math.max(0, now - receivedAt) <= 1200;
-    const online = !!audio?.connected && transportFresh && !busy;
+    const online = !!audio?.connected && transportFresh;
+    const switching = busy || audio?.phase === 'switching';
     const read = (channel, key) => online && channel?.parameters?.[key]?.fresh ? channel.parameters[key].value : null;
-    const detail = channels.find(channel => channel.index === selected) || channels[0];
+    const detail = channels.find(channel => channel.index === selected) || bankChannels[0] || pinnedChannels[0];
     const level = read(detail, 'mix.lvl');
     const on = read(detail, 'mix.on');
-    const status = busy || (session && (!audio || audio.phase === 'connecting') && !error) ? 'Connecting…'
+    const status = online && switching ? 'Loading channels…'
+        : busy || (session && (!audio || audio.phase === 'connecting') && !error) ? 'Connecting…'
         : online ? 'Monitoring' : session ? 'Unavailable' : 'Not connected';
 
     const renderStrip = channel => {
@@ -155,7 +159,7 @@ function MixingStationAudio({ onCommand, demo = false }) {
         </div> : <React.Fragment>
             <div className="ms-bank-row">
                 <span>Mixing Station</span>
-                <label className="ms-bank-label">Channels <select aria-label="Audio channel bank" value={bankValue < 0 ? '' : bankValue} onChange={changeBank} disabled={!online || busy || !banks.length}>
+                <label className="ms-bank-label">Channels <select aria-label="Audio channel bank" value={bankValue < 0 ? '' : bankValue} onChange={changeBank} disabled={!online || switching || !banks.length}>
                     {bankValue < 0 && <option value="">Waiting…</option>}
                     {banks.map((bank, i) => <option key={bank[0]} value={i}>{bank[0] + 1}–{bank[bank.length - 1] + 1}</option>)}
                 </select></label>
@@ -171,7 +175,7 @@ function MixingStationAudio({ onCommand, demo = false }) {
             </div>
             {detail && <div className="ms-detail">
                 <button type="button" className="ms-pin-button" onClick={togglePin}
-                    disabled={!online || (!pinnedIndexes.includes(detail.index) && pinnedIndexes.length >= 2)}
+                    disabled={!online || switching || (!pinnedIndexes.includes(detail.index) && pinnedIndexes.length >= 2)}
                     aria-pressed={pinnedIndexes.includes(detail.index)}
                     title={pinnedIndexes.length >= 2 && !pinnedIndexes.includes(detail.index) ? 'Unpin a channel first (two pins maximum).' : 'Keep this channel visible across banks.'}>
                     {pinnedIndexes.includes(detail.index) ? 'Unpin channel' : 'Pin channel'}

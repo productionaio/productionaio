@@ -35,21 +35,25 @@ class FakeSocket:
         if path == self.drop_path:
             return
         if message['method'] == 'POST':
+            if not message['body']['params']:
+                return
             index = message['body']['id']
             self.emit({'path': f'/console/metering2/{index}', 'body': {'v': CAPTURE['meterFirst']}})
             return
         if path == '/app/state':
             body = {'state': self.state, 'topState': self.state}
         elif path == '/console/data/paths':
-            body = {'child': {'ch': {'child': {'10': {'child': {
+            body = {'child': {'ch': {'child': {str(i): {'child': {
                 'cfg': {'val': ['name', 'color']}, 'info': {'val': ['isActive', 'isStereo']},
                 'mix': {'val': ['lvl', 'on']},
-            }}}}}}
+            }} for i in range(48)}}}}
         elif path.startswith('/console/data/definitions2/'):
             key = path.removeprefix('/console/data/definitions2/')
+            key = 'ch.10.' + '.'.join(key.split('.')[2:])
             body = CAPTURE['values'][key]['definition']
         else:
             key = path.removeprefix('/console/data/get/').removesuffix('/val')
+            key = 'ch.10.' + '.'.join(key.split('.')[2:])
             body = CAPTURE['values'][key]['current']
         self.emit({**message, 'body': body, 'error': None})
 
@@ -172,6 +176,74 @@ class MixingStationTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.15)
         self.assertFalse(self.reader.snapshot()['connected'])
         self.assertTrue(self.socket.closed)
+
+    async def test_bank_keeps_pin_subscription_and_live_frames_without_reconnect(self):
+        await self.start()
+        self.socket.drop_path = '/console/data/definitions2/ch.16.mix.lvl'
+        transition = asyncio.create_task(self.reader.change_indexes((16, 10)))
+        await asyncio.sleep(.005)
+        self.socket.emit({'path': '/console/metering2/10', 'body': {'v': -12.5}})
+        await asyncio.sleep(0)
+        snapshot = self.reader.snapshot()
+        self.assertTrue(snapshot['connected'])
+        self.assertEqual(next(c for c in snapshot['channels'] if c['index'] == 10)['meter']['valuesDb'], [-12.5])
+        self.assertFalse(self.socket.closed)
+        self.socket.drop_path = None
+        self.socket.emit({'path': '/console/data/definitions2/ch.16.mix.lvl', 'method': 'GET',
+                          'body': CAPTURE['values']['ch.10.mix.lvl']['definition']})
+        await transition
+        self.assertEqual([c['index'] for c in self.reader.snapshot()['channels']], [16, 10])
+        subscriptions = [r['body'] for r in self.socket.sent if r['method'] == 'POST']
+        self.assertEqual(len(subscriptions), 2)
+        self.assertEqual(subscriptions[1]['params'], [{'type': 0, 'index': 16}])
+        self.assertEqual(len(self.urls), 1)
+
+    async def test_removed_subscription_is_cleared_and_late_frame_cannot_revive_it(self):
+        await self.start()
+        await self.reader.change_indexes((16,))
+        await self.reader.change_indexes((10,))
+        await asyncio.sleep(0)
+        self.socket.emit({'path': '/console/metering2/10', 'body': {'v': 9}})
+        await asyncio.sleep(0)
+        self.assertEqual(self.reader.snapshot()['channels'][0]['meter']['valuesDb'], [CAPTURE['meterFirst']])
+        subscriptions = [r['body'] for r in self.socket.sent if r['method'] == 'POST']
+        self.assertEqual(subscriptions[1]['params'], [])
+        self.assertEqual(subscriptions[1]['id'], 10)
+        self.assertEqual(subscriptions[3]['params'], [])
+        self.assertEqual(subscriptions[3]['id'], subscriptions[2]['id'])
+        self.assertNotEqual(subscriptions[4]['id'], 10)
+        self.assertEqual(len(self.urls), 1)
+
+    async def test_same_indexes_are_noop_and_bad_indexes_preserve_connection(self):
+        await self.start()
+        before = len(self.socket.sent)
+        await self.reader.change_indexes((10,))
+        for indexes in [[], [10, 10], [True], [99], list(range(17)), '10']:
+            with self.assertRaises(ValueError):
+                await self.reader.change_indexes(indexes)
+        self.assertEqual(len(self.socket.sent), before)
+        self.assertFalse(self.socket.closed)
+
+    async def test_failed_bank_invalidates_retained_meters_without_retry(self):
+        await self.start()
+        self.socket.drop_path = '/console/data/definitions2/ch.16.mix.lvl'
+        with self.assertRaises(TimeoutError):
+            await self.reader.change_indexes((16, 10))
+        snapshot = self.reader.snapshot()
+        self.assertFalse(snapshot['connected'])
+        self.assertTrue(all(c['meter']['valuesDb'] is None for c in snapshot['channels']))
+        self.assertTrue(self.socket.closed)
+        self.assertEqual(len(self.urls), 1)
+
+    async def test_poll_and_bank_updates_are_serialized(self):
+        self.reader.poll_interval = .1
+        await self.start()
+        for bank in [(10, 16), (10, 17), (10, 18)]:
+            await asyncio.sleep(.04)
+            await self.reader.change_indexes(bank)
+        self.assertTrue(self.reader.snapshot()['connected'])
+        self.assertFalse(self.reader._poller.done())
+        self.assertFalse(self.socket.closed)
 
     def test_parser_keeps_floor_and_rejects_coercion(self):
         self.assertEqual(decode_meter({'v': -109.99609}), [-109.99609])

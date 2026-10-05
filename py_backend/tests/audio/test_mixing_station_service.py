@@ -19,6 +19,9 @@ class FakeReader:
     async def disconnect(self):
         self.closed = True
 
+    async def change_indexes(self, indexes):
+        self.indexes = tuple(indexes)
+
     def snapshot(self):
         return {'connected': not self.closed, 'readOnly': True, 'availableIndexes': list(range(48)),
                 'channels': [{'index': index} for index in self.indexes]}
@@ -54,13 +57,14 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.token, token)
         self.assertEqual(len(FakeReader.instances), 1)
 
-    async def test_bank_change_closes_old_socket_and_returns_no_old_channels(self):
+    async def test_bank_change_keeps_socket_and_returns_no_removed_channels(self):
         token = await self.start()
         old = FakeReader.instances[0]
         result = await self.service.dispatch('MS_AUDIO_BANK', {'session': token, 'indexes': list(range(8,16))})
         self.assertEqual(result['audio']['channels'], [])
         await asyncio.sleep(0)
-        self.assertTrue(old.closed)
+        self.assertFalse(old.closed)
+        self.assertIs(self.service.reader, old)
         result = await self.service.dispatch('MS_AUDIO_SNAPSHOT', {'session': token})
         self.assertEqual(result['audio']['channels'][2]['index'], 10)
 
@@ -161,30 +165,65 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.service.token)
         self.assertTrue(FakeReader.instances[0].closed)
 
-    async def test_slow_bank_close_does_not_block_snapshots_or_renewal(self):
+    async def test_slow_bank_change_keeps_pins_and_does_not_block_snapshots(self):
         token = await self.start()
         old = self.service.reader
         release = asyncio.Event()
-        original_close = old.disconnect
+        original_change = old.change_indexes
 
-        async def slow_close():
+        async def slow_change(indexes):
             await release.wait()
-            await original_close()
+            await original_change(indexes)
 
-        old.disconnect = slow_close
+        old.change_indexes = slow_change
         result = await asyncio.wait_for(self.service.dispatch('MS_AUDIO_BANK',
-            {'session': token, 'indexes': [10]}), .1)
-        self.assertEqual(result['audio']['channels'], [])
+            {'session': token, 'indexes': [10], 'pinnedIndexes': [0]}), .1)
+        self.assertEqual(result['audio']['channels'], [{'index': 0}])
         result = await asyncio.wait_for(self.service.dispatch('MS_AUDIO_SNAPSHOT',
             {'session': token}), .1)
-        self.assertEqual(result['audio']['phase'], 'connecting')
-        self.assertFalse(result['audio']['connected'])
+        self.assertEqual(result['audio']['phase'], 'switching')
+        self.assertTrue(result['audio']['connected'])
         with self.assertRaises(ValueError):
             await self.service.dispatch('MS_AUDIO_BANK', {'session': token, 'indexes': [11]})
         release.set()
         await self.service.connect_task
+        self.assertFalse(old.closed)
+        self.assertEqual(self.service.reader.indexes, (10, 0))
+
+    async def test_bank_failure_invalidates_reader_and_requires_explicit_reconnect(self):
+        token = await self.start()
+        old = self.service.reader
+
+        async def fail(indexes):
+            raise RuntimeError('simulated API failure')
+
+        old.change_indexes = fail
+        await self.service.dispatch('MS_AUDIO_BANK', {'session': token, 'indexes': [10]})
+        await self.service.connect_task
+        result = await self.service.dispatch('MS_AUDIO_SNAPSHOT', {'session': token})
+        self.assertFalse(result['audio']['connected'])
+        self.assertEqual(result['audio']['phase'], 'error')
         self.assertTrue(old.closed)
-        self.assertEqual(self.service.reader.indexes, (10,))
+        self.assertEqual(len(FakeReader.instances), 1)
+        with self.assertRaises(ValueError):
+            await self.service.dispatch('MS_AUDIO_BANK', {'session': token, 'indexes': [11]})
+
+    async def test_disconnect_cancels_pending_bank_change(self):
+        token = await self.start()
+        old = self.service.reader
+        started = asyncio.Event()
+
+        async def pending(indexes):
+            started.set()
+            await asyncio.Event().wait()
+
+        old.change_indexes = pending
+        await self.service.dispatch('MS_AUDIO_BANK', {'session': token, 'indexes': [10]})
+        await started.wait()
+        await asyncio.wait_for(self.service.close(), .1)
+        self.assertTrue(old.closed)
+        self.assertIsNone(self.service.token)
+        self.assertIsNone(self.service.connect_task)
 
     async def test_close_cancels_pending_connection(self):
         started = asyncio.Event()

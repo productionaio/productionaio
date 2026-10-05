@@ -27,15 +27,8 @@ class MixingStationSession:
         self.last_seen = 0
         self.lock = asyncio.Lock()
 
-    async def _open(self, indexes, previous=None):
+    async def _open(self, indexes):
         try:
-            if previous:
-                # Closing a WebSocket may take seconds; keep bank dispatch fast.
-                try:
-                    await previous.disconnect()
-                except BaseException:
-                    await previous.disconnect()
-                    raise
             self.reader = self.factory(port=self.port, indexes=tuple(indexes))
             await self.reader.connect()
             self.phase = 'connected'
@@ -56,6 +49,17 @@ class MixingStationSession:
         if self.reader:
             await self.reader.disconnect()
             self.reader = None
+
+    async def _change_bank(self, indexes):
+        try:
+            await self.reader.change_indexes(indexes)
+            self.phase = 'connected'
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            await self.reader.disconnect()
+            self.phase = 'error'
+            self.error = 'Could not change audio channels. Reconnect Mixing Station to try again.'
 
     async def _expire(self, token):
         try:
@@ -134,14 +138,15 @@ class MixingStationSession:
                 self.bank_indexes, self.pinned_indexes = list(indexes), list(pins)
                 # Preserve bank order and subscribe once when a pin is in the bank.
                 subscribed = list(dict.fromkeys(indexes + pins))
-                previous, self.reader = self.reader, None
-                self.phase, self.error = 'connecting', None
-                self.connect_task = asyncio.create_task(self._open(subscribed, previous))
+                self.phase, self.error = 'switching', None
+                self.connect_task = asyncio.create_task(self._change_bank(subscribed))
             elif command != 'MS_AUDIO_SNAPSHOT':
                 raise ValueError('Unsupported audio command. This integration is read-only.')
             self.last_seen = self.clock()
             snapshot = self.reader.snapshot() if self.reader else {
                 'connected': False, 'readOnly': True, 'availableIndexes': [], 'channels': []}
+            visible = self.bank_indexes + self.pinned_indexes
+            snapshot['channels'] = [c for c in snapshot['channels'] if c['index'] in visible]
             return {'status': 'ok', 'audio': {**snapshot, 'bankIndexes': list(self.bank_indexes),
                 'pinnedIndexes': list(self.pinned_indexes), 'phase': self.phase, 'error': self.error or snapshot.get('error')}}
 
