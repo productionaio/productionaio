@@ -325,7 +325,10 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
         if (!isOpen) return undefined;
         const onKey = (e) => {
             if (e.key !== 'Escape' || showNetworkSelector) return;
-            e.stopPropagation();
+            // stopImmediatePropagation, not stopPropagation: App.jsx's Esc
+            // handler is also on window, and only this blocks same-target
+            // listeners.
+            e.stopImmediatePropagation();
             e.preventDefault();
             requestCloseRef.current();
         };

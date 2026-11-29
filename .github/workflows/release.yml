@@ -49,7 +49,7 @@ jobs:
 
   # ── macOS (arm64 + x64) ───────────────────────────────────────────────────
   build-mac:
-    runs-on: macos-14
+    runs-on: macos-15
     needs: [create-release]
     steps:
       - uses: actions/checkout@v4
