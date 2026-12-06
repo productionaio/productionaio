@@ -49,6 +49,9 @@ function harness() {
   return { ctx, sockets, killed, msg };
 }
 
+// Results built inside the vm context carry its prototypes; compare plain data.
+const plain = (v) => structuredClone(v);
+
 test('missing or blank token is rejected before touching the local backend', async () => {
   for (const token of [undefined, null, '', '   ', 42]) {
     const h = harness();
@@ -77,7 +80,35 @@ test('always sends the token on open and connects only after auth_ok', async () 
   assert.deepEqual(sock.sent, [{ token: 'secret' }]);
   h.msg(sock, { type: 'auth_ok' });
   h.msg(sock, { type: 'connected', message: 'ok', clients: 1 });
-  assert.deepEqual({ ...(await p) }, { status: 'ok', remote: true });
+  assert.deepEqual(plain(await p), {
+    status: 'ok', remote: true, bridgeName: null, hasProject: undefined, projectName: null, metadata: {},
+  });
+});
+
+test('passes the booth welcome through, dropping wrongly typed fields', async () => {
+  const h = harness();
+  const p = h.ctx.connectRemoteBridge('ws://booth.tailnet:8765', 'secret');
+  const sock = h.sockets[0];
+  sock.emit('open');
+  h.msg(sock, { type: 'auth_ok' });
+  h.msg(sock, {
+    type: 'connected', clients: 1, bridgeName: 'Booth-Mac', hasProject: true,
+    projectName: 'Sunday', metadata: { atem_ip: '10.0.0.5', cameras: [] },
+  });
+  assert.deepEqual(plain(await p), {
+    status: 'ok', remote: true, bridgeName: 'Booth-Mac', hasProject: true,
+    projectName: 'Sunday', metadata: { atem_ip: '10.0.0.5', cameras: [] },
+  });
+
+  const h2 = harness();
+  const p2 = h2.ctx.connectRemoteBridge('ws://booth.tailnet:8765', 'secret');
+  const sock2 = h2.sockets[0];
+  sock2.emit('open');
+  h2.msg(sock2, { type: 'auth_ok' });
+  h2.msg(sock2, { type: 'connected', bridgeName: 7, hasProject: 'yes', projectName: {}, metadata: 'x' });
+  assert.deepEqual(plain(await p2), {
+    status: 'ok', remote: true, bridgeName: null, hasProject: undefined, projectName: null, metadata: {},
+  });
 });
 
 test('a bridge that skips auth_ok is refused and closed', async () => {

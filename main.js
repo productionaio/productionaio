@@ -615,7 +615,8 @@ function connectRemoteBridge(url, authToken) {
         }
 
         safeLog(`🌐 Connecting to remote bridge: ${url}`);
-        remoteBridgeSocket = new WebSocket(url);
+        const sock = new WebSocket(url);
+        remoteBridgeSocket = sock;
 
         remoteBridgeSocket.on('open', () => {
             safeLog('🌐 WebSocket connected to remote bridge');
@@ -656,7 +657,16 @@ function connectRemoteBridge(url, authToken) {
                     if (mainWindow && !mainWindow.isDestroyed()) {
                         mainWindow.webContents.send('backend-status', { status: 'connected', remote: true });
                     }
-                    resolve({ status: 'ok', remote: true });
+                    // Booth identity and project state, same fields as a relay
+                    // `joined` so the renderer opens both sessions the same way.
+                    resolve({
+                        status: 'ok',
+                        remote: true,
+                        bridgeName: typeof msg.bridgeName === 'string' ? msg.bridgeName : null,
+                        hasProject: typeof msg.hasProject === 'boolean' ? msg.hasProject : undefined,
+                        projectName: typeof msg.projectName === 'string' ? msg.projectName : null,
+                        metadata: msg.metadata && typeof msg.metadata === 'object' ? msg.metadata : {},
+                    });
                     return;
                 }
 
@@ -694,6 +704,10 @@ function connectRemoteBridge(url, authToken) {
         });
 
         remoteBridgeSocket.on('close', () => {
+            // disconnectRemoteBridge() clears the socket as it closes it (and
+            // its IPC caller restarts the backend), and a newer connect
+            // replaces it: either way this close is stale.
+            if (remoteBridgeSocket !== sock) return;
             safeLog('🌐 Remote bridge disconnected — resetting to local mode');
             remoteBridgeSocket = null;
             remoteBridgeMode = false;
@@ -703,7 +717,9 @@ function connectRemoteBridge(url, authToken) {
                 pending.reject({ status: 'error', message: 'Bridge disconnected' });
             }
             remotePendingRequests.clear();
-            if (mainWindow && !mainWindow.isDestroyed()) {
+            // Only a session that was up has anything to tear down in the UI;
+            // a failed connect is reported by the rejected promise instead.
+            if (connected && mainWindow && !mainWindow.isDestroyed()) {
                 mainWindow.webContents.send('backend-status', { status: 'disconnected', remote: true });
             }
             // Restart local Python backend if not already running (avoid double-start
@@ -724,10 +740,8 @@ function connectRemoteBridge(url, authToken) {
         setTimeout(() => {
             if (!connected) {
                 reject(new Error('Bridge connection timed out (10s)'));
-                if (remoteBridgeSocket) {
-                    remoteBridgeSocket.close();
-                    remoteBridgeSocket = null;
-                }
+                // The close handler restores local mode and the backend.
+                try { sock.close(); } catch (e) {}
             }
         }, 10000);
     });
