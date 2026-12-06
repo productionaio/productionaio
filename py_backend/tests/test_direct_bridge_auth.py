@@ -9,6 +9,7 @@ has to hold two lines:
     anyone on the same LAN or tailnet
   * token comparison is constant-time and refuses anything that isn't a
     string, so a malformed auth frame can't slip through or crash the check
+  * only tailnet peers and this machine reach the handshake at all
 
 Run: cd py_backend && python3 -m unittest discover -s tests
 """
@@ -63,6 +64,21 @@ class TokenMatchesTest(unittest.TestCase):
         ws_bridge._auth_token = None
         self.assertFalse(ws_bridge._token_matches({'token': ''}))
         self.assertFalse(ws_bridge._token_matches({'token': None}))
+
+
+class PeerAllowedTest(unittest.TestCase):
+    def test_allows_tailnet_peers_and_loopback(self):
+        for addr in (('100.64.0.1', 51000), ('100.101.102.103', 1), ('100.127.255.254', 1),
+                     ('127.0.0.1', 1), ('::1', 1, 0, 0), ('fd7a:115c:a1e0::5', 1, 0, 0),
+                     ('::ffff:100.70.1.2', 1, 0, 0), '100.90.0.9'):
+            self.assertTrue(ws_bridge._peer_allowed(addr), addr)
+
+    def test_refuses_lan_public_and_garbage(self):
+        for addr in (('192.168.1.20', 1), ('10.0.0.5', 1), ('172.16.4.4', 1),
+                     ('100.63.255.255', 1), ('100.128.0.1', 1), ('8.8.8.8', 1),
+                     ('fe80::1%en0', 1, 0, 0), ('fd7a:115c:a1e1::5', 1, 0, 0),
+                     ('::ffff:192.168.1.20', 1, 0, 0), ('not-an-ip', 1), (), None, 42):
+            self.assertFalse(ws_bridge._peer_allowed(addr), addr)
 
 
 if __name__ == '__main__':

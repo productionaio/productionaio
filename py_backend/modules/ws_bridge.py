@@ -3,7 +3,8 @@
 Supports two modes:
 
 1. **Direct mode** (--bridge): Accepts WebSocket connections from remote
-   Electron clients on a local port. Good for LAN or when port-forwarding.
+   Electron clients on a local port. Accepts only tailnet peers (Tailscale/Headscale)
+   and this machine, and requires a token.
 
 2. **Relay mode** (--relay-url): Connects outbound to the ProductionAIO relay
    server at bridge.productionaio.com. No port-forwarding needed — the bridge
@@ -34,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import ipaddress
 import json
 import ssl
 import threading
@@ -258,6 +260,36 @@ def update_relay_project_state(has_project: bool, project_name: str = ''):
         return False
 
 
+#: Who may open a direct bridge connection. The bridge binds 0.0.0.0 so it
+#: follows the tailnet interface wherever it lands, but only tailnet peers and
+#: this machine get as far as the token check: the church LAN does not.
+#: These are the Tailscale defaults, which Headscale also uses out of the box.
+_ALLOWED_PEER_NETS = (
+    ipaddress.ip_network('100.64.0.0/10'),        # Tailscale/Headscale IPv4 (CGNAT)
+    ipaddress.ip_network('fd7a:115c:a1e0::/48'),  # Tailscale/Headscale IPv6 ULA
+)
+
+
+def _peer_allowed(remote_address: Any) -> bool:
+    """True for loopback and tailnet peers; False for everything else.
+
+    Takes the ``websocket.remote_address`` tuple (or a bare host string).
+    Anything unparseable is refused.
+    """
+    host = remote_address[0] if isinstance(remote_address, (tuple, list)) and remote_address else remote_address
+    if not isinstance(host, str):
+        return False
+    try:
+        ip = ipaddress.ip_address(host.split('%', 1)[0])
+    except ValueError:
+        return False
+    if getattr(ip, 'ipv4_mapped', None):
+        ip = ip.ipv4_mapped
+    if ip.is_loopback:
+        return True
+    return any(ip in net for net in _ALLOWED_PEER_NETS)
+
+
 def _token_matches(auth_data: Any) -> bool:
     """Constant-time check of a client's auth frame against the bridge token."""
     if not _auth_token or not isinstance(auth_data, dict):
@@ -286,6 +318,13 @@ def _run_bridge():
         """Handle a single WebSocket client connection."""
         client_addr = websocket.remote_address
         print(f"  🌐 Bridge: client connected from {client_addr}", flush=True)
+
+        # Tailnet peers and this machine only; LAN clients never see the
+        # auth handshake, let alone a token guess.
+        if not _peer_allowed(client_addr):
+            await websocket.close()
+            print(f"  🚫 Bridge: {client_addr} is not a tailnet peer, refusing", flush=True)
+            return
 
         # Authentication handshake. Fail closed: never serve a client
         # unauthenticated, even if the bridge somehow runs without a token.
