@@ -33,6 +33,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import ssl
 import threading
@@ -83,9 +84,18 @@ _relay_operators: list = []  # Current connected operator list (synced from rela
 #  DIRECT BRIDGE MODE (accepts incoming WS connections)
 # =====================================================================
 
-def start_bridge(dispatch_fn: Callable, port: int = 8765, auth_token: str = None) -> bool:
-    """Start the WebSocket bridge server in a background thread."""
+def start_bridge(dispatch_fn: Callable, port: int = 8765, auth_token: Optional[str] = None) -> bool:
+    """Start the WebSocket bridge server in a background thread.
+
+    A token is required. The bridge dispatches every backend command, including
+    destructive ones, and listens on all interfaces, so an unauthenticated
+    bridge would hand the booth to anyone on the same LAN or tailnet.
+    """
     global _bridge_thread, _dispatch_fn, _auth_token, _running, _port
+
+    if not auth_token:
+        print("  🚫 Bridge not started: --bridge-token is required", flush=True)
+        return False
 
     _dispatch_fn = dispatch_fn
     _auth_token = auth_token
@@ -248,6 +258,16 @@ def update_relay_project_state(has_project: bool, project_name: str = ''):
         return False
 
 
+def _token_matches(auth_data: Any) -> bool:
+    """Constant-time check of a client's auth frame against the bridge token."""
+    if not _auth_token or not isinstance(auth_data, dict):
+        return False
+    offered = auth_data.get('token')
+    if not isinstance(offered, str):
+        return False
+    return hmac.compare_digest(offered.encode('utf-8'), _auth_token.encode('utf-8'))
+
+
 def _run_bridge():
     """Background thread: run the asyncio WebSocket server."""
     global _loop
@@ -272,7 +292,7 @@ def _run_bridge():
             try:
                 auth_msg = await asyncio.wait_for(websocket.recv(), timeout=10)
                 auth_data = json.loads(auth_msg)
-                if auth_data.get('token') != _auth_token:
+                if not _token_matches(auth_data):
                     await websocket.send(json.dumps({
                         'type': 'error',
                         'message': 'Authentication failed'
