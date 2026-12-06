@@ -13,6 +13,7 @@ function HomeScreen({
     onEditProfile,
     onNewProject,
     onOperatorJoin,
+    onDirectBridgeConnect,
     bridgeStatus,
     savedBridges,
     connectedOperators,
@@ -25,6 +26,13 @@ function HomeScreen({
     const [operatorName, setOperatorName] = React.useState('');
     const [operatorNameLoaded, setOperatorNameLoaded] = React.useState(false);
     const [showJoinPanel, setShowJoinPanel] = React.useState(false);
+    // Direct bridge: the token lives only in this field's state and is
+    // cleared after every attempt — the UI never stores it.
+    const [showBoothPanel, setShowBoothPanel] = React.useState(false);
+    const [boothAddress, setBoothAddress] = React.useState('');
+    const [boothToken, setBoothToken] = React.useState('');
+    const [boothError, setBoothError] = React.useState('');
+    const [isConnectingBooth, setIsConnectingBooth] = React.useState(false);
 
     // Load operator name from backend on mount
     React.useEffect(() => {
@@ -87,6 +95,32 @@ function HomeScreen({
 
     const handleJoinKeyDown = (e) => {
         if (e.key === 'Enter') handleJoinSubmit();
+    };
+
+    const boothUrl = window.PaioDirectBridge?.bridgeUrl(boothAddress) || null;
+
+    const handleBoothSubmit = async () => {
+        if (!boothUrl || !boothToken.trim() || isConnectingBooth) return;
+        setIsConnectingBooth(true);
+        setBoothError('');
+        try {
+            await onDirectBridgeConnect(boothAddress, boothToken.trim());
+        } catch (err) {
+            setBoothError(err.message || 'Could not reach the booth');
+            setIsConnectingBooth(false);
+        } finally {
+            setBoothToken('');
+        }
+    };
+
+    const handleBoothKeyDown = (e) => {
+        if (e.key === 'Enter') handleBoothSubmit();
+    };
+
+    const closeBoothPanel = () => {
+        setShowBoothPanel(false);
+        setBoothToken('');
+        setBoothError('');
     };
 
     const handleProfileClick = (profile) => {
@@ -225,10 +259,58 @@ function HomeScreen({
                         <div className="home-relay-divider" />
 
                         <div className="home-relay-join">
-                            {!showJoinPanel ? (
-                                <button className="home-join-toggle" onClick={() => setShowJoinPanel(true)}>
-                                    Join another session
-                                </button>
+                            {showBoothPanel ? (
+                                <div className="home-join-form">
+                                    <div className="home-join-row">
+                                        <input
+                                            type="text"
+                                            className="home-join-name"
+                                            placeholder="Booth address, e.g. 100.101.102.103:8765"
+                                            title="From the booth: Settings → Connections → Remote Access"
+                                            value={boothAddress}
+                                            onChange={(e) => { setBoothAddress(e.target.value); setBoothError(''); }}
+                                            onKeyDown={handleBoothKeyDown}
+                                            spellCheck={false}
+                                            autoFocus
+                                        />
+                                    </div>
+                                    <div className="home-join-row">
+                                        <input
+                                            type="password"
+                                            className="home-join-name"
+                                            placeholder="Bridge token"
+                                            value={boothToken}
+                                            onChange={(e) => { setBoothToken(e.target.value); setBoothError(''); }}
+                                            onKeyDown={handleBoothKeyDown}
+                                            autoComplete="off"
+                                            spellCheck={false}
+                                        />
+                                        <button
+                                            className="home-join-btn"
+                                            onClick={handleBoothSubmit}
+                                            disabled={isConnectingBooth || !boothUrl || !boothToken.trim()}
+                                        >
+                                            {isConnectingBooth ? '...' : 'Connect'}
+                                        </button>
+                                    </div>
+                                    {boothError && <div className="home-join-error">{boothError}</div>}
+                                    <button className="home-join-cancel" onClick={closeBoothPanel}>Cancel</button>
+                                </div>
+                            ) : !showJoinPanel ? (
+                                <div className="home-join-form">
+                                    <button className="home-join-toggle" onClick={() => setShowJoinPanel(true)}>
+                                        Join another session
+                                    </button>
+                                    {onDirectBridgeConnect && (
+                                        <button
+                                            className="home-join-toggle"
+                                            onClick={() => setShowBoothPanel(true)}
+                                            title="Connect straight to a booth over Tailscale or Headscale"
+                                        >
+                                            Connect to booth
+                                        </button>
+                                    )}
+                                </div>
                             ) : (
                                 <div className="home-join-form">
                                     <div className="home-join-row">

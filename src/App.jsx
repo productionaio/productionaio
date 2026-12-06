@@ -351,8 +351,8 @@ function App() {
         const isOperatorRelay = connectedChurch?._relay;
 
         if (isOperatorRelay) {
-            // Operator: disconnect from relay, restart local backend
-            await ipcRenderer.invoke('disconnect-relay');
+            // Operator: disconnect from the booth, restart local backend
+            await ipcRenderer.invoke(connectedChurch._direct ? 'disconnect-remote-bridge' : 'disconnect-relay');
         } else {
             // Client: disconnect from local hardware
             await handleCommand('DISCONNECT_CHURCH', {});
@@ -391,7 +391,7 @@ function App() {
                 try {
                     const isOperatorRelay = connectedChurch?._relay;
                     if (isOperatorRelay) {
-                        await ipcRenderer.invoke('disconnect-relay');
+                        await ipcRenderer.invoke(connectedChurch._direct ? 'disconnect-remote-bridge' : 'disconnect-relay');
                     } else {
                         await handleCommand('DISCONNECT_CHURCH', {});
                     }
@@ -1337,6 +1337,13 @@ function App() {
                 setRelayLatency(null);
                 setStatus('Ready');
                 setCurrentView(VIEW.HOME);
+                // A dropped direct session restarts this machine's backend;
+                // bring its relay bridge back too, as handleDisconnect does.
+                if (data.remote) {
+                    setTimeout(() => {
+                        startRelayBridge(hostnameRef.current || 'ProductionAIO', machineIdRef.current);
+                    }, 2000);
+                }
             } else if (data.status === 'reconnecting') {
                 setStatus('Reconnecting...');
             }
@@ -2040,152 +2047,7 @@ function App() {
                 persistentId: persistentId || null,
             });
             if (result && result.status === 'ok') {
-                // Build virtual connectedChurch from relay metadata
-                const meta = result.metadata || {};
-                const virtualChurch = {
-                    name: result.bridgeName || 'Remote Bridge',
-                    atem_ip: meta.atem_ip || null,
-                    atem_id: meta.atem_id || 'atem1',
-                    cameras: meta.cameras || [],
-                    gostream_ip: meta.gostream_ip || null,
-                    gostream_id: meta.gostream_id || 'gostream1',
-                    tricaster_ip: meta.tricaster_ip || null,
-                    tricaster_id: meta.tricaster_id || 'tricaster1',
-                    tricaster_port: meta.tricaster_port || 5952,
-                    _remote: true,
-                    _relay: true,
-                    _bridgeId: result.bridgeId,
-                    _persistentId: result.persistentId,
-                };
-
-                setConnectionMode(MODE.RELAY);
-                // Clear any stale local bridgeStatus so the home screen's "Your Relay Code"
-                // never displays the joined bridge's code. Once we're in relay mode the
-                // local Python backend (and its host join_code) is gone — re-mounting home
-                // would otherwise leave the last polled value visible.
-                setBridgeStatus(null);
-
-                // Save this bridge for future reconnection (persisted via backend)
-                try {
-                    const meta = result.metadata || {};
-                    const camCount = (meta.cameras || []).filter(c => c.ip && c.ip.trim() !== '').length;
-                    const newBridge = {
-                        name: result.bridgeName,
-                        persistentId: result.persistentId,
-                        lastJoinCode: joinCode,
-                        lastConnected: new Date().toISOString(),
-                        deviceSummary: {
-                            cameras: camCount,
-                            hasAtem: !!(meta.atem_ip),
-                        },
-                    };
-                    handleCommand('SAVE_OPERATOR_BRIDGE', { bridge: newBridge });
-                    // Update local state optimistically
-                    setSavedBridges(prev => {
-                        const filtered = prev.filter(b =>
-                            (newBridge.persistentId && b.persistentId !== newBridge.persistentId) ||
-                            (!newBridge.persistentId && b.name !== newBridge.name)
-                        );
-                        return [newBridge, ...filtered].slice(0, 20);
-                    });
-                } catch (e) { /* best effort */ }
-
-                // Check if bridge has a project configured
-                if (result.hasProject === false) {
-                    // No project on bridge — fetch project list so operator can pick one
-                    setConnectedChurch(virtualChurch);
-                    setCurrentView(VIEW.CONTROL);
-                    setStatus('Remote: No Project');
-                    // Fetch bridge's project list
-                    handleCommand('LOAD_PROFILES', {}).then(resp => {
-                        if (resp?.profiles?.length > 0) {
-                            setProfiles(resp.profiles);
-                            toast.info('Select Project', `"${result.bridgeName}" has ${resp.profiles.length} project(s) — choose one to connect`);
-                        } else {
-                            // No projects at all — open project drawer for remote config
-                            setIsModalOpen(true);
-                            toast.info('Remote Setup', `"${result.bridgeName}" needs configuration`);
-                        }
-                    }).catch(() => {
-                        setIsModalOpen(true);
-                        toast.info('Remote Setup', `"${result.bridgeName}" needs configuration`);
-                    });
-                    return;
-                }
-
-                // Bridge has a project — go straight to control surface
-                setConnectedChurch(virtualChurch);
-
-                // Set up cameras from metadata
-                const validCameras = (virtualChurch.cameras || []).filter(c =>
-                    c.ip && c.ip.trim() !== '' && c.ip.trim() !== '0.0.0.0'
-                );
-                setCameras(validCameras);
-                if (validCameras.length > 0) setSelectedCamera(validCameras[0].id);
-
-                // Seed device status as 'disconnected'. The bridge will push
-                // the real status via the device-status channel once the relay
-                // session is up — until then, cards must show offline.
-                setDeviceStatus({
-                    atem: virtualChurch.atem_ip ? { [virtualChurch.atem_id]: { status: 'disconnected' } } : {},
-                    cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'disconnected' }; return acc; }, {}),
-                });
-
-                setCurrentView(VIEW.CONTROL);
-                setStatus(`Remote: ${virtualChurch.name}`);
-                toast.success('Connected', `Joined "${result.bridgeName}" as operator`);
-
-                // Query live state from remote bridge
-                if (virtualChurch.atem_ip) {
-                    handleCommand('QUERY_ATEM_STATE', { atem_id: virtualChurch.atem_id })
-                        .catch(() => {});
-                }
-
-                // Fetch live device connection statuses from the bridge.
-                // The bridge only pushes DEVICE_STATUS on *changes*, so a
-                // newly joined operator would stay stuck at 'disconnected'
-                // unless we explicitly poll once on join.
-                handleCommand('QUERY_DEVICE_STATUS', {}).then(resp => {
-                    if (resp?.status === 'ok' && resp.devices) {
-                        setDeviceStatus(prev => ({
-                            atem:      Object.keys(resp.devices.atem      || {}).length ? resp.devices.atem      : prev.atem,
-                            cameras:   Object.keys(resp.devices.cameras   || {}).length ? resp.devices.cameras   : prev.cameras,
-                            gostream:  Object.keys(resp.devices.gostream  || {}).length ? resp.devices.gostream  : prev.gostream,
-                            tricaster: Object.keys(resp.devices.tricaster || {}).length ? resp.devices.tricaster : prev.tricaster,
-                        }));
-                    }
-                }).catch(() => {});
-
-                // Load saved scenes/presets from the remote bridge
-                handleCommand('LOAD_SCENES', { project_name: virtualChurch.name || '' }).then(resp => {
-                    if (resp?.status === 'ok' && Array.isArray(resp.scenes)) {
-                        setStoredSceneIds(resp.scenes.map(s => s.id));
-                    }
-                }).catch(() => {});
-
-                // Load labels/presets from the bridge profile so they autofill.
-                // Prefer result.projectName (the active project) over bridgeName
-                // (the relay display name) — they differ when the bridge was
-                // started before a project was connected.
-                const profileLookupName = result.projectName || virtualChurch.name;
-                handleCommand('LOAD_PROFILES', {}).then(resp => {
-                    if (resp?.profiles) {
-                        const profile = resp.profiles.find(p =>
-                            p.name === profileLookupName || p.name === virtualChurch.name
-                        );
-                        if (profile) {
-                            setSourceLabels(profile.source_labels || {});
-                            setPresetLabels(profile.preset_labels || {});
-                            setPtzSpeed(profile.ptz_speed || 1.0);
-                            setZoomSpeed(profile.zoom_speed || 7);
-                            setSceneNames(profile.scene_names || {});
-                            setAnimationPresets(profile.animation_presets || {});
-                            setStillPresetThumbs(profile.still_preset_thumbs || {});
-                            setPresetOrder(profile.preset_order || {});
-                        }
-                    }
-                }).catch(() => {});
-
+                enterOperatorSession(result, { joinCode });
             } else {
                 throw new Error(result?.message || result?.error || 'Connection failed');
             }
@@ -2194,10 +2056,188 @@ function App() {
         }
     };
 
+    // Dashboard: operator connects straight to a booth's bridge over the
+    // tailnet (Settings -> Connections -> Remote Access on the booth).
+    const handleDirectBridgeConnect = async (address, token) => {
+        const url = window.PaioDirectBridge.bridgeUrl(address);
+        if (!url) throw new Error('Enter the booth address, e.g. 100.101.102.103:8765');
+        if (!token || !token.trim()) throw new Error('Paste the booth\'s bridge token');
+        const result = await ipcRenderer.invoke('connect-remote-bridge', { url, authToken: token });
+        if (!result || result.status !== 'ok') {
+            // Connecting stops this machine's backend first; main restarts it
+            // when the attempt fails. Bring the relay bridge back with it, as
+            // handleDisconnect does after a session.
+            setTimeout(() => {
+                startRelayBridge(hostnameRef.current || 'ProductionAIO', machineIdRef.current);
+            }, 2000);
+            throw new Error(result?.message || 'Could not reach the booth');
+        }
+        enterOperatorSession(result, { direct: true });
+    };
+
+    // Shared by relay joins and direct bridge connects: both hand back the
+    // booth's name, project state and device metadata in the same shape.
+    // Direct sessions keep `_relay` (it means "operating a remote booth"
+    // throughout the UI) and add `_direct` where the transport differs.
+    const enterOperatorSession = (result, { joinCode = null, direct = false } = {}) => {
+        // Build virtual connectedChurch from relay metadata
+        const meta = result.metadata || {};
+        const virtualChurch = {
+            name: result.bridgeName || 'Remote Bridge',
+            atem_ip: meta.atem_ip || null,
+            atem_id: meta.atem_id || 'atem1',
+            cameras: meta.cameras || [],
+            gostream_ip: meta.gostream_ip || null,
+            gostream_id: meta.gostream_id || 'gostream1',
+            tricaster_ip: meta.tricaster_ip || null,
+            tricaster_id: meta.tricaster_id || 'tricaster1',
+            tricaster_port: meta.tricaster_port || 5952,
+            _remote: true,
+            _relay: true,
+            _direct: direct,
+            _bridgeId: result.bridgeId,
+            _persistentId: result.persistentId,
+        };
+
+        setConnectionMode(direct ? MODE.REMOTE : MODE.RELAY);
+        // Clear any stale local bridgeStatus so the home screen's "Your Relay Code"
+        // never displays the joined bridge's code. Once we're in relay mode the
+        // local Python backend (and its host join_code) is gone — re-mounting home
+        // would otherwise leave the last polled value visible.
+        setBridgeStatus(null);
+
+        // Save this bridge for future reconnection (persisted via backend).
+        // Relay bridges only: recent connections rejoin by relay ID.
+        if (!direct) try {
+            const meta = result.metadata || {};
+            const camCount = (meta.cameras || []).filter(c => c.ip && c.ip.trim() !== '').length;
+            const newBridge = {
+                name: result.bridgeName,
+                persistentId: result.persistentId,
+                lastJoinCode: joinCode,
+                lastConnected: new Date().toISOString(),
+                deviceSummary: {
+                    cameras: camCount,
+                    hasAtem: !!(meta.atem_ip),
+                },
+            };
+            handleCommand('SAVE_OPERATOR_BRIDGE', { bridge: newBridge });
+            // Update local state optimistically
+            setSavedBridges(prev => {
+                const filtered = prev.filter(b =>
+                    (newBridge.persistentId && b.persistentId !== newBridge.persistentId) ||
+                    (!newBridge.persistentId && b.name !== newBridge.name)
+                );
+                return [newBridge, ...filtered].slice(0, 20);
+            });
+        } catch (e) { /* best effort */ }
+
+        // Check if bridge has a project configured
+        if (result.hasProject === false) {
+            // No project on bridge — fetch project list so operator can pick one
+            setConnectedChurch(virtualChurch);
+            setCurrentView(VIEW.CONTROL);
+            setStatus('Remote: No Project');
+            // Fetch bridge's project list
+            handleCommand('LOAD_PROFILES', {}).then(resp => {
+                if (resp?.profiles?.length > 0) {
+                    setProfiles(resp.profiles);
+                    toast.info('Select Project', `"${result.bridgeName}" has ${resp.profiles.length} project(s) — choose one to connect`);
+                } else {
+                    // No projects at all — open project drawer for remote config
+                    setIsModalOpen(true);
+                    toast.info('Remote Setup', `"${result.bridgeName}" needs configuration`);
+                }
+            }).catch(() => {
+                setIsModalOpen(true);
+                toast.info('Remote Setup', `"${result.bridgeName}" needs configuration`);
+            });
+            return;
+        }
+
+        // Bridge has a project — go straight to control surface
+        setConnectedChurch(virtualChurch);
+
+        // Set up cameras from metadata
+        const validCameras = (virtualChurch.cameras || []).filter(c =>
+            c.ip && c.ip.trim() !== '' && c.ip.trim() !== '0.0.0.0'
+        );
+        setCameras(validCameras);
+        if (validCameras.length > 0) setSelectedCamera(validCameras[0].id);
+
+        // Seed device status as 'disconnected'. The bridge will push
+        // the real status via the device-status channel once the relay
+        // session is up — until then, cards must show offline.
+        setDeviceStatus({
+            atem: virtualChurch.atem_ip ? { [virtualChurch.atem_id]: { status: 'disconnected' } } : {},
+            cameras: validCameras.reduce((acc, cam) => { acc[cam.id] = { status: 'disconnected' }; return acc; }, {}),
+        });
+
+        setCurrentView(VIEW.CONTROL);
+        setStatus(`Remote: ${virtualChurch.name}`);
+        toast.success('Connected', `Joined "${virtualChurch.name}" as operator`);
+
+        // Query live state from remote bridge
+        if (virtualChurch.atem_ip) {
+            handleCommand('QUERY_ATEM_STATE', { atem_id: virtualChurch.atem_id })
+                .catch(() => {});
+        }
+
+        // Fetch live device connection statuses from the bridge.
+        // The bridge only pushes DEVICE_STATUS on *changes*, so a
+        // newly joined operator would stay stuck at 'disconnected'
+        // unless we explicitly poll once on join.
+        handleCommand('QUERY_DEVICE_STATUS', {}).then(resp => {
+            if (resp?.status === 'ok' && resp.devices) {
+                setDeviceStatus(prev => ({
+                    atem:      Object.keys(resp.devices.atem      || {}).length ? resp.devices.atem      : prev.atem,
+                    cameras:   Object.keys(resp.devices.cameras   || {}).length ? resp.devices.cameras   : prev.cameras,
+                    gostream:  Object.keys(resp.devices.gostream  || {}).length ? resp.devices.gostream  : prev.gostream,
+                    tricaster: Object.keys(resp.devices.tricaster || {}).length ? resp.devices.tricaster : prev.tricaster,
+                }));
+            }
+        }).catch(() => {});
+
+        // Load saved scenes/presets from the remote bridge
+        handleCommand('LOAD_SCENES', { project_name: virtualChurch.name || '' }).then(resp => {
+            if (resp?.status === 'ok' && Array.isArray(resp.scenes)) {
+                setStoredSceneIds(resp.scenes.map(s => s.id));
+            }
+        }).catch(() => {});
+
+        // Load labels/presets from the bridge profile so they autofill.
+        // Prefer result.projectName (the active project) over bridgeName
+        // (the relay display name) — they differ when the bridge was
+        // started before a project was connected.
+        const profileLookupName = result.projectName || virtualChurch.name;
+        handleCommand('LOAD_PROFILES', {}).then(resp => {
+            if (resp?.profiles) {
+                const profile = resp.profiles.find(p =>
+                    p.name === profileLookupName || p.name === virtualChurch.name
+                );
+                if (profile) {
+                    setSourceLabels(profile.source_labels || {});
+                    setPresetLabels(profile.preset_labels || {});
+                    setPtzSpeed(profile.ptz_speed || 1.0);
+                    setZoomSpeed(profile.zoom_speed || 7);
+                    setSceneNames(profile.scene_names || {});
+                    setAnimationPresets(profile.animation_presets || {});
+                    setStillPresetThumbs(profile.still_preset_thumbs || {});
+                    setPresetOrder(profile.preset_order || {});
+                }
+            }
+        }).catch(() => {});
+    };
+
     // Push config from operator to remote bridge via relay
     const handlePushConfig = async (config) => {
         try {
-            const result = await ipcRenderer.invoke('push-config', { config });
+            // The relay has its own push_config message; a direct bridge just
+            // runs the same two commands the relay bridge runs for it.
+            const result = connectedChurch?._direct
+                ? await handleCommand('SAVE_PROFILE', { profile: config })
+                    .then(() => handleCommand('CONNECT_CHURCH', config))
+                : await ipcRenderer.invoke('push-config', { config });
             if (result && result.status === 'ok') {
                 // Config pushed successfully — bridge will connect hardware
                 // The response includes device metadata from the bridge
@@ -2364,6 +2404,7 @@ function App() {
                     onEditProfile={handleEditProfile}
                     onNewProject={() => setIsModalOpen(true)}
                     onOperatorJoin={handleOperatorJoin}
+                    onDirectBridgeConnect={handleDirectBridgeConnect}
                     bridgeStatus={bridgeStatus}
                     savedBridges={savedBridges}
                     connectedOperators={connectedOperators}
