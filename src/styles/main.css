@@ -3385,6 +3385,9 @@ select option { background: var(--card-2); color: var(--fg); }
   display: flex;
   gap: 6px;
 }
+/* Inputs default to ~20ch intrinsic width and won't shrink below it, which
+   pushed the row's button past the card edge (the card clips overflow). */
+.home-join-row input { min-width: 0; }
 .home-join-name {
   flex: 1;
   padding: 6px 10px;

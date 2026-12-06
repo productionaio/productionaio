@@ -265,8 +265,9 @@ function HomeScreen({
                                         <input
                                             type="text"
                                             className="home-join-name"
-                                            placeholder="Booth address, e.g. 100.101.102.103:8765"
-                                            title="From the booth: Settings → Connections → Remote Access"
+                                            placeholder="Booth 100.x.y.z:8765"
+                                            aria-label="Booth address"
+                                            title="The booth's tailnet address, from its Settings → Connections → Remote Access"
                                             value={boothAddress}
                                             onChange={(e) => { setBoothAddress(e.target.value); setBoothError(''); }}
                                             onKeyDown={handleBoothKeyDown}
@@ -278,7 +279,8 @@ function HomeScreen({
                                         <input
                                             type="password"
                                             className="home-join-name"
-                                            placeholder="Bridge token"
+                                            placeholder="Token"
+                                            aria-label="Bridge token"
                                             value={boothToken}
                                             onChange={(e) => { setBoothToken(e.target.value); setBoothError(''); }}
                                             onKeyDown={handleBoothKeyDown}
