@@ -560,6 +560,20 @@ function setupZMQConnection(port) {
 
 function connectRemoteBridge(url, authToken) {
     return new Promise((resolve, reject) => {
+        // The bridge runs every backend command for whoever authenticates, so
+        // there is no "no token" mode. Check before tearing down the local
+        // backend — a typo here should not cost the booth its own control.
+        if (typeof authToken !== 'string' || !authToken.trim()) {
+            reject(new Error('Bridge token required'));
+            return;
+        }
+        if (typeof url !== 'string' || !/^wss?:\/\/[^\s/]+/i.test(url.trim())) {
+            reject(new Error('Bridge address must start with ws:// or wss://'));
+            return;
+        }
+        url = url.trim();
+        authToken = authToken.trim();
+
         remoteBridgeMode = true;
         stopBackendEventStream(); // events now arrive over the WS bridge
 
@@ -579,13 +593,11 @@ function connectRemoteBridge(url, authToken) {
         remoteBridgeSocket.on('open', () => {
             safeLog('🌐 WebSocket connected to remote bridge');
 
-            // Send auth token if provided
-            if (authToken) {
-                remoteBridgeSocket.send(JSON.stringify({ token: authToken }));
-            }
+            remoteBridgeSocket.send(JSON.stringify({ token: authToken }));
         });
 
-        let authenticated = !authToken; // If no token needed, already "authenticated"
+        // Fail closed: only an explicit auth_ok from the bridge authenticates.
+        let authenticated = false;
         let connected = false;
 
         remoteBridgeSocket.on('message', (rawData) => {
@@ -599,6 +611,14 @@ function connectRemoteBridge(url, authToken) {
                 }
                 if (msg.type === 'error' && !authenticated) {
                     reject(new Error(msg.message || 'Bridge authentication failed'));
+                    return;
+                }
+
+                // Nothing but auth_ok/error is trusted before authentication.
+                // A bridge that skips the handshake is not one we will drive.
+                if (!authenticated) {
+                    reject(new Error('Bridge did not authenticate'));
+                    try { remoteBridgeSocket.close(); } catch (e) {}
                     return;
                 }
 
