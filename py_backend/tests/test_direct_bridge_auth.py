@@ -81,5 +81,46 @@ class PeerAllowedTest(unittest.TestCase):
             self.assertFalse(ws_bridge._peer_allowed(addr), addr)
 
 
+class WelcomeTest(unittest.TestCase):
+    """A direct client learns the booth's project state on connect, like a relay join."""
+
+    def setUp(self):
+        self._saved = (dict(ws_bridge._project_state), ws_bridge._relay_ws)
+        ws_bridge._relay_ws = None  # tailnet-only booth: no hosted relay running
+
+    def tearDown(self):
+        ws_bridge._project_state.clear()
+        ws_bridge._project_state.update(self._saved[0])
+        ws_bridge._relay_ws = self._saved[1]
+
+    def test_reports_project_and_devices_without_a_relay(self):
+        ws_bridge.update_relay_project_state(True, 'Sunday AM')
+        ws_bridge.update_relay_metadata({'atem_ip': '10.0.0.9', 'cameras': [{'id': 'cam1'}]})
+        ws_bridge.update_relay_metadata({'gostream_ip': None})
+        w = ws_bridge._welcome(1)
+        self.assertEqual(w['type'], 'connected')
+        self.assertTrue(w['hasProject'])
+        self.assertEqual(w['projectName'], 'Sunday AM')
+        self.assertEqual(w['metadata'], {'atem_ip': '10.0.0.9', 'cameras': [{'id': 'cam1'}], 'gostream_ip': None})
+        self.assertTrue(w['bridgeName'])
+
+    def test_closing_the_project_clears_its_devices(self):
+        ws_bridge.update_relay_project_state(True, 'Sunday AM')
+        ws_bridge.update_relay_metadata({'atem_ip': '10.0.0.9'})
+        ws_bridge.update_relay_project_state(False, '')
+        w = ws_bridge._welcome(1)
+        self.assertFalse(w['hasProject'])
+        self.assertEqual(w['projectName'], '')
+        self.assertEqual(w['metadata'], {})
+
+    def test_welcome_never_carries_the_token(self):
+        saved = ws_bridge._auth_token
+        ws_bridge._auth_token = 's3cret'
+        try:
+            self.assertNotIn('s3cret', repr(ws_bridge._welcome(1)))
+        finally:
+            ws_bridge._auth_token = saved
+
+
 if __name__ == '__main__':
     unittest.main()

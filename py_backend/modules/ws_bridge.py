@@ -37,6 +37,7 @@ import asyncio
 import hmac
 import ipaddress
 import json
+import platform
 import ssl
 import threading
 import time
@@ -64,6 +65,12 @@ _dispatch_fn: Optional[Callable] = None
 _auth_token: Optional[str] = None
 _running = False
 _port = 8765
+
+# What a direct client learns on connect: the same project state and device
+# metadata the relay hands operators in its `joined` message. Recorded by
+# update_relay_project_state()/update_relay_metadata() whether or not the
+# relay is running, so a tailnet-only booth reports it too.
+_project_state: Dict[str, Any] = {'hasProject': False, 'projectName': '', 'metadata': {}}
 
 # ─── Relay Client State ──────────────────────────────────────────────
 _relay_thread: Optional[threading.Thread] = None
@@ -221,8 +228,11 @@ def update_relay_metadata(metadata: Dict[str, Any]):
     This is sent as an `update_metadata` message over the existing relay
     WebSocket. The relay stores it and includes it when operators join.
     Used to send device info (mixer_type, cameras, etc.) after a project
-    connects so remote operators know what's available.
+    connects so remote operators know what's available. Direct clients get
+    the same merged metadata in their welcome message.
     """
+    if isinstance(metadata, dict):
+        _project_state['metadata'] = {**_project_state['metadata'], **metadata}
     if not _relay_ws or not _relay_loop or not _relay_running:
         print("  ⚠️  Relay: cannot update metadata — not connected", flush=True)
         return False
@@ -245,7 +255,12 @@ def update_relay_project_state(has_project: bool, project_name: str = ''):
 
     This info is included in the 'joined' response when operators connect,
     so they know if setup is needed or if they can go straight to the control surface.
+    Direct clients get it in their welcome message.
     """
+    _project_state['hasProject'] = bool(has_project)
+    _project_state['projectName'] = project_name or ''
+    if not has_project:
+        _project_state['metadata'] = {}  # devices belonged to the closed project
     if not _relay_ws or not _relay_loop or not _relay_running:
         return False
     message = json.dumps({
@@ -288,6 +303,24 @@ def _peer_allowed(remote_address: Any) -> bool:
     if ip.is_loopback:
         return True
     return any(ip in net for net in _ALLOWED_PEER_NETS)
+
+
+def _welcome(client_count: int) -> Dict[str, Any]:
+    """Welcome sent to an authenticated direct client.
+
+    Mirrors the relay's `joined` fields so the operator UI handles both the
+    same way: which booth this is, whether a project is open, and its devices.
+    """
+    return {
+        'type': 'connected',
+        'message': 'Connected to Production AIO bridge',
+        'clients': client_count,
+        'timestamp': time.time(),
+        'bridgeName': platform.node() or 'Production AIO',
+        'hasProject': _project_state['hasProject'],
+        'projectName': _project_state['projectName'],
+        'metadata': dict(_project_state['metadata']),
+    }
 
 
 def _token_matches(auth_data: Any) -> bool:
@@ -356,12 +389,7 @@ def _run_bridge():
         _clients.add(websocket)
 
         # Send welcome with bridge info
-        await websocket.send(json.dumps({
-            'type': 'connected',
-            'message': 'Connected to Production AIO bridge',
-            'clients': len(_clients),
-            'timestamp': time.time()
-        }))
+        await websocket.send(json.dumps(_welcome(len(_clients))))
 
         try:
             async for message in websocket:
