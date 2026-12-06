@@ -495,6 +495,7 @@ function ConnectionsSection({ connectedChurch, bridgeStatus, onOpenProjectSettin
                 <button className="btn-secondary btn-sm" onClick={onOpenProjectSettings}>
                     Open Project Settings
                 </button>
+                <div style={{ textAlign: 'left' }}><DirectBridgePanel /></div>
             </div>
         );
     }
@@ -547,6 +548,110 @@ function ConnectionsSection({ connectedChurch, bridgeStatus, onOpenProjectSettin
                     Edit in Project Settings
                 </button>
             </div>
+            <DirectBridgePanel />
+        </div>
+    );
+}
+
+// ─── Direct remote access (tailnet bridge) ────────────────────────────────────
+// Lets an operator on the same Tailscale/Headscale tailnet drive this booth.
+// The backend only accepts tailnet peers and requires the token shown here.
+function DirectBridgePanel() {
+    const [state, setState] = React.useState(null);
+    const [busy, setBusy] = React.useState(false);
+    const [showToken, setShowToken] = React.useState(false);
+    const [copied, setCopied] = React.useState(false);
+
+    const call = async (channel, ...args) => {
+        setBusy(true);
+        try {
+            const res = await window.electronAPI.invoke(channel, ...args);
+            setState(res);
+        } catch (e) {
+            setState({ status: 'error', message: e.message });
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    React.useEffect(() => { call('direct-bridge:get'); }, []);
+
+    if (!state) return null;
+    if (state.status === 'error') {
+        return <div className="gsm-toggle-desc">Remote access settings unavailable: {state.message}</div>;
+    }
+
+    const addrs = state.tailnetAddresses || [];
+    const copyToken = async () => {
+        try {
+            await navigator.clipboard.writeText(state.token);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+        } catch (_) {}
+    };
+    const regenerate = () => {
+        if (window.confirm('Generate a new token? Remote operators will need the new one to reconnect.')) {
+            call('direct-bridge:regenerate-token');
+        }
+    };
+
+    return (
+        <div className="gsm-section" style={{ marginTop: 20 }}>
+            <div className="gsm-section-title">Remote Access</div>
+            <div className="gsm-toggle-row">
+                <div>
+                    <div className="gsm-toggle-label">Allow remote operators on this tailnet</div>
+                    <div className="gsm-toggle-desc">
+                        Serves this booth on port {state.port} to devices on your Tailscale/Headscale network only.
+                        Changing this restarts the backend.
+                    </div>
+                </div>
+                <label className="gsm-toggle">
+                    <input
+                        type="checkbox"
+                        checked={state.enabled}
+                        disabled={busy}
+                        onChange={e => call('direct-bridge:set-enabled', e.target.checked)}
+                    />
+                    <span className="gsm-toggle-track" />
+                </label>
+            </div>
+            {state.enabled && (
+                <>
+                    <div className="gsm-conn-card">
+                        <div style={{ display: 'flex', alignItems: 'center' }}>
+                            <div className={`gsm-conn-dot ${addrs.length ? 'on' : 'off'}`} />
+                            <div>
+                                <div className="gsm-conn-label">Tailnet address</div>
+                                <div className="gsm-conn-value">
+                                    {addrs.length
+                                        ? addrs.map(a => `${a.includes(':') ? `[${a}]` : a}:${state.port}`).join(', ')
+                                        : 'Tailscale not detected on this machine'}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div className="gsm-conn-card">
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="gsm-conn-label">Access token</div>
+                            <div className="gsm-conn-value" style={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                                {showToken ? state.token : '•'.repeat(24)}
+                            </div>
+                        </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                        <button className="btn-secondary btn-sm" onClick={() => setShowToken(s => !s)}>
+                            {showToken ? 'Hide' : 'Show'}
+                        </button>
+                        <button className="btn-secondary btn-sm" onClick={copyToken}>
+                            {copied ? 'Copied' : 'Copy token'}
+                        </button>
+                        <button className="btn-secondary btn-sm" onClick={regenerate} disabled={busy}>
+                            New token
+                        </button>
+                    </div>
+                </>
+            )}
         </div>
     );
 }
