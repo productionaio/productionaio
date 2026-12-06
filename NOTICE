@@ -1,0 +1,31 @@
+Production AIO
+Copyright (C) 2026 Maybe Im Dreaming LLC
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, version 3.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program (see LICENSE). If not, see <https://www.gnu.org/licenses/>.
+
+--------------------------------------------------------------------------
+
+THIRD-PARTY COMPONENTS
+
+This software bundles third-party components distributed under their own
+licenses. Those licenses remain in force:
+
+  React, React DOM            MIT      src/vendor/react*.js
+  Babel Standalone            MIT      src/vendor/babel.min.js
+  Bundled fonts               OFL 1.1  src/assets/fonts/OFL.txt
+  npm dependencies            various  see package-lock.json
+  Python dependencies         various  see py_backend/requirements.txt
+
+Optional components that are downloaded at runtime rather than bundled:
+
+  go2rtc                      MIT      fetched into py_backend/bin/ on first use
+  Autotrack (ultralytics)     AGPL-3.0 optional; not included in builds
