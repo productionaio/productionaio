@@ -9,6 +9,7 @@ const WebSocket = require('ws');
 const { makeRelayCredential } = require('./src/relay-credential');
 const PaioUpdates = require('./src/update-status');
 const PaioCommandQueue = require('./src/command-queue');
+const DirectBridgeSettings = require('./src/direct-bridge-settings');
 
 // Inject relay token from bundled secrets.js into process.env so preload.js
 // can expose it via contextBridge without needing nodeIntegration.
@@ -196,6 +197,29 @@ function killZombiePython() {
 }
 
 // 1. Spawn Python Backend
+// ────────────────────── Direct bridge (remote access, option A) ──────────────────────
+// When the operator turns it on, the backend serves its WebSocket bridge on
+// :8765 to tailnet peers only (see py_backend/modules/ws_bridge.py), gated by a
+// token kept in userData/direct-bridge.json. Changes take effect on the next
+// backend start; the IPC handlers below restart it for the operator.
+
+let _directBridgeSettings = null;
+function directBridgeSettings() {
+    if (!_directBridgeSettings) _directBridgeSettings = DirectBridgeSettings.create(app.getPath('userData'));
+    return _directBridgeSettings;
+}
+
+function directBridgeLaunch() {
+    try {
+        const launch = directBridgeSettings().backendLaunch();
+        if (launch.args.length) safeLog(`🌐 Direct bridge enabled on :${DirectBridgeSettings.PORT} (tailnet peers only)`);
+        return launch;
+    } catch (e) {
+        safeLog(`⚠️  Direct bridge settings unreadable, starting without it: ${e.message}`, true);
+        return { args: [], env: {} };
+    }
+}
+
 function startPythonBackend() {
     const isPackaged = app.isPackaged;
 
@@ -269,13 +293,14 @@ function startPythonBackend() {
         }
 
         const configDir = app.getPath('userData');
+        const bridge = directBridgeLaunch();
         safeLog(`🐍 Launching packaged backend: ${binaryPath} (config: ${configDir})`);
         try {
-            pythonProcess = spawn(binaryPath, ['--config-dir', configDir], {
+            pythonProcess = spawn(binaryPath, ['--config-dir', configDir, ...bridge.args], {
                 cwd: pyDistDir,
                 stdio: ['ignore', 'pipe', 'pipe'],
                 windowsHide: true,   // prevent console window flash on Windows
-                env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1', PAIO_RESOURCES_PATH: process.resourcesPath }
+                env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1', PAIO_RESOURCES_PATH: process.resourcesPath, ...bridge.env }
             });
         } catch (spawnError) {
             safeLog(`❌ spawn() failed: ${spawnError.message}`, true);
@@ -311,9 +336,11 @@ function startPythonBackend() {
 
         safeLog(`🐍 Using Python: ${pythonPath}`);
         safeLog(`🐍 Launching dev backend: ${pythonPath} ${scriptPath}`);
-        pythonProcess = spawn(pythonPath, ['-u', scriptPath], {
+        const bridge = directBridgeLaunch();
+        pythonProcess = spawn(pythonPath, ['-u', scriptPath, ...bridge.args], {
             cwd: pyBackendDir,
-            stdio: ['ignore', 'pipe', 'pipe']
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: { ...process.env, ...bridge.env }
         });
     }
 
@@ -1741,6 +1768,50 @@ ipcMain.handle('restart-backend', async () => {
     }
     setTimeout(() => startPythonBackend(), 500);
     return { status: 'ok' };
+});
+
+// Direct bridge settings. The token goes to the renderer only for display in
+// Settings, where the operator copies it to the remote machine.
+function directBridgeStatus() {
+    const { enabled, token } = directBridgeSettings().get();
+    return {
+        status: 'ok',
+        enabled,
+        token,
+        port: DirectBridgeSettings.PORT,
+        tailnetAddresses: DirectBridgeSettings.tailnetAddresses(require('os').networkInterfaces()),
+    };
+}
+
+function restartLocalBackendForBridge() {
+    if (remoteBridgeMode) return; // this machine is a remote operator; no local backend to restart
+    pythonRestartAttempts = 0;
+    if (pythonProcess) {
+        try { pythonProcess.kill(); } catch (e) {}
+    }
+    setTimeout(() => startPythonBackend(), 500);
+}
+
+ipcMain.handle('direct-bridge:get', async () => {
+    try { return directBridgeStatus(); }
+    catch (e) { return { status: 'error', message: e.message }; }
+});
+
+ipcMain.handle('direct-bridge:set-enabled', async (_event, enabled) => {
+    try {
+        const before = directBridgeSettings().get().enabled;
+        directBridgeSettings().setEnabled(enabled === true);
+        if (before !== (enabled === true)) restartLocalBackendForBridge();
+        return directBridgeStatus();
+    } catch (e) { return { status: 'error', message: e.message }; }
+});
+
+ipcMain.handle('direct-bridge:regenerate-token', async () => {
+    try {
+        const { enabled } = directBridgeSettings().regenerateToken();
+        if (enabled) restartLocalBackendForBridge();
+        return directBridgeStatus();
+    } catch (e) { return { status: 'error', message: e.message }; }
 });
 
 ipcMain.handle('get-network-interfaces', async () => {
