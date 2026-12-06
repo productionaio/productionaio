@@ -287,7 +287,12 @@ def _run_bridge():
         client_addr = websocket.remote_address
         print(f"  🌐 Bridge: client connected from {client_addr}", flush=True)
 
-        # Authentication handshake
+        # Authentication handshake. Fail closed: never serve a client
+        # unauthenticated, even if the bridge somehow runs without a token.
+        if not _auth_token:
+            await websocket.close()
+            print(f"  🚫 Bridge: no token configured, refusing {client_addr}", flush=True)
+            return
         if _auth_token:
             try:
                 auth_msg = await asyncio.wait_for(websocket.recv(), timeout=10)

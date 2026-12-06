@@ -62,7 +62,7 @@ if getattr(sys, 'frozen', False):
 _parser = argparse.ArgumentParser(description='Production AIO Backend')
 _parser.add_argument('--bridge', action='store_true', help='Enable WebSocket bridge for remote control')
 _parser.add_argument('--bridge-port', type=int, default=8765, help='WebSocket bridge port (default: 8765)')
-_parser.add_argument('--bridge-token', type=str, default=None, help='Auth token for bridge connections')
+_parser.add_argument('--bridge-token', type=str, default=None, help='Auth token for bridge connections (required with --bridge)')
 _parser.add_argument('--relay-url', type=str, default=None, help='Relay server URL (e.g. wss://bridge.productionaio.com/bridge)')
 _parser.add_argument('--relay-token', type=str, default=None, help='Relay auth token')
 _parser.add_argument('--bridge-name', type=str, default='Unnamed Bridge', help='Human-readable name for this bridge')
@@ -1682,13 +1682,12 @@ except Exception as e:
 # Start WebSocket bridge if requested (direct mode)
 if _args.bridge:
     try:
-        start_bridge(
+        if start_bridge(
             dispatch_fn=dispatch_command,
             port=_args.bridge_port,
             auth_token=_args.bridge_token
-        )
-        print(f"  🌐 Bridge mode enabled on port {_args.bridge_port}", flush=True)
-        if _args.bridge_token:
+        ):
+            print(f"  🌐 Bridge mode enabled on port {_args.bridge_port}", flush=True)
             print(f"  🔒 Bridge auth token required", flush=True)
     except Exception as e:
         print(f"  ⚠️  Bridge failed to start: {e} (non-fatal)", flush=True)
