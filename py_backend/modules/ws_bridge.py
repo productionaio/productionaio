@@ -96,7 +96,7 @@ def start_bridge(dispatch_fn: Callable, port: int = 8765, auth_token: Optional[s
     global _bridge_thread, _dispatch_fn, _auth_token, _running, _port
 
     if not auth_token:
-        print("  🚫 Bridge not started: --bridge-token is required", flush=True)
+        print("  🚫 Bridge not started: a token is required (PAIO_BRIDGE_TOKEN or --bridge-token)", flush=True)
         return False
 
     _dispatch_fn = dispatch_fn
