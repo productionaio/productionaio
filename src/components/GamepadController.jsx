@@ -15,6 +15,12 @@
  * ╚════════════════════════════════════════════════════════════╝
  */
 
+// Identity of a PTZ move for the held-stick dedupe: same key ⇒ the camera is
+// already doing exactly this, so resending it is pure queue pressure.
+function ptzMoveKey(m) {
+    return [m.direction, m.pan_direction, m.tilt_direction, m.speed, m.pan_speed, m.tilt_speed].join('|');
+}
+
 // eslint-disable-next-line no-unused-vars
 function GamepadController({
     // ATEM
@@ -57,6 +63,9 @@ function GamepadController({
     // Analog state tracking for PTZ (to know when to send stop)
     const ptzActiveRef = React.useRef(false);
     const zoomActiveRef = React.useRef(false);
+    // Last command actually sent, so a held stick/bumper sends once, not per frame
+    const lastPtzKeyRef = React.useRef(null);
+    const lastZoomRef = React.useRef(null);
 
     // Trigger state for hysteresis (prevents analog flutter on LT/RT)
     const ltActiveRef = React.useRef(false);
@@ -88,6 +97,8 @@ function GamepadController({
             zoomActiveRef.current = false;
             try { onPTZZoomRef.current?.('zoom_stop'); } catch (_) {}
         }
+        lastPtzKeyRef.current = null;
+        lastZoomRef.current = null;
         // Clear trigger hysteresis so a re-enable doesn't inherit stale state.
         ltActiveRef.current = false;
         rtActiveRef.current = false;
@@ -253,38 +264,55 @@ function GamepadController({
 
         if (rx !== 0 || ry !== 0) {
             // Map stick magnitude to PTZ speed (1-24)
-            const panSpeed = Math.round(Math.abs(rx) * 20);
-            const tiltSpeed = Math.round(Math.abs(ry) * 20);
+            const panSpeed = Math.max(1, Math.round(Math.abs(rx) * 20));
+            const tiltSpeed = Math.max(1, Math.round(Math.abs(ry) * 20));
 
+            let move;
             if (Math.abs(rx) > STICK_DEADZONE && Math.abs(ry) > STICK_DEADZONE) {
                 // Diagonal
-                onPTZMove?.({
+                move = {
                     direction: 'pantilt',
                     pan_direction: rx > 0 ? 'right' : 'left',
                     tilt_direction: ry > 0 ? 'up' : 'down', // Stick down (positive) = tilt up
-                    pan_speed: Math.max(1, panSpeed),
-                    tilt_speed: Math.max(1, tiltSpeed),
-                });
+                    pan_speed: panSpeed,
+                    tilt_speed: tiltSpeed,
+                };
             } else if (Math.abs(rx) > Math.abs(ry)) {
-                onPTZMove?.({ direction: rx > 0 ? 'right' : 'left', speed: Math.max(1, panSpeed) });
+                move = { direction: rx > 0 ? 'right' : 'left', speed: panSpeed };
             } else {
-                onPTZMove?.({ direction: ry > 0 ? 'up' : 'down', speed: Math.max(1, tiltSpeed) });
+                move = { direction: ry > 0 ? 'up' : 'down', speed: tiltSpeed };
+            }
+            // The poll loop runs every animation frame (~60 Hz). A held stick
+            // used to send ~60 identical moves a second into main.js's serial
+            // ZMQ queue, each one blocking up to 100 ms on the camera ack, so
+            // the release-stop queued behind seconds of stale moves and the
+            // head kept drifting. Only send when the command actually changes.
+            const key = ptzMoveKey(move);
+            if (lastPtzKeyRef.current !== key) {
+                lastPtzKeyRef.current = key;
+                onPTZMove?.(move);
             }
             ptzActiveRef.current = true;
         } else if (ptzActiveRef.current) {
             onPTZStop?.();
             ptzActiveRef.current = false;
+            lastPtzKeyRef.current = null;
         }
 
-        // LB/RB → Zoom
+        // LB/RB → Zoom (same per-frame dedupe as the stick)
         const zoomIn = isPressed(btns, BTN.RB);
         const zoomOut = isPressed(btns, BTN.LB);
         if (zoomIn || zoomOut) {
-            onPTZZoom?.(zoomIn ? 'zoom_in' : 'zoom_out');
+            const zoomDir = zoomIn ? 'zoom_in' : 'zoom_out';
+            if (lastZoomRef.current !== zoomDir) {
+                lastZoomRef.current = zoomDir;
+                onPTZZoom?.(zoomDir);
+            }
             zoomActiveRef.current = true;
         } else if (zoomActiveRef.current) {
             onPTZZoom?.('zoom_stop');
             zoomActiveRef.current = false;
+            lastZoomRef.current = null;
         }
 
         // A → Cycle PTZ camera
