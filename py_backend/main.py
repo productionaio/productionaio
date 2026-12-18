@@ -159,6 +159,7 @@ try:
     from modules.ptz_arbiter import (
         notify_manual as ptz_notify_manual, arbiter_stats as ptz_arbiter_stats,
     )
+    from modules.device_ping import DevicePinger
     print("  ✅ All modules loaded", flush=True)
 except ImportError as e:
     print(f"❌ FATAL: Module import failed: {e}", file=sys.stderr)
@@ -237,6 +238,9 @@ _device_bind_ip = None
 
 # Track the currently connected ATEM id.
 _active_atem_id = None
+
+# PING_DEVICES results, refreshed off the REP loop.
+_device_pinger = DevicePinger()
 
 
 def _is_valid_ip(ip):
@@ -1394,42 +1398,19 @@ def dispatch_command(cmd_type, data):
         response["timestamp"] = time.time()
 
     elif cmd_type == 'PING_DEVICES':
-        import subprocess
-        devices = {}
-        _is_win = os.name == 'nt'
-        _ping_cmd = (lambda ip: ['ping', '-n', '1', '-w', '1000', ip]) if _is_win else (lambda ip: ['ping', '-c', '1', '-W', '1', ip])
-
-        # Ping ATEM
-        atem_ip = data.get('atem_ip', '')
+        # Pings run on a worker thread (modules/device_ping.py); this returns the
+        # latest results so an unreachable device can't stall the REP loop.
+        targets = {}
+        atem_ip = (data.get('atem_ip') or '').strip()
         if _is_valid_ip(atem_ip) and atem_ip.upper() not in ('SIM', 'SIMULATOR'):
-            try:
-                start = time.time()
-                result = subprocess.run(
-                    _ping_cmd(atem_ip),
-                    capture_output=True, timeout=3
-                )
-                latency = round((time.time() - start) * 1000)
-                devices['atem'] = {'ip': atem_ip, 'latency_ms': latency, 'reachable': result.returncode == 0}
-            except Exception:
-                devices['atem'] = {'ip': atem_ip, 'latency_ms': -1, 'reachable': False}
-
-        # Ping cameras
+            targets['atem'] = atem_ip
         for cam in data.get('cameras', []):
             cam_ip = (cam.get('ip') or '').strip()
             cam_id = cam.get('id', '')
             if _is_valid_ip(cam_ip) and cam_ip.upper() not in ('SIM', 'SIMULATOR'):
-                try:
-                    start = time.time()
-                    result = subprocess.run(
-                        _ping_cmd(cam_ip),
-                        capture_output=True, timeout=3
-                    )
-                    latency = round((time.time() - start) * 1000)
-                    devices[cam_id] = {'ip': cam_ip, 'latency_ms': latency, 'reachable': result.returncode == 0}
-                except Exception:
-                    devices[cam_id] = {'ip': cam_ip, 'latency_ms': -1, 'reachable': False}
+                targets[cam_id] = cam_ip
 
-        response["devices"] = devices
+        response["devices"] = _device_pinger.request(targets)
         response["message"] = "Ping complete"
 
     elif cmd_type == 'QUERY_DEVICE_STATUS':
