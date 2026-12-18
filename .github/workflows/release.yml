@@ -1,5 +1,17 @@
 name: Release
 
+# 2.x ships the Tauri shell (rust/paio-app). Each platform job builds the
+# Python backend with PyInstaller and fetches go2rtc, then tauri-action
+# builds, signs and uploads the installers plus the updater artifacts. The
+# jobs share one draft release, so tauri-action merges every platform into a
+# single signed latest.json, which is the feed rust/paio-app/src/updater.rs
+# reads from GitHub Releases. Nothing here talks to the VPS.
+#
+# Secrets (set by Jordan in repo settings; never printed):
+#   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD  updater signature
+#   APPLE_CERT_P12, APPLE_CERT_PASSWORD, APPLE_ID,
+#   APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID                     macOS signing + notarization
+
 on:
   push:
     tags:
@@ -10,108 +22,86 @@ permissions:
   contents: write
 
 jobs:
-  # ── Create the GitHub release first so Mac and Windows can upload in parallel
   create-release:
     runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create.outputs.release_id }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Validate release tag and package version
+      - name: Validate release tag, versions and updater key
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/check-release-version.js
+      - name: Updater signing key is configured
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set; installed apps could not verify this release."
+            exit 1
+          fi
       - name: Desktop and renderer tests
         run: npm test
-      - name: Create GitHub release
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build deps for the shell tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Shell tests
+        run: cd rust && cargo test -p paio-app
+      - name: Create draft GitHub release
+        id: create
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG=${{ github.ref_name }}
-          # Hyphenated semver (e.g. v1.4.20-beta.1) is a prerelease: mark it so
-          # GitHub's /releases/latest API (used by sync-mirror.yml) excludes it
-          # and stable customers keep auto-updating to the last stable release.
+          # Hyphenated semver (v2.0.1-beta.1) is a prerelease, so stable
+          # installs (which read /releases/latest) never see it.
           PRERELEASE_FLAG=""
-          if [[ "$TAG" == *-* ]]; then
-            PRERELEASE_FLAG="--prerelease"
-            echo "Tag $TAG looks like a prerelease — marking release as prerelease"
+          if [[ "$TAG" == *-* ]]; then PRERELEASE_FLAG="--prerelease"; fi
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "ProductionAIO $TAG" --generate-notes --draft $PRERELEASE_FLAG
           fi
-          if gh release view "$TAG" --repo productionaio/productionaio > /dev/null 2>&1; then
-            echo "Release $TAG already exists — skipping creation"
-          else
-            gh release create "$TAG" \
-              --repo productionaio/productionaio \
-              --title "ProductionAIO $TAG" \
-              --generate-notes \
-              --draft $PRERELEASE_FLAG
-          fi
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)
+          echo "release_id=$ID" >> "$GITHUB_OUTPUT"
 
-  # ── macOS (arm64 + x64) ───────────────────────────────────────────────────
   build-mac:
-    runs-on: macos-15
     needs: [create-release]
+    runs-on: macos-15
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - rust_target: aarch64-apple-darwin
+            python_arch: arm64
+          - rust_target: x86_64-apple-darwin
+            python_arch: x64
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-
-      # ── arm64 Python backend ──────────────────────────────────────────────
-      - name: Set up Python (arm64)
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          architecture: ${{ matrix.python_arch }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
 
-      - name: Build Python backend (arm64)
+      - name: Build Python backend
         run: |
           cd py_backend
           pip install -r requirements.txt pyinstaller
           python3 -m PyInstaller paio-backend.spec --clean --noconfirm
           file dist/paio-backend/paio-backend
-          mv dist/paio-backend dist/paio-backend-arm64
 
-      # ── x64 Python backend via Rosetta ────────────────────────────────────
-      - name: Set up Python (x64)
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          architecture: x64
-
-      - name: Build Python backend (x64)
-        run: |
-          cd py_backend
-          pip install -r requirements.txt pyinstaller --force-reinstall
-          python3 -m PyInstaller paio-backend.spec --clean --noconfirm
-          file dist/paio-backend/paio-backend
-          mv dist/paio-backend dist/paio-backend-x64
-
-      # ── Fix Python.framework for codesign ────────────────────────────────
-      - name: Fix Python.framework structure for codesign
-        run: python3 scripts/fix_framework.py
-
-      # ── go2rtc + Node ─────────────────────────────────────────────────────
       - name: Download go2rtc binaries
         run: bash scripts/download-go2rtc.sh
-
-      - name: Install Node dependencies
-        run: npm install
-
-      - name: Inject runtime secrets
-        env:
-          RELAY_TOKEN: ${{ secrets.PAIO_RELAY_TOKEN }}
-        run: |
-          if [ -z "$RELAY_TOKEN" ]; then
-            echo "::error::PAIO_RELAY_TOKEN secret is not set on this repo."
-            exit 1
-          fi
-          node -e 'require("fs").writeFileSync(
-            "src/secrets.js",
-            "// Auto-generated by release.yml — do not edit, do not commit.\n" +
-            "module.exports = " + JSON.stringify({RELAY_TOKEN: process.env.RELAY_TOKEN}) + ";\n"
-          )'
-          test -s src/secrets.js && echo "  ✓ src/secrets.js generated"
 
       - name: Import Developer ID certificate
         env:
@@ -128,143 +118,57 @@ jobs:
           security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
           security list-keychain -d user -s "$KEYCHAIN_PATH"
           security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> $GITHUB_ENV
+          rm -f "$CERT_PATH"
 
-      # ── arm64 Electron build ──────────────────────────────────────────────
-      - name: Prepare arm64 backend for Electron build
-        run: cp -r py_backend/dist/paio-backend-arm64 py_backend/dist/paio-backend
+      # Notarization needs every Mach-O in the bundle signed with the hardened
+      # runtime. The bundler signs the app's own binary; the PyInstaller tree
+      # and go2rtc ship as resources, so they are signed here first (the same
+      # job scripts/after-pack.js did for electron-builder).
+      - name: Sign backend and go2rtc
+        run: |
+          IDENTITY="Developer ID Application"
+          ENT=build/entitlements.mac.plist
+          sign() { codesign --sign "$IDENTITY" --force --timestamp --options runtime --entitlements "$ENT" "$1"; }
+          find py_backend/dist/paio-backend -type f | while read -r f; do
+            if file -b "$f" | grep -q "Mach-O"; then sign "$f"; fi
+          done
+          find py_backend/dist/paio-backend -type d -name "*.framework" -prune | while read -r fw; do sign "$fw"; done
+          sign build/bin/go2rtc_mac_arm64
+          sign build/bin/go2rtc_mac_amd64
+          codesign --verify --strict py_backend/dist/paio-backend/paio-backend
 
-      - name: Build Electron app (mac arm64)
-        run: npx electron-builder --mac --arm64 --publish never
+      - name: Build, sign, notarize and upload
+        uses: tauri-apps/tauri-action@v0
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_KEYCHAIN: ${{ env.KEYCHAIN_PATH }}
-          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: Developer ID Application
           APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          projectPath: rust/paio-app
+          tauriScript: npx --yes @tauri-apps/cli@2
+          args: --target ${{ matrix.rust_target }} --config release/macos.json
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          includeUpdaterJson: true
 
-      - name: Notarize and staple arm64 DMG
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-        run: |
-          DMG=$(ls dist/*arm64*.dmg)
-          echo "Notarizing $DMG..."
-          SUBMIT_OUT=$(xcrun notarytool submit "$DMG" \
-            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-            --wait --output-format json 2>&1)
-          echo "$SUBMIT_OUT"
-          STATUS=$(echo "$SUBMIT_OUT" | python3 -c \
-            "import sys,json; d=json.loads(sys.stdin.read()); print(d.get('status','unknown'))" \
-            2>/dev/null || echo "unknown")
-          echo "Notarization status: $STATUS"
-          if [ "$STATUS" != "Accepted" ]; then
-            NOTARY_ID=$(echo "$SUBMIT_OUT" | python3 -c \
-              "import sys,json; d=json.loads(sys.stdin.read()); print(d.get('id',''))" \
-              2>/dev/null || echo "")
-            if [ -n "$NOTARY_ID" ]; then
-              echo "=== Notarization log for $NOTARY_ID ==="
-              xcrun notarytool log "$NOTARY_ID" \
-                --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-                --password "$APPLE_APP_SPECIFIC_PASSWORD" 2>&1 || true
-            fi
-            exit 1
-          fi
-          xcrun stapler staple "$DMG"
-
-      # ── x64 Electron build ────────────────────────────────────────────────
-      - name: Prepare x64 backend for Electron build
-        run: |
-          rm -rf py_backend/dist/paio-backend
-          cp -r py_backend/dist/paio-backend-x64 py_backend/dist/paio-backend
-
-      - name: Build Electron app (mac x64)
-        run: npx electron-builder --mac --x64 --publish never
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_KEYCHAIN: ${{ env.KEYCHAIN_PATH }}
-          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-
-      - name: Notarize and staple x64 DMG
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-        run: |
-          DMG=$(ls dist/*x64*.dmg)
-          echo "Notarizing $DMG..."
-          SUBMIT_OUT=$(xcrun notarytool submit "$DMG" \
-            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-            --wait --output-format json 2>&1)
-          echo "$SUBMIT_OUT"
-          STATUS=$(echo "$SUBMIT_OUT" | python3 -c \
-            "import sys,json; d=json.loads(sys.stdin.read()); print(d.get('status','unknown'))" \
-            2>/dev/null || echo "unknown")
-          echo "Notarization status: $STATUS"
-          if [ "$STATUS" != "Accepted" ]; then
-            NOTARY_ID=$(echo "$SUBMIT_OUT" | python3 -c \
-              "import sys,json; d=json.loads(sys.stdin.read()); print(d.get('id',''))" \
-              2>/dev/null || echo "")
-            if [ -n "$NOTARY_ID" ]; then
-              echo "=== Notarization log for $NOTARY_ID ==="
-              xcrun notarytool log "$NOTARY_ID" \
-                --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-                --password "$APPLE_APP_SPECIFIC_PASSWORD" 2>&1 || true
-            fi
-            exit 1
-          fi
-          xcrun stapler staple "$DMG"
-
-      # ── Re-sync latest-mac.yml with the stapled DMGs ──────────────────────
-      # electron-builder writes latest-mac.yml during the x64 build, before the
-      # notarization ticket is stapled above. Stapling mutates the DMG, so the
-      # yml's x64 sha512/size no longer match the uploaded file and Intel
-      # electron-updater rejects the download. Recompute from the final DMGs.
-      - name: Refresh mac update feed after notarization
-        run: |
-          # electron-builder names the feed after the channel derived from the
-          # app version: latest-mac.yml for a stable version, beta-mac.yml for a
-          # prerelease like 1.4.20-beta.1. Resolve whichever one was produced.
-          MAC_YML=$(ls dist/*-mac.yml)
-          echo "Refreshing $MAC_YML"
-          python3 scripts/refresh-latest-mac-yml.py "$MAC_YML"
-          cat "$MAC_YML"
-
-      # ── Upload Mac assets ─────────────────────────────────────────────────
-      - name: Upload Mac assets to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ls -lh dist/*.dmg dist/*.zip dist/*.blockmap dist/*-mac.yml
-          gh release upload "${{ github.ref_name }}" \
-            dist/*.dmg dist/*.zip dist/*.blockmap dist/*-mac.yml \
-            --repo productionaio/productionaio --clobber
-
-  # ── Windows x64 ───────────────────────────────────────────────────────────
   build-windows:
-    runs-on: windows-latest
     needs: [create-release]
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-
-      - name: Set up Python 3.11 (x64)
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           architecture: x64
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Build Python backend (Windows x64)
+      - name: Build Python backend
         run: |
           cd py_backend
           pip install -r requirements.txt pyinstaller
@@ -281,93 +185,31 @@ jobs:
           Invoke-WebRequest -Uri $url -OutFile $tmpZip
           Expand-Archive -Path $tmpZip -DestinationPath $tmpDir -Force
           Copy-Item "$tmpDir\go2rtc.exe" "build\bin\go2rtc_windows_amd64.exe"
-          Write-Host "go2rtc_windows_amd64.exe downloaded"
 
-      - name: Install Node dependencies
-        run: npm install
-
-      - name: Inject runtime secrets
+      - name: Build and upload
+        uses: tauri-apps/tauri-action@v0
         env:
-          RELAY_TOKEN: ${{ secrets.PAIO_RELAY_TOKEN }}
-        shell: pwsh
-        run: |
-          if (-not $env:RELAY_TOKEN) {
-            Write-Error "PAIO_RELAY_TOKEN secret is not set on this repo."
-            exit 1
-          }
-          $content = "// Auto-generated by release.yml — do not edit, do not commit.`nmodule.exports = " + (ConvertTo-Json @{RELAY_TOKEN=$env:RELAY_TOKEN}) + ";`n"
-          Set-Content -Path "src/secrets.js" -Value $content
-          Write-Host "src/secrets.js generated"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: rust/paio-app
+          tauriScript: npx --yes @tauri-apps/cli@2
+          args: --config release/windows.json
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          includeUpdaterJson: true
 
-      - name: Build Electron app (Windows x64)
-        run: npx electron-builder --win --x64 --publish never
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload Windows assets to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
-        run: |
-          $tag = "${{ github.ref_name }}"
-
-          $exe = Get-ChildItem dist\*.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $exe) {
-            Write-Host "::error::No .exe found in dist\ — the Windows build produced no installer."
-            exit 1
-          }
-
-          # The Windows update feed is named after the channel electron-builder
-          # derives from the app version: latest.yml for a stable version,
-          # beta.yml / alpha.yml for a prerelease like 1.4.20-beta.1.
-          #
-          # Match those names EXACTLY. dist\ also contains electron-builder's
-          # own builder-debug.yml, which sorts before latest.yml alphabetically —
-          # a loose "first *.yml" glob silently picked builder-debug.yml for
-          # v1.4.20, so latest.yml was never attached to the release and
-          # sync-mirror.yml had nothing to promote. Windows customers stayed on
-          # v1.4.19 while Mac moved to v1.4.20.
-          $feeds = @(Get-ChildItem dist\*.yml -ErrorAction SilentlyContinue |
-                     Where-Object { $_.Name -match '^(latest|beta|alpha)\.yml$' })
-          if ($feeds.Count -ne 1) {
-            Write-Host "::error::Expected exactly one Windows update feed (latest/beta/alpha.yml) in dist\, found $($feeds.Count): $($feeds.Name -join ', '). Refusing to publish a release with no usable Windows feed."
-            Get-ChildItem dist\*.yml | ForEach-Object { Write-Host "  dist\$($_.Name)" }
-            exit 1
-          }
-          $yml = $feeds[0]
-
-          Write-Host "Uploading $($exe.Name) and $($yml.Name) to release $tag"
-          gh release upload $tag $exe.FullName $yml.FullName --repo productionaio/productionaio --clobber
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          # Fail the build if the feed did not actually land on the release —
-          # sync-mirror.yml looks it up by exact name and cannot promote what
-          # is not there.
-          $names = @(gh release view $tag --repo productionaio/productionaio --json assets --jq '.assets[].name')
-          if ($names -notcontains $yml.Name) {
-            Write-Host "::error::$($yml.Name) is not attached to release $tag after upload."
-            exit 1
-          }
-          Write-Host "  OK - $($yml.Name) is attached to $tag"
-
-  # ── Publish + mirror sync (runs after both builds complete) ───────────────
   publish:
     runs-on: ubuntu-latest
-    needs: [build-mac, build-windows]
+    needs: [create-release, build-mac, build-windows]
     steps:
+      - name: Feed is attached
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx latest.json \
+            || { echo "::error::latest.json is not attached; installed apps would not see this release."; exit 1; }
       - name: Publish release (remove draft)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release edit "${{ github.ref_name }}" \
-            --repo productionaio/productionaio \
-            --draft=false
-
-      - name: Trigger VPS update mirror sync
-        uses: appleboy/ssh-action@v1
-        continue-on-error: true
-        with:
-          host: 178.156.243.186
-          username: root
-          key: ${{ secrets.VPS_SSH_KEY }}
-          script: systemctl start paio-update-mirror.service
+        run: gh release edit "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --draft=false

@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "../../py_backend/dist/paio-backend/": "py_backend_dist/paio-backend/",
+      "../../build/bin/go2rtc_windows_amd64.exe": "go2rtc/go2rtc.exe"
+    }
+  }
+}
