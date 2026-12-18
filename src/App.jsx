@@ -2264,8 +2264,6 @@ function App() {
 
     return (
         <div className="app">
-            {/* Trial / subscription status banner */}
-
             {/* Update Available Banner */}
             {updateAvailable && (
                 <div className="update-banner">
