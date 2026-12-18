@@ -35,10 +35,30 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     // { status: 'probing' | 'ok' | 'fail', hint?, ms? }
     const [cameraProbes, setCameraProbes] = React.useState({});
 
+    // Snapshot of the form as loaded, so closing can tell whether there are
+    // unsaved edits. Without this, ×, clicking the scrim, Esc and Cancel all
+    // silently threw away a freshly added camera/switcher.
+    const savedSnapshotRef = React.useRef(null);
+    const snapshotPendingRef = React.useRef(false);
+    const isDirty = () =>
+        savedSnapshotRef.current !== null &&
+        JSON.stringify(formData) !== savedSnapshotRef.current;
+
+    // Record the snapshot on the first render after the load effect below has
+    // populated formData.
+    React.useEffect(() => {
+        if (isOpen && snapshotPendingRef.current) {
+            snapshotPendingRef.current = false;
+            savedSnapshotRef.current = JSON.stringify(formData);
+        }
+    }, [isOpen, formData]);
+
     // Load profile data when drawer opens
     React.useEffect(() => {
         if (isOpen) {
             setLoading(false);
+            savedSnapshotRef.current = null;
+            snapshotPendingRef.current = true;
             if (editProfile) {
                 setFormData({
                     name: editProfile.name || '',
@@ -250,6 +270,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                 data: { profile: buildProfileData() }
             });
             if (response.status === 'ok') {
+                savedSnapshotRef.current = JSON.stringify(formData);
                 toast.success('Saved', `${formData.name} saved`);
                 if (onSaved) onSaved();
                 if (closeAfter) onClose();
@@ -288,6 +309,33 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
     };
 
 
+    // Every dismiss path (×, scrim click, Cancel, Esc) goes through here so a
+    // newly added device is never dropped without the user saying so.
+    const requestClose = () => {
+        if (loading) return;
+        if (isDirty() && !window.confirm('You have unsaved changes to this project. Close without saving?')) return;
+        onClose();
+    };
+
+    // App.jsx closes the drawer on Esc directly; intercept Esc first (capture
+    // phase) so it gets the same unsaved-changes guard.
+    const requestCloseRef = React.useRef(requestClose);
+    requestCloseRef.current = requestClose;
+    React.useEffect(() => {
+        if (!isOpen) return undefined;
+        const onKey = (e) => {
+            if (e.key !== 'Escape' || showNetworkSelector) return;
+            // stopImmediatePropagation, not stopPropagation: App.jsx's Esc
+            // handler is also on window, and only this blocks same-target
+            // listeners.
+            e.stopImmediatePropagation();
+            e.preventDefault();
+            requestCloseRef.current();
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, [isOpen, showNetworkSelector]);
+
     const availableDeviceTypes = DEVICE_TYPES.filter(dt => !visibleSections[dt.key]);
     const hasAnyDevice = Object.values(visibleSections).some(Boolean);
 
@@ -309,11 +357,11 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
 
     return (
         <>
-            <div className="drawer-scrim" onClick={onClose} />
+            <div className="drawer-scrim" onClick={requestClose} />
             <div className="drawer" role="dialog" aria-label="Settings" onClick={(e) => e.stopPropagation()}>
                 <div className="drawer-header">
                     <div className="drawer-title">{editProfile ? `Edit: ${editProfile.name}` : 'New Project'}</div>
-                    <button className="drawer-close" onClick={onClose} type="button">&times;</button>
+                    <button className="drawer-close" onClick={requestClose} type="button">&times;</button>
                 </div>
 
                 <div className="drawer-body">
@@ -572,7 +620,7 @@ function SystemSetupDrawer({ isOpen, onClose, onConnect, onConnecting, isConnect
                         {/* Footer */}
                         <div className="drawer-footer">
                             <div className="drawer-footer-right">
-                                <button className="btn-secondary" onClick={onClose} type="button">Cancel</button>
+                                <button className="btn-secondary" onClick={requestClose} type="button">Cancel</button>
                                 {isConnected ? (
                                     <button className="btn-primary" onClick={handleSave} disabled={loading || !formData.name} type="button">Save</button>
                                 ) : (

@@ -19,12 +19,18 @@
 const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { patchMachOFile } = require('./macho-uuid');
 
 exports.default = async function afterPack(context) {
   const { appOutDir, electronPlatformName } = context;
   if (electronPlatformName !== 'darwin') {
     return;
   }
+
+  // Give the launcher its own LC_UUID before anything is signed — otherwise
+  // macOS Local Network privacy confuses us with every other app on the same
+  // Electron version and never prompts. See scripts/macho-uuid.js.
+  uniquifyMainExecutableUuid(context);
 
   const keychainPath = process.env.KEYCHAIN_PATH;
   if (!keychainPath) {
@@ -59,6 +65,18 @@ exports.default = async function afterPack(context) {
     signFramework(fw, signId, keychainPath);
   }
 };
+
+function uniquifyMainExecutableUuid(context) {
+  const { appOutDir, packager } = context;
+  const appName = fs.readdirSync(appOutDir).find(f => f.endsWith('.app'));
+  if (!appName) throw new Error(`[afterPack] No .app found in ${appOutDir}`);
+  const exeName = packager.appInfo.productFilename;
+  const exe = path.join(appOutDir, appName, 'Contents', 'MacOS', exeName);
+  const bundleId = packager.appInfo.id || 'com.productionaio.app';
+  for (const r of patchMachOFile(exe, bundleId)) {
+    console.log(`[afterPack] LC_UUID ${exeName} (cputype ${r.cputype}): ${r.before} -> ${r.after}`);
+  }
+}
 
 /**
  * Restore the canonical versioned-framework symlinks that electron-builder's
