@@ -10,12 +10,17 @@
     "windows": [],
     "security": {
       "csp": null
-    }
+    },
+    "withGlobalTauri": true
   },
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["../../build/icon.icns", "../../build/icon.ico", "../../build/icon.png"],
+    "icon": [
+      "../../build/icon.icns",
+      "../../build/icon.ico",
+      "../../build/icon.png"
+    ],
     "category": "Video",
     "shortDescription": "Production Control, Simplified.",
     "copyright": "GPL-3.0-only",
