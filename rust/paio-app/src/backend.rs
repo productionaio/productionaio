@@ -358,6 +358,10 @@ async fn start_inner(app: AppHandle) {
             cmd.env("PAIO_RESOURCES_PATH", res);
         }
     }
+    // Booth hosting (off by default): `--bridge` plus PAIO_BRIDGE_TOKEN.
+    let (bridge_args, bridge_env) =
+        crate::direct_bridge::Settings::new(&state(&app).user_data).backend_launch();
+    cmd.args(&bridge_args).envs(bridge_env);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flash
 

@@ -8,6 +8,7 @@
 
 mod backend;
 mod command_queue;
+mod direct_bridge;
 mod logging;
 mod platform;
 mod remote;
@@ -140,6 +141,20 @@ fn is_localhost_url(url: &str) -> bool {
 
 fn thumb_root(app: &AppHandle) -> PathBuf {
     thumbs::root(&app.state::<AppState>().user_data)
+}
+
+fn direct_bridge_settings(app: &AppHandle) -> direct_bridge::Settings {
+    direct_bridge::Settings::new(&app.state::<AppState>().user_data)
+}
+
+/// The bridge flags are read at launch, so a toggle restarts the local
+/// backend. A remote-operator session has no local backend to restart.
+fn restart_local_backend_for_bridge(app: &AppHandle) {
+    if app.state::<AppState>().remote.is_active() {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move { backend::restart(&handle).await });
 }
 
 fn setup_flag(app: &AppHandle) -> PathBuf {
@@ -353,6 +368,33 @@ async fn ipc(app: AppHandle, channel: String, args: Option<Value>) -> Result<Val
             let handle = app.clone();
             tauri::async_runtime::spawn(async move { backend::restart(&handle).await });
             json!({ "status": "ok" })
+        }
+        "direct-bridge:get" => direct_bridge_settings(&app).status(),
+        "direct-bridge:set-enabled" => {
+            let enabled = args == Value::Bool(true);
+            let settings = direct_bridge_settings(&app);
+            let before = settings.get().enabled;
+            match settings.set_enabled(enabled) {
+                Ok(_) => {
+                    if before != enabled {
+                        restart_local_backend_for_bridge(&app);
+                    }
+                    settings.status()
+                }
+                Err(e) => err(e),
+            }
+        }
+        "direct-bridge:regenerate-token" => {
+            let settings = direct_bridge_settings(&app);
+            match settings.regenerate_token() {
+                Ok(state) => {
+                    if state.enabled {
+                        restart_local_backend_for_bridge(&app);
+                    }
+                    settings.status()
+                }
+                Err(e) => err(e),
+            }
         }
         "get-network-interfaces" => json!(platform::network_interfaces()),
         "check-for-updates" => {

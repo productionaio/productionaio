@@ -2577,6 +2577,7 @@ dependencies = [
  "base64 0.22.1",
  "dirs",
  "futures-util",
+ "getrandom 0.3.4",
  "keepawake",
  "libc",
  "log",
