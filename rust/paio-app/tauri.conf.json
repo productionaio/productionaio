@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ProductionAIO",
+  "version": "2.0.0",
+  "identifier": "com.productionaio.app",
+  "build": {
+    "frontendDist": "../../src"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["../../build/icon.icns", "../../build/icon.ico", "../../build/icon.png"],
+    "category": "Video",
+    "shortDescription": "Production Control, Simplified.",
+    "copyright": "GPL-3.0-only",
+    "macOS": {
+      "entitlements": "../../build/entitlements.mac.plist",
+      "minimumSystemVersion": "11.0"
+    }
+  }
+}

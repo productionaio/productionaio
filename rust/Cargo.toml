@@ -3,7 +3,7 @@
 # ZMQ JSON command seam (py_backend/main.py) without changing main.js.
 [workspace]
 resolver = "2"
-members = ["paio-visca"]
+members = ["paio-visca", "paio-app"]
 
 [workspace.package]
 edition = "2021"
