@@ -126,7 +126,7 @@ jobs:
       # Notarization needs every Mach-O in the bundle signed with the hardened
       # runtime. The bundler signs the app's own binary; the PyInstaller tree
       # and go2rtc ship as resources, so they are signed here first (the same
-      # job scripts/after-pack.js did for electron-builder).
+      # job the Electron afterPack hook used to do).
       - name: Sign backend and go2rtc
         run: |
           IDENTITY="Developer ID Application"

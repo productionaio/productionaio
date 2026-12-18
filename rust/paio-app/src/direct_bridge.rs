@@ -236,6 +236,35 @@ mod tests {
     }
 
     #[test]
+    fn a_1x_settings_file_keeps_its_token() {
+        // Exactly what 1.x's direct-bridge-settings.js wrote
+        // (JSON.stringify(state, null, 2), 32 random bytes as base64url).
+        let dir = tmp();
+        std::fs::create_dir_all(&dir).unwrap();
+        let token = "Vq3n0bJ8rX2kLw9sT4yZpA7cE1uH6mD5fG0iK8oQ2rS";
+        std::fs::write(
+            dir.join(FILE_NAME),
+            format!("{{\n  \"enabled\": true,\n  \"token\": \"{token}\"\n}}"),
+        )
+        .unwrap();
+        let s = Settings::new(&dir);
+        assert_eq!(s.get().token.as_deref(), Some(token));
+        assert!(!s.backend_launch().0.iter().any(|a| a.contains(token)));
+        // Survives disable/re-enable from a fresh instance.
+        s.set_enabled(false).unwrap();
+        let again = Settings::new(&dir).set_enabled(true).unwrap();
+        assert_eq!(again.token.as_deref(), Some(token));
+        // A non-boolean "enabled" reads as off.
+        std::fs::write(
+            dir.join(FILE_NAME),
+            format!("{{\"enabled\":\"yes\",\"token\":\"{token}\"}}"),
+        )
+        .unwrap();
+        assert!(!s.get().enabled);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn short_or_malformed_tokens_fail_closed() {
         let dir = tmp();
         std::fs::create_dir_all(&dir).unwrap();

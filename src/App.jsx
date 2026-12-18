@@ -57,7 +57,7 @@ function _buildBounceKeyframes(keyframes) {
 
 // Main App Component
 function App() {
-    const { VIEW, MODE, RELAY, POLL, SILENT_COMMANDS } = PAIO;
+    const { VIEW, MODE, POLL, SILENT_COMMANDS } = PAIO;
     const [status, setStatus] = React.useState('Ready');
     const [isModalOpen, setIsModalOpen] = React.useState(false);
     const [isWorkspaceSettingsOpen, setIsWorkspaceSettingsOpen] = React.useState(false);

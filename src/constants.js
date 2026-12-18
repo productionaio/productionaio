@@ -2,19 +2,8 @@
  * ProductionAIO — Shared Constants
  *
  * Single source of truth for magic strings, config, and enums
- * used across the app. Import via: const { VIEW, MODE, RELAY } = window.PAIO;
+ * used across the app. Import via: const { VIEW, MODE } = window.PAIO;
  */
-
-// Build-time injected secrets. The release workflow writes ./secrets.js
-// from a GitHub Actions secret before electron-builder runs; that file is
-// gitignored so the value never lives in the repo. For local development,
-// either copy ./secrets.example.js → ./secrets.js and fill it in, or set
-// PAIO_RELAY_TOKEN in your environment before launching `npm start`.
-// _envRelayToken is read from the preload-exposed electronAPI (injected by CI at
-// build time via process.env in the privileged preload context).
-const _envRelayToken = (typeof window !== 'undefined' && window.electronAPI)
-    ? (window.electronAPI.relayToken || '')
-    : '';
 
 const PAIO = {
     // ─── View States ─────────────────────────────────────────────
@@ -29,17 +18,6 @@ const PAIO = {
         LOCAL:  'local',
         REMOTE: 'remote',
         RELAY:  'relay',
-    },
-
-    // ─── Relay / Bridge Config ───────────────────────────────────
-    RELAY: {
-        URL:   'wss://bridge.productionaio.com',
-        WS:    'wss://bridge.productionaio.com/bridge',
-        // Loaded from src/secrets.js (CI-injected, gitignored) or
-        // window.electronAPI.relayToken is set from process.env.PAIO_RELAY_TOKEN
-        // in the preload (CI-injected). Empty string in dev when not present —
-        // the relay will reject the connection but the rest of the UI still works.
-        TOKEN: _envRelayToken || '',
     },
 
     // ─── PTZ Camera Brands ───────────────────────────────────────

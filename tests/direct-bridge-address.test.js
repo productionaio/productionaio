@@ -33,15 +33,3 @@ test('refuses what it cannot read instead of guessing', () => {
     assert.equal(bridgeUrl(bad), null, String(bad));
   }
 });
-
-test('every URL it returns passes connectRemoteBridge\'s own check', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const main = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
-  const check = main.match(/if \(typeof url !== 'string' \|\| !(\/.+\/i)\.test\(url\.trim\(\)\)\)/);
-  assert.ok(check, 'URL check not found in connectRemoteBridge');
-  const re = eval(check[1]); // eslint-disable-line no-eval
-  for (const ok of ['100.64.0.1', 'booth', 'fd7a:115c:a1e0::5', 'wss://booth.ts.net:443']) {
-    assert.ok(re.test(bridgeUrl(ok)), ok);
-  }
-});
