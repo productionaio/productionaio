@@ -339,7 +339,8 @@ async fn ipc(app: AppHandle, channel: String, args: Option<Value>) -> Result<Val
                 .await
             }
         },
-        "preset-thumb-base-url" => json!({ "status": "ok", "baseUrl": thumbs::base_url() }),
+        // The renderer prepends this string to relative thumb paths (App.jsx).
+        "preset-thumb-base-url" => json!(thumbs::base_url()),
         "preset-thumb-save" => thumbs::save(&thumb_root(&app), &args),
         "preset-thumb-load-anim" => {
             thumbs::load_anim(&thumb_root(&app), args.get("path").and_then(Value::as_str))
@@ -348,12 +349,9 @@ async fn ipc(app: AppHandle, channel: String, args: Option<Value>) -> Result<Val
             thumbs::delete(&thumb_root(&app), args.get("path").and_then(Value::as_str))
         }
         "restart-backend" => {
+            // backend::restart also resets the crash-restart counter, as main.js did.
             let handle = app.clone();
-            backend::stop(&app);
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                backend::start(&handle);
-            });
+            tauri::async_runtime::spawn(async move { backend::restart(&handle).await });
             json!({ "status": "ok" })
         }
         "get-network-interfaces" => json!(platform::network_interfaces()),
@@ -605,8 +603,8 @@ fn focus_main(app: &AppHandle) {
 fn shutdown_then_exit(app: AppHandle, code: i32) {
     tauri::async_runtime::spawn(async move {
         begin_quit(&app);
+        // shutdown() also clears the orphaned go2rtc on :1984.
         backend::shutdown(&app).await;
-        platform::kill_port_listeners(1984);
         app.exit(code);
     });
 }
