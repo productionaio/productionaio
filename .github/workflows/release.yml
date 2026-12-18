@@ -100,6 +100,9 @@ jobs:
           python3 -m PyInstaller paio-backend.spec --clean --noconfirm
           file dist/paio-backend/paio-backend
 
+      - name: Fix Python.framework structure for codesign
+        run: python3 scripts/fix_framework.py
+
       - name: Download go2rtc binaries
         run: bash scripts/download-go2rtc.sh
 

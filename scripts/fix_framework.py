@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-fix_framework.py — called by release.yml before electron-builder.
+fix_framework.py — called by release.yml before the backend is codesigned.
 
 PyInstaller bundles Python.framework from the tool-cache Python, but the
 structure varies: sometimes it's a flat Python.framework/Python (real dylib),
