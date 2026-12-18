@@ -136,7 +136,6 @@ function App() {
     const [lastConnectedProfile, setLastConnectedProfile] = React.useState(null);
 
     const [showFirstLaunchSetup, setShowFirstLaunchSetup] = React.useState(false);
-    const [authStatus, setAuthStatus] = React.useState(null); // { source, state, email?, ... } from auth:get-status
     const [bridgeStatus, setBridgeStatus] = React.useState(null);
     const [savedBridges, setSavedBridges] = React.useState([]);
     const [connectedOperators, setConnectedOperators] = React.useState([]);
@@ -1587,10 +1586,6 @@ function App() {
             unsubs.push(ipcRenderer.on('atem-status', handleAtemStatus));
             unsubs.push(ipcRenderer.on('gostream-status', handleGoStreamStatus));
             unsubs.push(ipcRenderer.on('tricaster-status', handleTriCasterStatus));
-            // Refresh auth/subscription banner when paio:// deep-link sign-in completes
-            unsubs.push(ipcRenderer.on('auth:status-changed', (event, state) => {
-                setAuthStatus(state);
-            }));
         }
 
         return () => {
@@ -1927,13 +1922,6 @@ function App() {
                 hostnameRef.current || 'ProductionAIO',
                 machineIdRef.current
             );
-
-            // Fetch unified auth status — TrialBanner reads from this. Returns
-            // the Clerk device-token state (active/trialing/cancelled/etc).
-            try {
-                const status = await ipcRenderer.invoke('auth:get-status');
-                if (status) setAuthStatus(status);
-            } catch (e) { /* best effort */ }
 
             // Check for first-launch setup
             try {
@@ -2276,9 +2264,6 @@ function App() {
 
     return (
         <div className="app">
-            {/* Trial / subscription status banner */}
-            <TrialBanner status={authStatus} />
-
             {/* Update Available Banner */}
             {updateAvailable && (
                 <div className="update-banner">
@@ -2382,7 +2367,6 @@ function App() {
                     bridgeStatus={bridgeStatus}
                     savedBridges={savedBridges}
                     connectedOperators={connectedOperators}
-                    authStatus={authStatus}
                 />
             )}
 

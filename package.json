@@ -36,7 +36,7 @@
   ],
   "author": "Maybe Im Dreaming LLC",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "GPL-3.0-only",
   "build": {
     "appId": "com.productionaio.app",
     "productName": "Production AIO",

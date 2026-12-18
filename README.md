@@ -234,12 +234,10 @@ Installers are output to `dist/`.
 
 ## License
 
-Copyright (c) 2026 Maybe Im Dreaming LLC. All rights reserved.
+Copyright (C) 2026 Maybe Im Dreaming LLC.
 
-Production AIO is proprietary software, not open source. Access to this
-repository does not grant any right to use, copy, modify, or redistribute
-it. See [LICENSE](LICENSE) for full terms, including the third-party
-components that carry their own licenses.
-
-Use of the application is governed by the subscription terms at
-https://productionaio.com.
+Production AIO is free software, licensed under the
+[GNU General Public License v3.0](LICENSE). You can use, study, change and
+share it; if you distribute a modified version, you must release your changes
+under the same license. See [NOTICE](NOTICE) for third-party components that
+carry their own licenses.
