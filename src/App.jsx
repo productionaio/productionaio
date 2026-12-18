@@ -137,18 +137,15 @@ function App() {
 
     const [showFirstLaunchSetup, setShowFirstLaunchSetup] = React.useState(false);
     const [bridgeStatus, setBridgeStatus] = React.useState(null);
-    const [savedBridges, setSavedBridges] = React.useState([]);
     const [connectedOperators, setConnectedOperators] = React.useState([]);
     const [localControlDisabled, setLocalControlDisabled] = React.useState(false);
     const [loadingStatus, setLoadingStatus] = React.useState('Starting up...');
     const [loadingProgress, setLoadingProgress] = React.useState(0);
     const [relayLatency, setRelayLatency] = React.useState(null); // { latency_ms } | null
-    const [hostname, setHostname] = React.useState('ProductionAIO'); // Computer name for relay bridge
+    const [hostname, setHostname] = React.useState('ProductionAIO'); // Computer name, shown in settings
     const hostnameRef = React.useRef('ProductionAIO');
     const machineIdRef = React.useRef(null);
     // Connection health states
-    const [relayBridgeReconnecting, setRelayBridgeReconnecting] = React.useState(false);
-    const [relayOperatorReconnecting, setRelayOperatorReconnecting] = React.useState(null); // null | { attempt, maxAttempts }
 
     const handleCommand = async (type, data) => {
         try {
@@ -252,7 +249,7 @@ function App() {
         setStatus(`Connected to ${churchData.name}`);
         toast.success('Connected', `Connected to ${churchData.name}`);
 
-        // Push device metadata to relay (bridge is already running from startup)
+        // Push device metadata to the direct bridge's welcome (booth hosting)
         const isLocal = !response?.relay && !response?.remote;
         if (isLocal && !churchData._demo) {
             setTimeout(() => {
@@ -352,13 +349,12 @@ function App() {
 
         if (isOperatorRelay) {
             // Operator: disconnect from the booth, restart local backend
-            await ipcRenderer.invoke(connectedChurch._direct ? 'disconnect-remote-bridge' : 'disconnect-relay');
+            await ipcRenderer.invoke('disconnect-remote-bridge');
         } else {
             // Client: disconnect from local hardware
             await handleCommand('DISCONNECT_CHURCH', {});
         }
 
-        // Keep relay bridge running for clients — join code stays available across project switches
         setConnectedChurch(null);
         setCameras([]);
         setSelectedCamera(null);
@@ -369,12 +365,6 @@ function App() {
         setStatus('Ready');
         setCurrentView(VIEW.HOME);
         if (!isOperatorRelay) refreshProfiles();
-        // Restart relay bridge after operator disconnect (it was killed by disconnect-relay)
-        if (isOperatorRelay) {
-            setTimeout(() => {
-                startRelayBridge(hostnameRef.current || 'ProductionAIO', machineIdRef.current);
-            }, 2000);
-        }
         toast.info('Disconnected', name ? `Disconnected from ${name}` : 'Disconnected');
     };
 
@@ -391,7 +381,7 @@ function App() {
                 try {
                     const isOperatorRelay = connectedChurch?._relay;
                     if (isOperatorRelay) {
-                        await ipcRenderer.invoke(connectedChurch._direct ? 'disconnect-remote-bridge' : 'disconnect-relay');
+                        await ipcRenderer.invoke('disconnect-remote-bridge');
                     } else {
                         await handleCommand('DISCONNECT_CHURCH', {});
                     }
@@ -416,7 +406,6 @@ function App() {
             setRelayLatency(null);
             setProfiles([]);
             setLastConnectedProfile(null);
-            setSavedBridges([]);
             setConnectedOperators([]);
             setLocalControlDisabled(false);
             setBridgeStatus(null);
@@ -1337,17 +1326,14 @@ function App() {
                 setRelayLatency(null);
                 setStatus('Ready');
                 setCurrentView(VIEW.HOME);
-                // A dropped direct session restarts this machine's backend;
-                // bring its relay bridge back too, as handleDisconnect does.
-                if (data.remote) {
-                    setTimeout(() => {
-                        startRelayBridge(hostnameRef.current || 'ProductionAIO', machineIdRef.current);
-                    }, 2000);
-                }
             } else if (data.status === 'reconnecting') {
                 setStatus('Reconnecting...');
             }
         };
+
+        // Round-trip time to a remote booth, when the transport reports one
+        // (the direct bridge doesn't yet; the shell still emits the event).
+        const handleRelayLatency = (event, data) => setRelayLatency(data);
 
         // Operator presence handlers
         const handleOperatorJoined = (event, data) => {
@@ -1387,7 +1373,6 @@ function App() {
 
         // Listen for updates from main process
         const handleUpdateAvailable = (event, data) => setUpdateAvailable(data);
-        const handleRelayLatency = (event, data) => setRelayLatency(data);
 
         // Project connected/disconnected — handles both bridge-side and operator-side
         const handleProjectConnected = (event, data) => {
@@ -1495,30 +1480,6 @@ function App() {
             }
         };
 
-        // Relay bridge status (bridge-side relay connection)
-        const handleRelayBridgeStatus = (event, data) => {
-            if (data.connected) {
-                setRelayBridgeReconnecting(false);
-                // Update bridgeStatus with fresh join code if present
-                if (data.join_code) {
-                    setBridgeStatus(prev => ({
-                        ...prev,
-                        relay: { connected: true, join_code: data.join_code }
-                    }));
-                }
-            } else if (data.reconnecting) {
-                setRelayBridgeReconnecting(true);
-            }
-        };
-
-        // Operator relay reconnect events (Electron operator mode)
-        const handleRelayReconnecting = (event, data) => {
-            setRelayOperatorReconnecting({ attempt: data.attempt, maxAttempts: data.maxAttempts });
-        };
-        const handleRelayReconnected = () => {
-            setRelayOperatorReconnecting(null);
-        };
-
         // ATEM status updates (reconnect loop)
         const handleAtemStatus = (event, data) => {
             setDeviceStatus(prev => ({
@@ -1587,9 +1548,6 @@ function App() {
             unsubs.push(ipcRenderer.on('relay-latency', handleRelayLatency));
             unsubs.push(ipcRenderer.on('project-connected', handleProjectConnected));
             unsubs.push(ipcRenderer.on('project-disconnected', handleProjectDisconnected));
-            unsubs.push(ipcRenderer.on('relay-bridge-status', handleRelayBridgeStatus));
-            unsubs.push(ipcRenderer.on('relay-reconnecting', handleRelayReconnecting));
-            unsubs.push(ipcRenderer.on('relay-reconnected', handleRelayReconnected));
             unsubs.push(ipcRenderer.on('atem-status', handleAtemStatus));
             unsubs.push(ipcRenderer.on('gostream-status', handleGoStreamStatus));
             unsubs.push(ipcRenderer.on('tricaster-status', handleTriCasterStatus));
@@ -1815,51 +1773,7 @@ function App() {
         };
     }, [isModalOpen, connectedChurch, selectedCamera]);
 
-    // Start relay bridge and poll for join code — registers this machine
-    // with bridge.productionaio.com so remote operators can connect.
-    const startRelayBridge = React.useCallback(async (bridgeName, persistentId) => {
-        try {
-            console.log(`🔗 Starting relay bridge: "${bridgeName}"`);
-            // Main owns both JWT acquisition and permitted migration fallback.
-            // An empty credential is a denial, never permission to reuse a secret.
-            const cred = await window.electronAPI?.getRelayToken?.();
-            if (!cred?.token) throw new Error(cred?.reason || 'Relay authorization required. Sign in and try again.');
-            const relayToken = cred.token;
-            const bridgeData = {
-                relay_url: RELAY.WS,
-                relay_token: relayToken,
-                bridge_name: bridgeName || 'ProductionAIO',
-                metadata: {},
-            };
-            if (persistentId) bridgeData.persistent_id = persistentId;
-            const resp = await handleCommand('START_RELAY_BRIDGE', bridgeData);
-            console.log('🔗 Relay bridge response:', resp);
-            // Poll for join code with retries (relay connection takes a moment)
-            const pollJoinCode = async (retries) => {
-                try {
-                    const codeResp = await handleCommand('GET_JOIN_CODE', {});
-                    if (codeResp.status === 'ok' && codeResp.join_code) {
-                        console.log(`🔑 Relay join code: ${codeResp.join_code}`);
-                        setBridgeStatus({
-                            relay: { connected: true, join_code: codeResp.join_code }
-                        });
-                        return;
-                    }
-                } catch (e) { /* ignore */ }
-                if (retries > 0 && appMountedRef.current) {
-                    setTimeout(() => pollJoinCode(retries - 1), POLL.JOIN_CODE);
-                } else if (retries <= 0) {
-                    console.warn('🔗 Relay: no join code after retries — relay may still be connecting');
-                }
-            };
-            // Give the relay thread a moment to connect, then poll with more retries
-            setTimeout(() => pollJoinCode(8), POLL.JOIN_CODE);
-        } catch (e) {
-            console.error('🔗 Relay bridge start failed:', e);
-        }
-    }, []);
-
-    // Startup: load profiles, start relay, show home screen
+    // Startup: load profiles, show home screen
     React.useEffect(() => {
         const startup = async () => {
             setLoadingStatus('Starting backend...');
@@ -1897,19 +1811,10 @@ function App() {
             setProfiles(loadedProfiles);
             setLastConnectedProfile(lastProfile);
 
-            // Load saved bridges for operator join
             setLoadingProgress(65);
-            try {
-                const obResp = await ipcRenderer.invoke('send-command', {
-                    type: 'LOAD_OPERATOR_BRIDGES', data: {}
-                });
-                if (obResp?.status === 'ok') {
-                    setSavedBridges(obResp.bridges || []);
-                }
-            } catch (e) { /* best effort */ }
 
-            // Fetch hostname + machine ID, then start relay bridge immediately
-            setLoadingStatus('Connecting to relay...');
+            // Fetch hostname + machine ID (shown in settings, used by the bridge)
+            setLoadingStatus('Loading settings...');
             setLoadingProgress(75);
             try {
                 const cfgResp = await ipcRenderer.invoke('send-command', {
@@ -1923,12 +1828,6 @@ function App() {
                     machineIdRef.current = cfgResp.machine_id;
                 }
             } catch (e) { /* best effort */ }
-
-            // Start relay bridge on launch — always available for operators to connect
-            startRelayBridge(
-                hostnameRef.current || 'ProductionAIO',
-                machineIdRef.current
-            );
 
             // Check for first-launch setup
             try {
@@ -1976,13 +1875,6 @@ function App() {
             if (response.status === 'ok') {
                 setProfiles(response.profiles || []);
                 setLastConnectedProfile(response.last_connected_profile || null);
-            }
-            // Also refresh operator bridges
-            const obResp = await ipcRenderer.invoke('send-command', {
-                type: 'LOAD_OPERATOR_BRIDGES', data: {}
-            });
-            if (obResp?.status === 'ok') {
-                setSavedBridges(obResp.bridges || []);
             }
         } catch (e) {
             // Best effort
@@ -2032,30 +1924,6 @@ function App() {
         setIsModalOpen(true);
     };
 
-    // Dashboard: operator join via relay
-    const handleOperatorJoin = async (joinCode, operatorName, persistentId) => {
-        try {
-            const result = await ipcRenderer.invoke('connect-relay', {
-                relayUrl: RELAY.URL,
-                // The relay now requires the secret on EVERY operator-join
-                // shape, including join-by-code and join-by-persistent-ID.
-                // This used to be '' and the relay let it through anyway.
-                token: RELAY.TOKEN,
-                bridgeId: null,
-                operatorName: operatorName || 'Operator',
-                joinCode: joinCode || null,
-                persistentId: persistentId || null,
-            });
-            if (result && result.status === 'ok') {
-                enterOperatorSession(result, { joinCode });
-            } else {
-                throw new Error(result?.message || result?.error || 'Connection failed');
-            }
-        } catch (e) {
-            throw e; // Let HomeScreen handle the error
-        }
-    };
-
     // Dashboard: operator connects straight to a booth's bridge over the
     // tailnet (Settings -> Connections -> Remote Access on the booth).
     const handleDirectBridgeConnect = async (address, token) => {
@@ -2064,23 +1932,18 @@ function App() {
         if (!token || !token.trim()) throw new Error('Paste the booth\'s bridge token');
         const result = await ipcRenderer.invoke('connect-remote-bridge', { url, authToken: token });
         if (!result || result.status !== 'ok') {
-            // Connecting stops this machine's backend first; main restarts it
-            // when the attempt fails. Bring the relay bridge back with it, as
-            // handleDisconnect does after a session.
-            setTimeout(() => {
-                startRelayBridge(hostnameRef.current || 'ProductionAIO', machineIdRef.current);
-            }, 2000);
+            // Connecting stops this machine's backend first; the shell restarts
+            // it when the attempt fails.
             throw new Error(result?.message || 'Could not reach the booth');
         }
-        enterOperatorSession(result, { direct: true });
+        enterOperatorSession(result);
     };
 
-    // Shared by relay joins and direct bridge connects: both hand back the
-    // booth's name, project state and device metadata in the same shape.
-    // Direct sessions keep `_relay` (it means "operating a remote booth"
-    // throughout the UI) and add `_direct` where the transport differs.
-    const enterOperatorSession = (result, { joinCode = null, direct = false } = {}) => {
-        // Build virtual connectedChurch from relay metadata
+    // The booth hands back its name, project state and device metadata.
+    // `_relay` means "operating a remote booth" throughout the UI; every
+    // remote session in 2.0 is a direct (tailnet) one.
+    const enterOperatorSession = (result) => {
+        // Build virtual connectedChurch from the booth's metadata
         const meta = result.metadata || {};
         const virtualChurch = {
             name: result.bridgeName || 'Remote Bridge',
@@ -2094,43 +1957,14 @@ function App() {
             tricaster_port: meta.tricaster_port || 5952,
             _remote: true,
             _relay: true,
-            _direct: direct,
+            _direct: true,
             _bridgeId: result.bridgeId,
             _persistentId: result.persistentId,
         };
 
-        setConnectionMode(direct ? MODE.REMOTE : MODE.RELAY);
-        // Clear any stale local bridgeStatus so the home screen's "Your Relay Code"
-        // never displays the joined bridge's code. Once we're in relay mode the
-        // local Python backend (and its host join_code) is gone — re-mounting home
-        // would otherwise leave the last polled value visible.
+        setConnectionMode(MODE.REMOTE);
         setBridgeStatus(null);
 
-        // Save this bridge for future reconnection (persisted via backend).
-        // Relay bridges only: recent connections rejoin by relay ID.
-        if (!direct) try {
-            const meta = result.metadata || {};
-            const camCount = (meta.cameras || []).filter(c => c.ip && c.ip.trim() !== '').length;
-            const newBridge = {
-                name: result.bridgeName,
-                persistentId: result.persistentId,
-                lastJoinCode: joinCode,
-                lastConnected: new Date().toISOString(),
-                deviceSummary: {
-                    cameras: camCount,
-                    hasAtem: !!(meta.atem_ip),
-                },
-            };
-            handleCommand('SAVE_OPERATOR_BRIDGE', { bridge: newBridge });
-            // Update local state optimistically
-            setSavedBridges(prev => {
-                const filtered = prev.filter(b =>
-                    (newBridge.persistentId && b.persistentId !== newBridge.persistentId) ||
-                    (!newBridge.persistentId && b.name !== newBridge.name)
-                );
-                return [newBridge, ...filtered].slice(0, 20);
-            });
-        } catch (e) { /* best effort */ }
 
         // Check if bridge has a project configured
         if (result.hasProject === false) {
@@ -2229,15 +2063,12 @@ function App() {
         }).catch(() => {});
     };
 
-    // Push config from operator to remote bridge via relay
+    // Push config from operator to the remote booth
     const handlePushConfig = async (config) => {
         try {
-            // The relay has its own push_config message; a direct bridge just
-            // runs the same two commands the relay bridge runs for it.
-            const result = connectedChurch?._direct
-                ? await handleCommand('SAVE_PROFILE', { profile: config })
-                    .then(() => handleCommand('CONNECT_CHURCH', config))
-                : await ipcRenderer.invoke('push-config', { config });
+            // A direct bridge runs the same two commands a local save does.
+            const result = await handleCommand('SAVE_PROFILE', { profile: config })
+                .then(() => handleCommand('CONNECT_CHURCH', config));
             if (result && result.status === 'ok') {
                 // Config pushed successfully — bridge will connect hardware
                 // The response includes device metadata from the bridge
@@ -2277,31 +2108,6 @@ function App() {
         }
     };
 
-    // Poll bridge status periodically (role select, dashboard, and control screens).
-    // Only poll in LOCAL mode — when we're connected as a relay operator, send-command
-    // routes through the remote bridge socket, so GET_JOIN_CODE would return the *joined*
-    // bridge's code and overwrite the host's "Your Relay Code" display with the typed code.
-    React.useEffect(() => {
-        if (currentView !== VIEW.HOME && currentView !== VIEW.CONTROL) return;
-        if (connectionMode !== MODE.LOCAL) return;
-        const pollBridge = async () => {
-            try {
-                const resp = await handleCommand('GET_JOIN_CODE', {});
-                if (resp.status === 'ok') {
-                    setBridgeStatus({
-                        relay: {
-                            connected: resp.relay_connected || false,
-                            join_code: resp.join_code || null,
-                        }
-                    });
-                }
-            } catch (e) { /* best effort */ }
-        };
-        pollBridge();
-        const interval = setInterval(pollBridge, POLL.BRIDGE);
-        return () => clearInterval(interval);
-    }, [currentView, connectionMode]);
-
     return (
         <div className="app">
             {/* Update Available Banner */}
@@ -2338,23 +2144,6 @@ function App() {
                         }}>Update</button>
                     )}
                     <button className="update-dismiss" onClick={() => setUpdateAvailable(null)}>×</button>
-                </div>
-            )}
-
-            {/* Relay Bridge Reconnecting Banner */}
-            {relayBridgeReconnecting && connectionMode !== MODE.RELAY && (
-                <div className="reconnecting-banner">
-                    <span className="reconnecting-spinner" />
-                    <span>Relay reconnecting… PTZ and ATEM controls remain active</span>
-                    <button onClick={() => setRelayBridgeReconnecting(false)}>×</button>
-                </div>
-            )}
-
-            {/* Operator Relay Reconnecting Banner */}
-            {relayOperatorReconnecting && (
-                <div className="reconnecting-banner">
-                    <span className="reconnecting-spinner" />
-                    <span>Reconnecting to bridge… (attempt {relayOperatorReconnecting.attempt}/{relayOperatorReconnecting.maxAttempts})</span>
                 </div>
             )}
 
@@ -2403,10 +2192,7 @@ function App() {
                     onDeleteProfile={handleDeleteProfile}
                     onEditProfile={handleEditProfile}
                     onNewProject={() => setIsModalOpen(true)}
-                    onOperatorJoin={handleOperatorJoin}
                     onDirectBridgeConnect={handleDirectBridgeConnect}
-                    bridgeStatus={bridgeStatus}
-                    savedBridges={savedBridges}
                     connectedOperators={connectedOperators}
                 />
             )}
@@ -2415,7 +2201,7 @@ function App() {
             {currentView === VIEW.CONTROL && (
                 <V1Shell
                     projectName={connectedChurch?.name || ''}
-                    projectSubtitle={connectionMode === MODE.RELAY ? 'Cloud' : connectionMode === MODE.REMOTE ? 'Bridge' : 'Local'}
+                    projectSubtitle={connectionMode === MODE.REMOTE ? 'Booth' : 'Local'}
                     connectionMode={connectionMode}
                     MODE={MODE}
                     relayLatency={relayLatency}
@@ -2424,9 +2210,6 @@ function App() {
                     bridgeStatus={bridgeStatus}
                     connectedOperators={connectedOperators}
                     isRelay={!!connectedChurch?._relay}
-                    joinCode={bridgeStatus?.relay?.join_code}
-                    relayBridgeReconnecting={relayBridgeReconnecting}
-                    relayOperatorReconnecting={relayOperatorReconnecting}
                     onSettings={() => setIsWorkspaceSettingsOpen(true)}
                     onSave={connectedChurch && !connectedChurch._relay ? handleSaveProject : null}
                     onDisconnect={handleDisconnect}

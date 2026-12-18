@@ -13,10 +13,10 @@ test('real token IPC returns no secret when acquisition throws',async()=>{
  vm.runInNewContext(main.slice(start,end),{ipcMain:{handle:(name,fn)=>{callback=fn;}},relayCredential:{getToken:async()=>{throw Error('unavailable');}},safeLog:()=>{}});
  const reply=await callback();assert.equal(reply.token,'');assert.equal(reply.status,'error');
 });
-test('bridge credential handoff rejects denied, missing and failed IPC instead of using a build secret',async()=>{
- const start=app.indexOf('            const cred = await window.electronAPI?.getRelayToken?.();');
- const end=app.indexOf('            const bridgeData = {',start);
- const run=vm.runInNewContext('(async function(window){'+app.slice(start,end)+'return relayToken;})');
- for(const api of [{getRelayToken:async()=>({token:'',reason:'denied'})},{},{getRelayToken:async()=>{throw Error('IPC failed');}}])await assert.rejects(run({electronAPI:api}));
- assert.equal(await run({electronAPI:{getRelayToken:async()=>({token:'allowed-token'})}}),'allowed-token');
+test('renderer never asks for a relay credential or joins the hosted relay',()=>{
+ // 2.0 remote operation is the direct bridge over the tailnet: no hosted
+ // relay registration, no join codes, no shared secret in the renderer.
+ for(const needle of ['getRelayToken','START_RELAY_BRIDGE','GET_JOIN_CODE',"'connect-relay'",'RELAY.TOKEN','RELAY.WS'])
+  assert.equal(app.includes(needle),false,needle);
+ assert.ok(app.includes("'connect-remote-bridge'"));
 });

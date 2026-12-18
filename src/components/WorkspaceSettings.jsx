@@ -21,9 +21,6 @@ function WorkspaceSettings({
 
     if (!isOpen) return null;
 
-    const joinCode = bridgeStatus?.relay?.join_code;
-    const relayConnected = bridgeStatus?.relay?.connected;
-
     return (
         <>
             <div className="drawer-scrim" onClick={onClose} />
@@ -75,7 +72,7 @@ function WorkspaceSettings({
                             )}
                         </div>
 
-                        {/* ─── Relay / Remote ─── */}
+                        {/* ─── Remote access (direct bridge over the tailnet) ─── */}
                         <div className="ws-section">
                             <div
                                 className={`ws-section-header ${expandedSection === 'relay' ? 'expanded' : ''}`}
@@ -84,24 +81,17 @@ function WorkspaceSettings({
                                 <span className="ws-section-icon">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
                                 </span>
-                                <span>Relay</span>
-                                {joinCode && <span className="ws-section-badge">{joinCode}</span>}
+                                <span>Remote</span>
                                 <span className="ws-section-chevron">{expandedSection === 'relay' ? '\u25B4' : '\u25BE'}</span>
                             </div>
                             {expandedSection === 'relay' && (
                                 <div className="ws-section-body">
                                     <div className="ws-info-row">
-                                        <span className="ws-label">Status</span>
-                                        <span className={`ws-value ${relayConnected ? 'ws-status-on' : 'ws-status-off'}`}>
-                                            {relayConnected ? 'Connected' : 'Connecting...'}
+                                        <span className="ws-label">Mode</span>
+                                        <span className="ws-value">
+                                            {connectedChurch?._relay ? 'Operating a remote booth' : 'Booth (Settings \u2192 Connections \u2192 Remote Access)'}
                                         </span>
                                     </div>
-                                    {joinCode && (
-                                        <div className="ws-info-row">
-                                            <span className="ws-label">Join Code</span>
-                                            <span className="ws-value ws-mono">{joinCode}</span>
-                                        </div>
-                                    )}
                                     {relayLatency && (
                                         <div className="ws-info-row">
                                             <span className="ws-label">Latency</span>

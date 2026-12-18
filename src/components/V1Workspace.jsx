@@ -1669,8 +1669,7 @@ function V1Shell({
     relayLatency,
     deviceStatus, devicePings,
     bridgeStatus,
-    connectedOperators, isRelay, joinCode,
-    relayBridgeReconnecting, relayOperatorReconnecting,
+    connectedOperators, isRelay,
     onSettings, onSave, onDisconnect, onHandoff,
     handoffActive, saveFlash,
     appVersion,
@@ -1728,11 +1727,6 @@ function V1Shell({
     const camEntries = Object.entries(deviceStatus.cameras || {});
     const camLost = camEntries.filter(([, v]) => v.status !== 'connected').length;
 
-    const relayStatus = isRelay
-        ? (relayOperatorReconnecting ? 'warn' : 'ok')
-        : bridgeStatus?.relay?.connected
-        ? (relayBridgeReconnecting ? 'warn' : 'ok')
-        : 'warn';
 
     return (
         <div className="v1-shell">
@@ -1781,12 +1775,6 @@ function V1Shell({
                         <span className="v1-project-pill" title={connectedOperators.map(o => o.name).join(', ')}>
                             <span className="v1-tdot" />
                             <span>{operators} OP{operators === 1 ? '' : 'S'}</span>
-                        </span>
-                    )}
-                    {!isRelay && joinCode && (
-                        <span className="v1-project-pill" title="Operator join code">
-                            <span className="v1-tdot" />
-                            <span>{joinCode}</span>
                         </span>
                     )}
                     {!isRelay && operators > 0 && onHandoff && (
@@ -1910,13 +1898,15 @@ function V1Shell({
 
             <div className="v1-statusbar">
                 <div className="status-group">
-                    <div className={`status-item${relayStatus === 'ok' ? '' : relayStatus === 'warn' ? ' warn' : ' lost'}`}>
-                        <span className="dot" />
-                        <span>RELAY {relayStatus === 'ok' ? 'OK' : 'WAIT'}</span>
-                        {relayLatency && connectionMode === MODE.RELAY && (
-                            <span style={{ marginLeft: 6 }}>{relayLatency.latency_ms}ms</span>
-                        )}
-                    </div>
+                    {isRelay && (
+                        <div className="status-item" title="Connected to a remote booth over the tailnet">
+                            <span className="dot" />
+                            <span>BOOTH OK</span>
+                            {relayLatency && (
+                                <span style={{ marginLeft: 6 }}>{relayLatency.latency_ms}ms</span>
+                            )}
+                        </div>
+                    )}
                     {atemEntries.length > 0 && (() => {
                         const ok = atemEntries.some(([, v]) => v.status === 'connected');
                         const ping = devicePings.atem;

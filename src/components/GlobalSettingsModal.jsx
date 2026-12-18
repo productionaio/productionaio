@@ -501,8 +501,6 @@ function ConnectionsSection({ connectedChurch, bridgeStatus, onOpenProjectSettin
     }
 
     const cameras = connectedChurch.cameras || [];
-    const relayConnected = bridgeStatus?.relay?.connected;
-    const relayCode = bridgeStatus?.relay?.join_code;
 
     const rows = [
         {
@@ -516,13 +514,6 @@ function ConnectionsSection({ connectedChurch, bridgeStatus, onOpenProjectSettin
             label: 'ATEM Switcher',
             value: connectedChurch.atem_ip,
             connected: true,
-        },
-        {
-            label: 'Relay',
-            value: relayConnected
-                ? `Connected${relayCode ? ' · ' + relayCode : ''}`
-                : 'Not connected',
-            connected: !!relayConnected,
         },
     ].filter(Boolean);
 
