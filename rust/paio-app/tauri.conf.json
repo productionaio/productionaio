@@ -28,5 +28,10 @@
       "entitlements": "../../build/entitlements.mac.plist",
       "minimumSystemVersion": "11.0"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": ""
+    }
   }
 }
