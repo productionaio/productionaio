@@ -1,0 +1,9 @@
+[package]
+name = "paio-visca"
+version = "0.1.0"
+description = "VISCA / VISCA-over-IP frames, brand dialects and a non-blocking UDP transport for ProductionAIO"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
