@@ -1,5 +1,6 @@
 # Handles PTZ Camera communications via VISCA protocol
 from visca_over_ip import Camera
+import functools
 import json
 import logging
 import os
@@ -15,6 +16,31 @@ logger = logging.getLogger(__name__)
 # Global VISCA clients (one per camera)
 _visca_clients = {}
 _visca_lock = threading.Lock()
+
+# One reentrant lock per camera around every public send. ``visca_over_ip``'s
+# Camera bumps its sequence number, sends, then blocks reading acks off the
+# shared UDP socket. Operator moves (ZMQ REP thread) and autotrack (arbiter
+# thread) running that concurrently on one camera can consume each other's
+# acks or reuse a sequence number. Different cameras never contend. Reentrant
+# because the tracking helpers fall through to send_raw_visca.
+_camera_send_locks: Dict[str, threading.RLock] = {}
+
+
+def _camera_send_lock(camera_id: str) -> threading.RLock:
+    with _visca_lock:
+        lock = _camera_send_locks.get(camera_id)
+        if lock is None:
+            lock = _camera_send_locks[camera_id] = threading.RLock()
+        return lock
+
+
+def _serialized_per_camera(fn):
+    """Run ``fn(camera_id, ...)`` holding that camera's send lock."""
+    @functools.wraps(fn)
+    def wrapper(camera_id, *args, **kwargs):
+        with _camera_send_lock(camera_id):
+            return fn(camera_id, *args, **kwargs)
+    return wrapper
 
 # Per-camera brand tag, set at connect time from the saved profile. Cameras
 # connected before this field existed — or with no brand chosen — resolve to
@@ -321,6 +347,7 @@ def initialize_visca_connection(camera_id, camera_ip, camera_port=52381, brand=N
         _start_visca_reconnect(camera_id, camera_ip, camera_port)
         return False
 
+@_serialized_per_camera
 def send_visca_command(camera_id, direction, speed=5, pan_speed=None, tilt_speed=None,
                        pan_direction=None, tilt_direction=None):
     """
@@ -466,6 +493,7 @@ def _send_raw_datagram(client, cmd_bytes) -> bool:
     return True
 
 
+@_serialized_per_camera
 def send_raw_visca(camera_id, cmd_bytes):
     """Send raw VISCA bytes to a camera or simulator."""
     global _visca_clients
@@ -496,6 +524,7 @@ def send_raw_visca(camera_id, cmd_bytes):
         return False
 
 
+@_serialized_per_camera
 def send_visca_focus_command(camera_id, mode=None, direction=None, speed=4):
     """
     Drive PTZ focus. Supported modes/directions:
@@ -569,6 +598,7 @@ def send_visca_focus_command(camera_id, mode=None, direction=None, speed=4):
         return False
 
 
+@_serialized_per_camera
 def send_visca_tracking_command(camera_id, enabled):
     """
     Send the camera's onboard auto-tracking on/off command.
@@ -601,6 +631,7 @@ def send_visca_tracking_command(camera_id, enabled):
         return False
 
 
+@_serialized_per_camera
 def send_visca_tracking_option(camera_id, option, value):
     """
     Set a vendor tracking parameter (speed / framing / placement / select).
@@ -640,6 +671,7 @@ def get_tracking_options(camera_id):
     return list(brand_profile(camera_id).tracking_options)
 
 
+@_serialized_per_camera
 def store_preset(camera_id, preset_id):
     """
     Store current PTZ position as a preset. Also records the slot in the
@@ -667,6 +699,7 @@ def store_preset(camera_id, preset_id):
         print(f"  ❌ VISCA Error storing preset for {camera_id}: {e}")
         return False
 
+@_serialized_per_camera
 def recall_preset(camera_id, preset_id):
     """
     Recall a stored PTZ preset.
@@ -691,6 +724,7 @@ def recall_preset(camera_id, preset_id):
         return False
 
 
+@_serialized_per_camera
 def set_preset_speed(camera_id, speed):
     """
     Set the speed used for subsequent preset recalls.
