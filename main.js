@@ -9,6 +9,7 @@ const zmq = require('zeromq');
 const WebSocket = require('ws');
 const { makeRelayCredential } = require('./src/relay-credential');
 const PaioUpdates = require('./src/update-status');
+const PaioCommandQueue = require('./src/command-queue');
 
 // Inject relay token from bundled secrets.js into process.env so preload.js
 // can expose it via contextBridge without needing nodeIntegration.
@@ -1603,11 +1604,13 @@ async function sendToPython(type, data) {
         }, 15000);
 
         const id = Date.now() + Math.random();
-        requestQueue.push({
+        const superseded = PaioCommandQueue.enqueue(requestQueue, {
             type, data, _id: id,
             resolve: (val) => { clearTimeout(timeout); resolve(val); },
             reject:  (val) => { clearTimeout(timeout); reject(val); }
         });
+        // Overridden before reaching the camera, e.g. a stop jumped ahead of these moves
+        superseded.forEach(r => r.resolve({ status: 'ok', superseded: true }));
         processQueue();
     });
 }
