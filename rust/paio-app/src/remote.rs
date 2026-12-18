@@ -323,6 +323,46 @@ pub fn validate_bridge(url: &Value, token: &Value) -> Result<(String, String), S
     Ok((url.to_string(), token.to_string()))
 }
 
+/// How the client treats a bridge message before `auth_ok`. Fail closed: only
+/// an explicit `auth_ok` authenticates, an `error` rejects the connect, and
+/// anything else means the bridge skipped auth, so the socket is dropped.
+#[derive(Debug, PartialEq)]
+enum PreAuth {
+    Authenticated,
+    Rejected(String),
+    Refused,
+}
+
+fn pre_auth(msg: &Value) -> PreAuth {
+    match msg["type"].as_str().unwrap_or("") {
+        "auth_ok" => PreAuth::Authenticated,
+        "error" => PreAuth::Rejected(
+            msg["message"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Bridge authentication failed")
+                .to_string(),
+        ),
+        _ => PreAuth::Refused,
+    }
+}
+
+/// The connect reply built from the booth's `connected` welcome: booth
+/// identity and project state, the same fields a relay `joined` carried, so the
+/// renderer opens both kinds of session the same way. Wrongly typed fields drop.
+fn bridge_welcome(msg: &Value) -> Value {
+    let mut r = json!({
+        "status": "ok", "remote": true,
+        "bridgeName": str_or_null(&msg["bridgeName"]),
+        "projectName": str_or_null(&msg["projectName"]),
+        "metadata": metadata(&msg["metadata"]),
+    });
+    if msg["hasProject"].is_boolean() {
+        r["hasProject"] = msg["hasProject"].clone();
+    }
+    r
+}
+
 pub async fn connect_bridge(app: &AppHandle, url: Value, token: Value) -> Result<Value, String> {
     let (url, token) = validate_bridge(&url, &token)?;
     disconnect_relay_state(app);
@@ -384,30 +424,24 @@ pub async fn connect_bridge(app: &AppHandle, url: Value, token: Value) -> Result
                         Err(e) => { log_err(&format!("🌐 Bridge message parse error: {e}")); continue; }
                     };
                     let t = msg["type"].as_str().unwrap_or("");
-                    if t == "auth_ok" { authenticated = true; continue; }
-                    if t == "error" && !authenticated {
-                        let m = msg["message"].as_str().filter(|s| !s.is_empty()).unwrap_or("Bridge authentication failed");
-                        if let Some(d) = done.take() { let _ = d.send(Err(m.to_string())); }
+                    if !authenticated {
+                        match pre_auth(&msg) {
+                            PreAuth::Authenticated => authenticated = true,
+                            PreAuth::Rejected(m) => {
+                                if let Some(d) = done.take() { let _ = d.send(Err(m)); }
+                            }
+                            PreAuth::Refused => {
+                                if let Some(d) = done.take() { let _ = d.send(Err("Bridge did not authenticate".into())); }
+                                break;
+                            }
+                        }
                         continue;
                     }
-                    // Nothing but auth_ok/error is trusted before authentication.
-                    if !authenticated {
-                        if let Some(d) = done.take() { let _ = d.send(Err("Bridge did not authenticate".into())); }
-                        break;
-                    }
+                    if t == "auth_ok" { continue; }
                     if t == "connected" {
                         log(&format!("🌐 Bridge: {} ({} clients)", msg["message"].as_str().unwrap_or(""), msg["clients"]));
                         emit(&app2, "backend-status", json!({"status": "connected", "remote": true}));
-                        // Booth identity and project state, same fields as a relay
-                        // `joined`, so the renderer opens both sessions the same way.
-                        let mut r = json!({
-                            "status": "ok", "remote": true,
-                            "bridgeName": str_or_null(&msg["bridgeName"]),
-                            "projectName": str_or_null(&msg["projectName"]),
-                            "metadata": metadata(&msg["metadata"]),
-                        });
-                        if msg["hasProject"].is_boolean() { r["hasProject"] = msg["hasProject"].clone(); }
-                        if let Some(d) = done.take() { let _ = d.send(Ok(r)); }
+                        if let Some(d) = done.take() { let _ = d.send(Ok(bridge_welcome(&msg))); }
                         continue;
                     }
                     handle_common(&app2, &msg);
@@ -743,28 +777,68 @@ fn schedule_reconnect(app: &AppHandle) {
     i.reconnect_task = Some(task);
 }
 
-/// Push a refreshed relay token into the live operator socket, in-band.
-pub fn push_token(app: &AppHandle, token: &str) {
-    let st = state(app);
-    if let Some(tx) = st
-        .remote
-        .live(Some(Kind::Relay))
-        .or_else(|| st.remote.live(Some(Kind::Bridge)))
-    {
-        let _ = tx.send(Message::Text(
-            json!({"type": "refresh", "token": token})
-                .to_string()
-                .into(),
-        ));
-        if let Some(p) = st.remote.inner.lock().unwrap().relay.as_mut() {
-            p.token = token.to_string();
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_auth_ok_authenticates_a_bridge() {
+        assert_eq!(
+            pre_auth(&json!({"type": "auth_ok"})),
+            PreAuth::Authenticated
+        );
+        assert_eq!(
+            pre_auth(&json!({"type": "error", "message": "Authentication failed"})),
+            PreAuth::Rejected("Authentication failed".into())
+        );
+        assert_eq!(
+            pre_auth(&json!({"type": "error", "message": ""})),
+            PreAuth::Rejected("Bridge authentication failed".into())
+        );
+        // A bridge that skips auth_ok and says "connected" is refused.
+        for skipped in [
+            json!({"type": "connected", "clients": 1}),
+            json!({"type": "state"}),
+            json!({}),
+        ] {
+            assert_eq!(pre_auth(&skipped), PreAuth::Refused, "{skipped}");
+        }
+    }
+
+    #[test]
+    fn welcome_passes_booth_fields_and_drops_wrong_types() {
+        let ok = bridge_welcome(&json!({
+            "type": "connected", "clients": 1, "bridgeName": "Booth-Mac", "hasProject": true,
+            "projectName": "Sunday", "metadata": {"atem_ip": "10.0.0.5", "cameras": []},
+        }));
+        assert_eq!(
+            ok,
+            json!({
+                "status": "ok", "remote": true, "bridgeName": "Booth-Mac", "hasProject": true,
+                "projectName": "Sunday", "metadata": {"atem_ip": "10.0.0.5", "cameras": []},
+            })
+        );
+        let bad = bridge_welcome(&json!({
+            "type": "connected", "bridgeName": 7, "hasProject": "yes", "projectName": {}, "metadata": "x",
+        }));
+        assert_eq!(
+            bad,
+            json!({"status": "ok", "remote": true, "bridgeName": null, "projectName": null, "metadata": {}})
+        );
+    }
+
+    #[test]
+    fn addresses_from_the_connect_form_pass_validation() {
+        // What src/direct-bridge-address.js bridgeUrl() returns for typed input.
+        for url in [
+            "ws://100.64.0.1:8765",
+            "ws://booth:8765",
+            "ws://[fd7a:115c:a1e0::5]:8765",
+            "wss://booth.ts.net:443",
+        ] {
+            assert!(validate_bridge(&json!(url), &json!("t")).is_ok(), "{url}");
+        }
+    }
 
     #[test]
     fn bridge_input_is_validated_before_anything_is_torn_down() {

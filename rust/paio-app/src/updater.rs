@@ -20,7 +20,6 @@ use tauri_plugin_updater::{Error as UpdError, Update, UpdaterExt};
 use crate::logging::{error as log_err, log};
 use crate::AppState;
 
-pub const REPO: &str = "productionaio/productionaio";
 const STABLE_FEED: &str =
     "https://github.com/productionaio/productionaio/releases/latest/download/latest.json";
 const RELEASES_API: &str =
@@ -276,17 +275,6 @@ pub async fn install(app: &AppHandle) -> Value {
     }
 }
 
-/// Manual-download page for a version (the banner's fallback).
-pub fn release_page(version: Option<&str>) -> String {
-    match version.filter(|v| semver::Version::parse(v.trim_start_matches('v')).is_ok()) {
-        Some(v) => format!(
-            "https://github.com/{REPO}/releases/tag/v{}",
-            v.trim_start_matches('v')
-        ),
-        None => format!("https://github.com/{REPO}/releases/latest"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,26 +339,6 @@ mod tests {
         assert_eq!(
             f,
             json!({"status": "error", "code": "UPDATE_UNAVAILABLE", "currentVersion": "2.0.0"})
-        );
-    }
-
-    #[test]
-    fn release_page_only_trusts_a_version() {
-        assert_eq!(
-            release_page(Some("2.0.1")),
-            "https://github.com/productionaio/productionaio/releases/tag/v2.0.1"
-        );
-        assert_eq!(
-            release_page(Some("v2.0.1-beta.1")),
-            "https://github.com/productionaio/productionaio/releases/tag/v2.0.1-beta.1"
-        );
-        assert_eq!(
-            release_page(Some("../../evil")),
-            "https://github.com/productionaio/productionaio/releases/latest"
-        );
-        assert_eq!(
-            release_page(None),
-            "https://github.com/productionaio/productionaio/releases/latest"
         );
     }
 }
