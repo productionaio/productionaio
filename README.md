@@ -15,16 +15,15 @@ Grab the latest beta from [Releases](https://github.com/productionaio/production
 
 Production AIO has two roles:
 
-- **Client** — Runs at the venue, connected to hardware (ATEM switcher, PTZ cameras). Controls everything locally and hosts a relay bridge so remote operators can join.
-- **Operator** — Connects remotely via an 8-character join code (e.g. `XXXX-YYYY`). Gets the same control surface as the client — audio knobs, ATEM switching, PTZ joystick.
+- **Booth** — Runs at the venue, connected to hardware (ATEM switcher, PTZ cameras). Controls everything locally and can host a bridge so remote operators can connect.
+- **Operator** — Connects to a booth over a private Tailscale/Headscale network with the booth's address and token. Gets the same control surface as the booth — audio knobs, ATEM switching, PTZ joystick.
 
-The client's Python backend talks to hardware over the local network (OSC, MIDI/TCP, VISCA, ATEM protocol). The Electron UI communicates with the backend over ZeroMQ. For remote operation, a WebSocket relay server bridges the operator to the client's backend.
+The booth's Python backend talks to hardware over the local network (OSC, MIDI/TCP, VISCA, ATEM protocol). The desktop shell (`rust/paio-app`, Tauri 2) hosts the React UI and talks to the backend over ZeroMQ. For remote operation the operator's app connects straight to the booth's WebSocket bridge on port 8765; the bridge requires a token and accepts only tailnet and loopback peers. There is no hosted relay.
 
 ## Quick Start (Development)
 
 ```bash
-# Install Node dependencies
-npm install
+# Rust toolchain: https://rustup.rs
 
 # Set up Python environment
 cd py_backend
@@ -33,8 +32,12 @@ source venv/bin/activate    # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 cd ..
 
-# Run the app
-npm start
+# Run the app (cargo run -p paio-app)
+npm run dev
+
+# Tests
+npm test                                   # renderer helpers
+cd rust && cargo test -p paio-app          # desktop shell
 ```
 
 Toggle **Demo Mode** in the project editor to explore without hardware.
@@ -68,9 +71,9 @@ Toggle **Demo Mode** in the project editor to explore without hardware.
 - Tally borders (red = program, green = preview).
 
 ### Remote Operation
-- Client registers with relay server and gets an 8-character join code.
-- Operator enters the join code to connect — no IP addresses, no port forwarding.
-- Full control surface over WebSocket relay with sub-second latency.
+- Peer-to-peer over Tailscale or a self-hosted Headscale tailnet — no hosted relay, no port forwarding.
+- The booth turns on hosting and shares its tailnet address and token; the operator enters both under **Connect to booth**.
+- The bridge requires the token and refuses anything that isn't a tailnet or loopback peer.
 
 ### Audio-Follows-Video
 - Auto-mute/unmute mixer channels based on which camera is on program.
@@ -120,8 +123,10 @@ Toggle **Demo Mode** in the project editor to explore without hardware.
 
 ```
 productionaio/
-├── main.js                          # Electron main process, IPC, ZMQ bridge
-├── package.json                     # Dependencies and build config
+├── rust/paio-app/                   # Tauri desktop shell: IPC, ZMQ bridge, updater
+│   ├── tauri.conf.json              # App + bundle config (updater pubkey lives here)
+│   └── release/{macos,windows}.json # Release overlays: bundled backend + go2rtc
+├── package.json                     # Version + test scripts
 ├── src/
 │   ├── index.html                   # HTML entry point
 │   ├── constants.js                 # PAIO constants (roles, views, ports, timing)
@@ -159,51 +164,23 @@ productionaio/
 │       ├── ws_bridge.py             # WebSocket relay bridge client
 │       └── x32_client.py            # Behringer X32/M32 mixer (OSC/UDP)
 ├── relay/
-│   └── server.js                    # Relay server (VPS — bridges operators to clients)
-├── build/                           # App icons (png, icns, ico)
-├── scripts/
-│   └── prune-updates.js             # Update-mirror retention (runs on the VPS)
+│   └── server.js                    # 1.x hosted relay (unused by 2.0)
+├── build/                           # App icons (png, icns, ico), entitlements
 └── .github/workflows/
-    ├── release.yml                  # Release: PyInstaller + electron-builder
-    └── sync-mirror.yml              # Push update manifests to mirror VPS + prune
+    └── release.yml                  # Release: PyInstaller + go2rtc + tauri-action
 ```
 
-## Update Mirror Retention
+## Updates
 
-`updates.productionaio.com` serves auto-updates from `/var/www/updates` on the
-VPS. `update-mirror.js` on that box only ever *adds* files — it mirrors GitHub's
-`/releases/latest` and never deletes — so the directory grew to 26 GB and filled
-the 38 GB root disk.
+2.0 checks GitHub Releases for `latest.json`, which the release workflow
+signs and attaches to every release. Installed apps verify each update
+against the public key in `rust/paio-app/tauri.conf.json`
+(`plugins.updater.pubkey`); the matching private key lives only in the
+`TAURI_SIGNING_PRIVATE_KEY` repository secret. Prereleases (`v2.0.1-beta.1`)
+are only offered to beta installs.
 
-`scripts/prune-updates.js` is the delete half. `sync-mirror.yml` runs it after
-every release, in this order:
-
-1. Push the new `latest*.yml` feeds and trigger the mirror sync.
-2. **Verify** the new version is live: both feeds return HTTP 200 and name the
-   new version, *and* every binary they reference is downloadable. The feeds are
-   pushed before the binaries finish mirroring, so checking the feed alone is not
-   enough.
-3. **Only then** prune.
-
-Retention keeps the version the feeds point at, the 2 prior stable versions, and
-the 2 most recent betas.
-
-A version is deleted only when **every one of its files exists as a GitHub
-release asset with an identical byte size** — blockmaps go with their base
-binary. Anything that fails that check is *quarantined*: reported, never
-deleted, and the script exits 2 (a warning, not a release failure). This is not
-hypothetical — releases before v1.2.0 were never uploaded to GitHub Releases, so
-~14 GB on the mirror is currently unrecoverable and permanently quarantined
-until it is backfilled.
-
-```bash
-# on the VPS, in /opt/productionaio-updates
-node prune-updates.js                          # dry run (default)
-node prune-updates.js --apply                  # actually delete
-node prune-updates.js --apply --expect-version 1.4.20   # gate on the live feed
-```
-
-Dry run is the default; `--apply` is required to delete anything.
+1.x installs (Electron) read a different feed and cannot update to 2.0 by
+themselves; install 2.0 once by hand.
 
 ## Building from Source
 
@@ -214,15 +191,20 @@ pip install -r requirements.txt pyinstaller
 pyinstaller paio-backend.spec --clean --noconfirm
 cd ..
 
-# Build Electron app
-npx electron-builder --mac    # or --win
+# Fetch go2rtc (writes build/bin/)
+bash scripts/download-go2rtc.sh
+
+# Build the app with the backend and go2rtc bundled
+cd rust/paio-app
+cargo tauri build --config release/macos.json    # or release/windows.json
 ```
 
-Installers are output to `dist/`.
+Installers are output to `rust/target/release/bundle/`. Local builds are
+unsigned; signed and notarized builds come from the release workflow.
 
 ## Troubleshooting
 
-**App stuck on loading screen:** The Python backend may still be starting. The app retries for ~15 seconds. If it doesn't connect, you'll see the role selection screen. Check View > Toggle Developer Tools for errors.
+**App stuck on loading screen:** The Python backend may still be starting. The app retries for ~15 seconds. If it doesn't connect, you'll see the role selection screen. In a debug build (`npm run dev`), right-click › Inspect shows renderer errors; the backend log is in the app data folder.
 
 **DeckLink not capturing:** Install [Desktop Video](https://www.blackmagicdesign.com/support/) drivers. Run `ffmpeg -f decklink -list_devices 1 -i dummy` to verify detection.
 
