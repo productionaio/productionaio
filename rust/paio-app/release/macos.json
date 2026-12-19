@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "resources": {
+      "../../build/bin/go2rtc_mac_arm64": "go2rtc/go2rtc_mac_arm64",
+      "../../build/bin/go2rtc_mac_amd64": "go2rtc/go2rtc_mac_amd64"
+    },
+    "macOS": {
+      "files": {
+        "Resources/py_backend_dist/paio-backend": "../../py_backend/dist/paio-backend"
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+# ProductionAIO Rust core — incremental port of py_backend protocol clients.
+# Each crate is sans-IO where possible so it can sit behind the existing
+# ZMQ JSON command seam (py_backend/main.py) without changing main.js.
+[workspace]
+resolver = "2"
+members = ["paio-visca", "paio-app"]
+
+[workspace.package]
+edition = "2021"
+license = "GPL-3.0-only"
+rust-version = "1.75"

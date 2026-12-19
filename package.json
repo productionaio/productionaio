@@ -1,32 +1,16 @@
 {
   "name": "productionaio",
-  "version": "1.4.21-beta.3",
+  "version": "2.0.0",
   "description": "Production AIO - Universal Remote Console for Church Production",
-  "main": "main.js",
   "repository": {
     "type": "git",
     "url": "https://github.com/productionaio/productionaio.git"
   },
   "scripts": {
-    "start": "electron .",
-    "dev": "electron .",
+    "dev": "cd rust && cargo run -p paio-app",
     "test": "node --test tests/*.test.js",
     "build:py": "cd py_backend && pyinstaller paio-backend.spec --clean --noconfirm",
-    "fetch:go2rtc": "bash scripts/download-go2rtc.sh",
-    "prebuild:mac": "npm run build:py && npm run fetch:go2rtc",
-    "build": "electron-builder --mac",
-    "build:mac": "electron-builder --mac",
-    "dist": "npm run build:py && npm run fetch:go2rtc && npm run build"
-  },
-  "dependencies": {
-    "electron-updater": "^6.8.9",
-    "ws": "^8.16.0",
-    "zeromq": "^6.0.0"
-  },
-  "devDependencies": {
-    "concurrently": "^8.0.0",
-    "electron": "^39.8.10",
-    "electron-builder": "^26.4.0"
+    "fetch:go2rtc": "bash scripts/download-go2rtc.sh"
   },
   "keywords": [
     "church",
@@ -36,126 +20,5 @@
   ],
   "author": "Maybe Im Dreaming LLC",
   "private": true,
-  "license": "GPL-3.0-only",
-  "build": {
-    "appId": "com.productionaio.app",
-    "productName": "Production AIO",
-    "afterPack": "scripts/after-pack.js",
-    "directories": {
-      "output": "dist"
-    },
-    "asarUnpack": [
-      "node_modules/zeromq/**",
-      "node_modules/@zeromq/**"
-    ],
-    "files": [
-      "main.js",
-      "src/**/*",
-      "node_modules/**/*",
-      "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}",
-      "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}",
-      "!**/node_modules/*.d.ts",
-      "!**/node_modules/.bin",
-      "!**/*.{iml,o,hprof,orig,pyc,pyo,rbc,swp,csproj,sln,xproj}",
-      "!.editorconfig",
-      "!**/._*",
-      "!**/{.DS_Store,.git,.hg,.svn,CVS,RCS,SCCS,.gitignore,.gitattributes}",
-      "!**/{__pycache__,thumbs.db,.flowconfig,.idea,.vs,.nyc_output}",
-      "!**/{appveyor.yml,.travis.yml,circle.yml}",
-      "!**/{npm-debug.log,yarn.lock,.yarn-integrity,.yarn-metadata.json}"
-    ],
-    "mac": {
-      "category": "public.app-category.utilities",
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        }
-      ],
-      "icon": "build/icon.icns",
-      "artifactName": "Production-AIO-${version}-Mac-${arch}.${ext}",
-      "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist",
-      "signIgnore": [
-        "Python\\.framework"
-      ],
-      "extendInfo": {
-        "NSCameraUsageDescription": "Production AIO needs camera access for video capture and monitoring.",
-        "NSMicrophoneUsageDescription": "Production AIO needs microphone access for audio monitoring.",
-        "NSLocalNetworkUsageDescription": "Production AIO needs local network access to discover and control PTZ cameras, video switchers (ATEM/TriCaster/Datavideo), and audio interfaces on your network.",
-        "NSBonjourServices": [
-          "_http._tcp",
-          "_http._udp"
-        ]
-      },
-      "hardenedRuntime": true,
-      "notarize": true
-    },
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "build/icon.ico",
-      "artifactName": "Production-AIO-${version}-Windows-${arch}.${ext}",
-      "extraResources": [
-        {
-          "from": "build/bin/go2rtc_windows_amd64.exe",
-          "to": "go2rtc/go2rtc.exe"
-        }
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
-    },
-    "dmg": {
-      "artifactName": "Production-AIO-${version}-Mac-${arch}.${ext}"
-    },
-    "publish": [
-      {
-        "provider": "generic",
-        "url": "https://updates.productionaio.com"
-      },
-      {
-        "provider": "github",
-        "owner": "productionaio",
-        "repo": "productionaio",
-        "releaseType": "draft"
-      }
-    ],
-    "extraResources": [
-      {
-        "from": "py_backend/dist/paio-backend",
-        "to": "py_backend_dist/paio-backend",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "build/bin/go2rtc_mac_arm64",
-        "to": "go2rtc/go2rtc_mac_arm64"
-      },
-      {
-        "from": "build/bin/go2rtc_mac_amd64",
-        "to": "go2rtc/go2rtc_mac_amd64"
-      }
-    ]
-  }
+  "license": "GPL-3.0-only"
 }

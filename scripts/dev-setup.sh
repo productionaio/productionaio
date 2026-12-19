@@ -10,9 +10,12 @@ echo "Production AIO — Development Setup"
 echo "===================================="
 echo ""
 
-# 1. Node dependencies
-echo "Installing Node dependencies..."
-npm install
+# 1. Rust toolchain (the desktop shell is rust/paio-app, a Tauri 2 app)
+if ! command -v cargo &> /dev/null; then
+    echo "ERROR: cargo not found. Install Rust from https://rustup.rs and re-run."
+    exit 1
+fi
+echo "cargo: $(cargo --version)"
 echo ""
 
 # 2. Python virtual environment + dependencies
@@ -32,9 +35,6 @@ cd ..
 
 echo ""
 
-# 3. Create build dir (electron-builder needs it)
-mkdir -p build
-
 # 4. Check for ffmpeg (needed for DeckLink capture)
 if command -v ffmpeg &> /dev/null; then
     echo "ffmpeg: $(ffmpeg -version 2>&1 | head -1)"
@@ -46,6 +46,6 @@ fi
 
 echo ""
 echo "Setup complete! Run the app with:"
-echo "  npm start"
+echo "  npm run dev      (cargo run -p paio-app; uses py_backend/venv)"
 echo ""
 echo "Or use Demo Mode to test without hardware."

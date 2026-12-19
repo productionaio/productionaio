@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the bundle's Info.plist by the Tauri bundler. Same keys the
+     Electron build set through build.mac.extendInfo: without the local network
+     description macOS can't prompt, and VISCA/ATEM traffic fails with
+     EHOSTUNREACH. -->
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>Production AIO needs camera access for video capture and monitoring.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Production AIO needs microphone access for audio monitoring.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Production AIO needs local network access to discover and control PTZ cameras, video switchers (ATEM/TriCaster/Datavideo), and audio interfaces on your network.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_http._tcp</string>
+    <string>_http._udp</string>
+  </array>
+</dict>
+</plist>

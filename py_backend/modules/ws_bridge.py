@@ -3,7 +3,8 @@
 Supports two modes:
 
 1. **Direct mode** (--bridge): Accepts WebSocket connections from remote
-   Electron clients on a local port. Good for LAN or when port-forwarding.
+   Electron clients on a local port. Accepts only tailnet peers (Tailscale/Headscale)
+   and this machine, and requires a token.
 
 2. **Relay mode** (--relay-url): Connects outbound to the ProductionAIO relay
    server at bridge.productionaio.com. No port-forwarding needed — the bridge
@@ -33,7 +34,10 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import hmac
+import ipaddress
 import json
+import platform
 import ssl
 import threading
 import time
@@ -62,6 +66,12 @@ _auth_token: Optional[str] = None
 _running = False
 _port = 8765
 
+# What a direct client learns on connect: the same project state and device
+# metadata the relay hands operators in its `joined` message. Recorded by
+# update_relay_project_state()/update_relay_metadata() whether or not the
+# relay is running, so a tailnet-only booth reports it too.
+_project_state: Dict[str, Any] = {'hasProject': False, 'projectName': '', 'metadata': {}}
+
 # ─── Relay Client State ──────────────────────────────────────────────
 _relay_thread: Optional[threading.Thread] = None
 _relay_loop: Optional[asyncio.AbstractEventLoop] = None
@@ -83,9 +93,18 @@ _relay_operators: list = []  # Current connected operator list (synced from rela
 #  DIRECT BRIDGE MODE (accepts incoming WS connections)
 # =====================================================================
 
-def start_bridge(dispatch_fn: Callable, port: int = 8765, auth_token: str = None) -> bool:
-    """Start the WebSocket bridge server in a background thread."""
+def start_bridge(dispatch_fn: Callable, port: int = 8765, auth_token: Optional[str] = None) -> bool:
+    """Start the WebSocket bridge server in a background thread.
+
+    A token is required. The bridge dispatches every backend command, including
+    destructive ones, and listens on all interfaces, so an unauthenticated
+    bridge would hand the booth to anyone on the same LAN or tailnet.
+    """
     global _bridge_thread, _dispatch_fn, _auth_token, _running, _port
+
+    if not auth_token:
+        print("  🚫 Bridge not started: a token is required (PAIO_BRIDGE_TOKEN or --bridge-token)", flush=True)
+        return False
 
     _dispatch_fn = dispatch_fn
     _auth_token = auth_token
@@ -209,8 +228,11 @@ def update_relay_metadata(metadata: Dict[str, Any]):
     This is sent as an `update_metadata` message over the existing relay
     WebSocket. The relay stores it and includes it when operators join.
     Used to send device info (mixer_type, cameras, etc.) after a project
-    connects so remote operators know what's available.
+    connects so remote operators know what's available. Direct clients get
+    the same merged metadata in their welcome message.
     """
+    if isinstance(metadata, dict):
+        _project_state['metadata'] = {**_project_state['metadata'], **metadata}
     if not _relay_ws or not _relay_loop or not _relay_running:
         print("  ⚠️  Relay: cannot update metadata — not connected", flush=True)
         return False
@@ -233,7 +255,12 @@ def update_relay_project_state(has_project: bool, project_name: str = ''):
 
     This info is included in the 'joined' response when operators connect,
     so they know if setup is needed or if they can go straight to the control surface.
+    Direct clients get it in their welcome message.
     """
+    _project_state['hasProject'] = bool(has_project)
+    _project_state['projectName'] = project_name or ''
+    if not has_project:
+        _project_state['metadata'] = {}  # devices belonged to the closed project
     if not _relay_ws or not _relay_loop or not _relay_running:
         return False
     message = json.dumps({
@@ -246,6 +273,64 @@ def update_relay_project_state(has_project: bool, project_name: str = ''):
         return True
     except Exception:
         return False
+
+
+#: Who may open a direct bridge connection. The bridge binds 0.0.0.0 so it
+#: follows the tailnet interface wherever it lands, but only tailnet peers and
+#: this machine get as far as the token check: the church LAN does not.
+#: These are the Tailscale defaults, which Headscale also uses out of the box.
+_ALLOWED_PEER_NETS = (
+    ipaddress.ip_network('100.64.0.0/10'),        # Tailscale/Headscale IPv4 (CGNAT)
+    ipaddress.ip_network('fd7a:115c:a1e0::/48'),  # Tailscale/Headscale IPv6 ULA
+)
+
+
+def _peer_allowed(remote_address: Any) -> bool:
+    """True for loopback and tailnet peers; False for everything else.
+
+    Takes the ``websocket.remote_address`` tuple (or a bare host string).
+    Anything unparseable is refused.
+    """
+    host = remote_address[0] if isinstance(remote_address, (tuple, list)) and remote_address else remote_address
+    if not isinstance(host, str):
+        return False
+    try:
+        ip = ipaddress.ip_address(host.split('%', 1)[0])
+    except ValueError:
+        return False
+    if getattr(ip, 'ipv4_mapped', None):
+        ip = ip.ipv4_mapped
+    if ip.is_loopback:
+        return True
+    return any(ip in net for net in _ALLOWED_PEER_NETS)
+
+
+def _welcome(client_count: int) -> Dict[str, Any]:
+    """Welcome sent to an authenticated direct client.
+
+    Mirrors the relay's `joined` fields so the operator UI handles both the
+    same way: which booth this is, whether a project is open, and its devices.
+    """
+    return {
+        'type': 'connected',
+        'message': 'Connected to Production AIO bridge',
+        'clients': client_count,
+        'timestamp': time.time(),
+        'bridgeName': platform.node() or 'Production AIO',
+        'hasProject': _project_state['hasProject'],
+        'projectName': _project_state['projectName'],
+        'metadata': dict(_project_state['metadata']),
+    }
+
+
+def _token_matches(auth_data: Any) -> bool:
+    """Constant-time check of a client's auth frame against the bridge token."""
+    if not _auth_token or not isinstance(auth_data, dict):
+        return False
+    offered = auth_data.get('token')
+    if not isinstance(offered, str):
+        return False
+    return hmac.compare_digest(offered.encode('utf-8'), _auth_token.encode('utf-8'))
 
 
 def _run_bridge():
@@ -267,12 +352,24 @@ def _run_bridge():
         client_addr = websocket.remote_address
         print(f"  🌐 Bridge: client connected from {client_addr}", flush=True)
 
-        # Authentication handshake
+        # Tailnet peers and this machine only; LAN clients never see the
+        # auth handshake, let alone a token guess.
+        if not _peer_allowed(client_addr):
+            await websocket.close()
+            print(f"  🚫 Bridge: {client_addr} is not a tailnet peer, refusing", flush=True)
+            return
+
+        # Authentication handshake. Fail closed: never serve a client
+        # unauthenticated, even if the bridge somehow runs without a token.
+        if not _auth_token:
+            await websocket.close()
+            print(f"  🚫 Bridge: no token configured, refusing {client_addr}", flush=True)
+            return
         if _auth_token:
             try:
                 auth_msg = await asyncio.wait_for(websocket.recv(), timeout=10)
                 auth_data = json.loads(auth_msg)
-                if auth_data.get('token') != _auth_token:
+                if not _token_matches(auth_data):
                     await websocket.send(json.dumps({
                         'type': 'error',
                         'message': 'Authentication failed'
@@ -292,12 +389,7 @@ def _run_bridge():
         _clients.add(websocket)
 
         # Send welcome with bridge info
-        await websocket.send(json.dumps({
-            'type': 'connected',
-            'message': 'Connected to Production AIO bridge',
-            'clients': len(_clients),
-            'timestamp': time.time()
-        }))
+        await websocket.send(json.dumps(_welcome(len(_clients))))
 
         try:
             async for message in websocket:
