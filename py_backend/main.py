@@ -1734,33 +1734,45 @@ def _parent_pid_alive(pid):
         except (ProcessLookupError, OSError):
             return False
 
+# Grace period between asking the main loop to exit and forcing the process
+# down. The main loop ticks every second, so a healthy backend is long gone
+# before this; the hard exit only covers a dispatch that is stuck.
+_WATCHDOG_FORCE_EXIT_AFTER = 5.0
+
+def _watchdog_log(msg):
+    # The parent held our stdout pipe; once it is gone print() raises
+    # BrokenPipeError, which used to kill this thread before it acted.
+    try:
+        print(msg, flush=True)
+    except Exception:
+        pass
+
+def _parent_gone(parent_pid):
+    # On macOS/Linux the orphan is reparented to init/launchd (PID 1).
+    # Windows doesn't reparent, so only the pid check applies there.
+    if sys.platform != 'win32' and os.getppid() != parent_pid:
+        return True
+    return not _parent_pid_alive(parent_pid)
+
 def _watchdog_loop():
     parent_pid = os.getppid()
     # If we were already reparented to init at startup (unusual), skip watchdog.
     if parent_pid == 1:
         return
-    while not _shutdown_event.is_set():
-        time.sleep(5)
-        # On macOS/Linux, when the parent dies the child is reparented to
-        # init (PID 1) or launchd. Treat reparenting as parent death.
-        # Windows doesn't reparent on parent death, so this check is POSIX-only.
-        if sys.platform != 'win32':
-            current_ppid = os.getppid()
-            if current_ppid != parent_pid and current_ppid == 1:
-                print("🛑 Watchdog: parent reparented to init — waiting 10s for clean shutdown...", flush=True)
-                _shutdown_event.wait(10)
-                if not _shutdown_event.is_set():
-                    print("🛑 Watchdog: clean shutdown timed out — forcing exit.", flush=True)
-                    sys.exit(0)
-                return
-        # Verify the original parent PID still exists.
-        if not _parent_pid_alive(parent_pid):
-            print(f"🛑 Watchdog: parent PID {parent_pid} gone — waiting 10s for clean shutdown...", flush=True)
-            _shutdown_event.wait(10)
-            if not _shutdown_event.is_set():
-                print(f"🛑 Watchdog: clean shutdown timed out — forcing exit.", flush=True)
-                sys.exit(0)
-            return
+    while not _shutdown_event.wait(2):
+        if not _parent_gone(parent_pid):
+            continue
+        # Nobody is left to send SHUTDOWN. Ask the main loop to exit (it closes
+        # ZMQ and its atexit hook stops go2rtc), then force the process down if
+        # it hasn't. sys.exit() here would only end this thread, which is how
+        # quitting the app used to leave an orphaned backend on 5555/8080.
+        _watchdog_log(f"🛑 Watchdog: parent PID {parent_pid} gone — shutting down")
+        _shutdown_event.set()
+        time.sleep(_WATCHDOG_FORCE_EXIT_AFTER)
+        _watchdog_log("🛑 Watchdog: main loop didn't exit — forcing exit")
+        _atexit_cleanup()
+        os._exit(0)
+    return
 
 _watchdog_thread = threading.Thread(target=_watchdog_loop, daemon=True, name='watchdog')
 _watchdog_thread.start()

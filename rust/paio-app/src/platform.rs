@@ -80,6 +80,20 @@ pub fn terminate(pid: u32) {
     }
 }
 
+/// Whether `pid` still exists. Windows `terminate` is already synchronous
+/// (`taskkill /F`), so there is nothing to wait for there.
+pub fn is_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(pid as libc::pid_t, 0) == 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
 /// Hard kill after the grace period (no-op if it already exited).
 pub fn force_kill(pid: u32) {
     #[cfg(unix)]
