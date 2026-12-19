@@ -1,4 +1,5 @@
 const ipcRenderer = window.electronAPI;
+const MOVE_TO_2_URL = 'https://github.com/productionaio/productionaio/releases/tag/v2.0.1';
 
 // ─── PTZ Animation Helpers ────────────────────────────────────────────────────
 
@@ -87,6 +88,8 @@ function App() {
     const [sceneLoading, setSceneLoading] = React.useState(null); // null | { type: 'store'|'recall', id }
     const [backendError, setBackendError] = React.useState(null); // { message, fatal }
     const [updateAvailable, setUpdateAvailable] = React.useState(null); // { version }
+    // 1.4.22 is the last 1.x release; 2.0 ships from GitHub Releases with its own updater.
+    const [moveTo2Dismissed, setMoveTo2Dismissed] = React.useState(false);
 
     // ─── PTZ Animation Presets ──────────────────────────────────────────
     // All animation state is keyed by cameraId so recording and playback are
@@ -1694,7 +1697,7 @@ function App() {
                 e.preventDefault();
                 setShowGlobalSettings(prev => !prev);
             }
-            
+
             // Cmd/Ctrl+D: Disconnect
             if ((e.metaKey || e.ctrlKey) && (e.key === 'd' || e.key === 'D')) {
                 e.preventDefault();
@@ -1702,12 +1705,12 @@ function App() {
                     handleDisconnect();
                 }
             }
-            
+
             // Escape: Close modal
             if (e.key === 'Escape' && isModalOpen) {
                 setIsModalOpen(false);
             }
-            
+
             // Skip shortcuts when typing in an input/select/textarea
             const tag = document.activeElement?.tagName;
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -2264,6 +2267,15 @@ function App() {
 
     return (
         <div className="app">
+            {/* Final 1.x release: point every install at 2.0 */}
+            {!moveTo2Dismissed && (
+                <div className="update-banner move-to-2">
+                    <span>ProductionAIO 2.0 is out, free and open source. This is the last 1.x update, and 1.x remote control stops working when the hosted relay shuts down. Your projects carry over.</span>
+                    <button onClick={() => window.electronAPI.openExternal(MOVE_TO_2_URL)}>Get 2.0</button>
+                    <button className="update-dismiss" onClick={() => setMoveTo2Dismissed(true)}>×</button>
+                </div>
+            )}
+
             {/* Update Available Banner */}
             {updateAvailable && (
                 <div className="update-banner">

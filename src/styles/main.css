@@ -3195,6 +3195,7 @@ select option { background: var(--card-2); color: var(--fg); }
   border: none; color: var(--text-dim); font-size: 14px; padding: 0 4px; line-height: 1;
 }
 .update-banner .update-dismiss:hover { color: var(--text-muted); background: none; }
+.update-banner.move-to-2 span { text-align: center; }
 
 /* ════════════════════════════════════════════════════════════════════
    BACKEND ERROR BANNER
