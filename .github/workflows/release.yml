@@ -66,7 +66,15 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
               --title "ProductionAIO $TAG" --generate-notes --draft $PRERELEASE_FLAG
           fi
-          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)
+          # The releases list can lag a just-created draft; an empty ID makes
+          # tauri-action fall back to a tag lookup, which never finds drafts.
+          ID=""
+          for _ in 1 2 3 4 5 6; do
+            ID=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)
+            [ -n "$ID" ] && break
+            sleep 5
+          done
+          if [ -z "$ID" ]; then echo "::error::Could not resolve the release id for $TAG"; exit 1; fi
           echo "release_id=$ID" >> "$GITHUB_OUTPUT"
 
   build-mac:
