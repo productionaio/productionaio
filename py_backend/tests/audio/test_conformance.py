@@ -36,8 +36,10 @@ from modules.audio import (  # noqa: E402
     WriteRejected, json_dumps,
 )
 from modules.audio.mock import MockConsole  # noqa: E402
+from modules.audio.qu import QuAdapter  # noqa: E402
 from modules.audio.x32 import X32Adapter  # noqa: E402
 
+from .stubs.qu_stub import QuStub, instant as qu_instant, stub_factory as qu_stub_factory  # noqa: E402
 from .stubs.x32_stub import X32Stub, instant, stub_factory  # noqa: E402
 
 
@@ -532,6 +534,55 @@ class TestX32AdapterConformance(ConsoleConformanceTests,
         ``stub.errors`` instead of being answered with a plausible zero.
         """
         self.assertEqual(self.stub.errors, [])
+
+
+class TestQuAdapterConformance(ConsoleConformanceTests,
+                               unittest.IsolatedAsyncioTestCase):
+    """The real Qu adapter, against a socket-level double.
+
+    Not a mock of the adapter — the adapter is the shipping one, handshake and
+    Active-Sense keepalive and byte framer included. Only the socket is
+    replaced, by :class:`~tests.audio.stubs.qu_stub.QuStub`.
+
+    The stub answers on **MIDI channel 6**, deliberately. An adapter that
+    hard-coded channel 1 would pass every contract test here — the mirror is
+    optimistic, so a write nobody applied still reads back — which is exactly
+    why ``test_qu_adapter.py`` asserts against the desk's state as well as the
+    mirror's, and why this class asserts the desk saw nothing misaddressed.
+    """
+
+    def setUp(self):
+        self.stub = QuStub(box_id=3, midi_channel=5)
+        self.transports = []
+
+    def make_console(self, **kwargs):
+        kwargs.setdefault("endpoint", "127.0.0.1:51325")
+        kwargs.setdefault("transport_factory",
+                          qu_stub_factory(self.stub, self.transports))
+        kwargs.setdefault("sleep_fn", qu_instant)
+        return QuAdapter(**kwargs)
+
+    def test_the_double_never_saw_a_misaddressed_message(self):
+        """The desk ignores traffic on another MIDI channel, and ignores an
+        NRPN parameter it does not have — both silently. Recorded here so a
+        contract test cannot pass against a console that heard nothing."""
+        self.assertEqual(self.stub.wrong_channel, [])
+        self.assertEqual(self.stub.errors, [])
+        self.assertEqual(self.stub.unexpected_sysex, [])
+
+
+class TestQu16AdapterConformance(TestQuAdapterConformance):
+    """The same adapter against a Qu-16, which has no matrix and no groups.
+
+    Run as a separate profile rather than a flag, because the whole point of
+    the capability layer is that one adapter answers differently for two desks
+    — and ``test_target_kinds_are_gated_by_capability`` only has something to
+    check on the frame that lacks the target kind.
+    """
+
+    def setUp(self):
+        self.stub = QuStub(box_id=1, midi_channel=5)
+        self.transports = []
 
 
 class TestConformanceSuiteIsNotVacuous(unittest.TestCase):

@@ -1,8 +1,8 @@
 """Adapter registry — the one place that turns a config string into a console.
 
 ``main.py`` receives ``{"kind": "x32", "ip": "10.0.7.42"}`` over ZMQ and must
-not grow an ``if kind == …`` chain per board; four families are coming and
-three of them are not written yet. So the mapping lives here, and adding an
+not grow an ``if kind == …`` chain per board; four families are coming and two
+of them are not written yet. So the mapping lives here, and adding an
 adapter is one :func:`register` call rather than an edit in the dispatcher.
 
 Two rules this enforces on behalf of every caller:
@@ -25,6 +25,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from .base import AudioConsole, BROKER, ConsoleBroker
+from .qu import QuAdapter
 from .x32 import X32Adapter
 
 __all__ = [
@@ -87,6 +88,24 @@ register(
               "and any tablet app in the building.",
     ),
     "m32", "x32rack", "x32compact", "x32producer", "x32core", "m32r", "m32c",
+)
+
+register(
+    AdapterInfo(
+        key="qu",
+        label="Allen & Heath Qu-16 / Qu-24 / Qu-32",
+        vendor="Allen & Heath",
+        factory=QuAdapter,
+        default_port=51325,
+        notes="MIDI over TCP 51325, the protocol A&H document. Exactly one "
+              "such connection mixer-wide, so this adapter is the venue's "
+              "single client. It does not touch the app protocol on 51326 / "
+              "51324, so Qu-Pad and Qu-You keep all eight of their slots. "
+              "The frame model is discovered from the handshake — a Qu-16 "
+              "reports no matrix and no audio groups.",
+    ),
+    "qu16", "qu-16", "qu24", "qu-24", "qu32", "qu-32", "qupac", "qu-pac",
+    "qusb", "qu-sb",
 )
 
 

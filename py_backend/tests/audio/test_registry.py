@@ -19,9 +19,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(
     os.path.dirname(os.path.abspath(__file__)))))
 
 from modules.audio import (  # noqa: E402
-    Confidence, ConsoleBroker, ConsoleRuntime, MINUS_INF, SyncConsole, Target,
-    X32Adapter, adapter_names, build_console, console_for, create_console,
-    describe_adapters, json_dumps, release_console,
+    Confidence, ConsoleBroker, ConsoleRuntime, MINUS_INF, QuAdapter,
+    SyncConsole, Target, X32Adapter, adapter_names, build_console,
+    console_for, create_console, describe_adapters, json_dumps,
+    release_console,
 )
 
 from .stubs.x32_stub import X32Stub, instant, stub_factory  # noqa: E402
@@ -41,14 +42,47 @@ class RegistryTests(unittest.TestCase):
                 self.assertIsInstance(console, X32Adapter)
 
     def test_describe_collapses_aliases_for_the_install_ui(self):
+        """One entry per adapter, not per alias — the install UI offers boards,
+        and ``m32``/``qu-32`` are spellings rather than choices."""
         described = describe_adapters()
-        self.assertEqual(len(described), 1)
-        entry = described[0]
-        self.assertEqual(entry["key"], "x32")
-        self.assertEqual(entry["default_port"], 10023)
+        keys = [entry["key"] for entry in described]
+        self.assertEqual(sorted(keys), sorted(set(keys)))
+        self.assertLess(len(described), len(adapter_names()))
+
+        by_key = {entry["key"]: entry for entry in described}
+        self.assertIn("x32", by_key)
+        self.assertEqual(by_key["x32"]["default_port"], 10023)
         # The slot-contention fact belongs in front of the install engineer,
         # not in a docstring they will never open.
-        self.assertIn("/xremote", entry["notes"])
+        self.assertIn("/xremote", by_key["x32"]["notes"])
+
+        self.assertIn("qu", by_key)
+        self.assertEqual(by_key["qu"]["default_port"], 51325)
+        self.assertEqual(by_key["qu"]["vendor"], "Allen & Heath")
+        # Same reasoning: the Qu allows exactly one MIDI connection
+        # mixer-wide, and the engineer needs to know that before they wonder
+        # why their laptop's MIDI tool stopped working.
+        self.assertIn("one", by_key["qu"]["notes"])
+        self.assertIn("51326", by_key["qu"]["notes"])
+
+    def test_the_qu_is_registered_under_every_family_name(self):
+        for name in ("qu", "qu16", "qu-16", "qu24", "qu-24", "qu32", "qu-32",
+                     "qupac", "qu-pac", "qusb", "qu-sb"):
+            with self.subTest(name=name):
+                self.assertIn(name, adapter_names())
+                console = build_console(name, "10.0.7.51")
+                self.assertIsInstance(console, QuAdapter)
+                self.assertEqual(console.port, 51325)
+
+    def test_two_boards_at_one_address_are_two_adapters(self):
+        """The broker keys on the adapter class as well as the endpoint. A
+        church that re-addresses an X32 to a Qu's old IP must not get the
+        wrong protocol back out of the cache."""
+        x32 = create_console("x32", "10.0.7.50", broker=self.broker)
+        qu_console = create_console("qu", "10.0.7.50", broker=self.broker)
+        self.assertIsNot(x32, qu_console)
+        self.assertIsInstance(qu_console, QuAdapter)
+        self.assertEqual(len(self.broker), 2)
 
     def test_the_default_port_is_filled_in(self):
         self.assertEqual(build_console("x32", "10.0.7.42").port, 10023)
