@@ -155,6 +155,9 @@ jobs:
           tauriScript: npx --yes @tauri-apps/cli@2
           args: --target ${{ matrix.rust_target }} --config release/macos.json
           releaseId: ${{ needs.create-release.outputs.release_id }}
+          # Only used to rewrite the draft's untagged-* asset URLs in latest.json;
+          # without it they become /latest/download/, which is wrong for betas.
+          tagName: ${{ github.ref_name }}
           includeUpdaterJson: true
 
   build-windows:
@@ -200,19 +203,30 @@ jobs:
           tauriScript: npx --yes @tauri-apps/cli@2
           args: --config release/windows.json
           releaseId: ${{ needs.create-release.outputs.release_id }}
+          # Only used to rewrite the draft's untagged-* asset URLs in latest.json;
+          # without it they become /latest/download/, which is wrong for betas.
+          tagName: ${{ github.ref_name }}
           includeUpdaterJson: true
 
-  publish:
+  # Leaves the release as a draft. Publishing is a human step, done after the
+  # draft has been installed on a booth Mac:
+  #   gh release edit <tag> --draft=false
+  verify-draft:
     runs-on: ubuntu-latest
     needs: [create-release, build-mac, build-windows]
     steps:
-      - name: Feed is attached
+      - name: Feed covers every platform and points at this tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
         run: |
-          gh release view "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx latest.json \
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir feed \
             || { echo "::error::latest.json is not attached; installed apps would not see this release."; exit 1; }
-      - name: Publish release (remove draft)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --draft=false
+          jq . feed/latest.json
+          for p in darwin-aarch64 darwin-x86_64 windows-x86_64; do
+            jq -e --arg p "$p" --arg t "$TAG" \
+              '.platforms[$p] | (.signature | length > 0) and (.url | contains("/download/" + $t + "/"))' \
+              feed/latest.json >/dev/null \
+              || { echo "::error::latest.json entry for $p is missing, unsigned, or not on $TAG."; exit 1; }
+          done
+          echo "Draft $TAG is complete. Publish after the booth test."
