@@ -457,6 +457,16 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let check_updates =
         MenuItemBuilder::with_id("check-updates", "Check for Updates...").build(app)?;
     let reset_all = MenuItemBuilder::with_id("reset-all", "Reset All Data...").build(app)?;
+    // Not PredefinedMenuItem::quit: that calls NSApp terminate: directly, which
+    // bypasses ExitRequested and the clean backend shutdown.
+    let quit_label = if cfg!(target_os = "macos") {
+        "Quit ProductionAIO"
+    } else {
+        "Exit"
+    };
+    let quit = MenuItemBuilder::with_id("quit", quit_label)
+        .accelerator("CmdOrCtrl+Q")
+        .build(app)?;
     let new_project = MenuItemBuilder::with_id("new-project", "New Project")
         .accelerator("CmdOrCtrl+Shift+N")
         .build(app)?;
@@ -497,7 +507,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             .item(&check_updates)
             .item(&reset_all)
             .separator()
-            .quit();
+            .item(&quit);
     } else {
         file = file.separator().close_window();
     }
@@ -551,7 +561,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             .hide_others()
             .show_all()
             .separator()
-            .quit()
+            .item(&quit)
             .build()?;
         menu.append(&app_menu)?;
     }
@@ -565,6 +575,13 @@ const ZOOM_STEPS: [f64; 13] = [
 ];
 
 fn handle_menu(app: &AppHandle, id: &str) {
+    if id == "quit" {
+        // Same path as any other requested exit: SHUTDOWN, then exit.
+        if !app.state::<AppState>().quitting.load(Ordering::SeqCst) {
+            shutdown_then_exit(app.clone(), 0);
+        }
+        return;
+    }
     let Some(win) = app.get_webview_window(MAIN_WINDOW) else {
         return;
     };
@@ -727,6 +744,12 @@ pub fn run() {
             }
             api.prevent_exit();
             shutdown_then_exit(app.clone(), code.unwrap_or(0));
+        }
+        // Backstop for exits that never raised ExitRequested (macOS terminate:
+        // from the Dock, AppleScript or logout). A no-op after a clean shutdown.
+        RunEvent::Exit => {
+            begin_quit(app);
+            backend::shutdown_blocking(app);
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {

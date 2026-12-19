@@ -1,6 +1,6 @@
 [package]
 name = "paio-app"
-version = "2.0.0"
+version = "2.0.1"
 description = "ProductionAIO desktop shell (Tauri): window, menu, backend sidecar, relay operator link and GitHub updates"
 edition.workspace = true
 license.workspace = true

@@ -574,6 +574,26 @@ pub async fn shutdown(app: &AppHandle) {
     platform::kill_port_listeners(1984);
 }
 
+/// Last-chance cleanup from `RunEvent::Exit`, which runs on the main thread
+/// with the process about to end, so nothing here may await. macOS delivers
+/// Quit (menu, Cmd+Q, Dock, AppleScript, logout) as `applicationWillTerminate`,
+/// which skips `ExitRequested` and therefore `shutdown()`. SIGTERM makes Python
+/// leave its loop within a second and stop go2rtc from its atexit hook.
+pub fn shutdown_blocking(app: &AppHandle) {
+    let Some(pid) = stop(app) else {
+        return;
+    };
+    log("🛑 app exiting — stopping Python backend");
+    let deadline = std::time::Instant::now() + Duration::from_millis(1500);
+    while platform::is_alive(pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if platform::is_alive(pid) {
+        platform::force_kill(pid);
+    }
+    platform::kill_port_listeners(1984);
+}
+
 // ─────────────────────────────── health + events ───────────────────────────────
 
 async fn health_loop(app: AppHandle) {
